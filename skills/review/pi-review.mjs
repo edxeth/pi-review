@@ -8,7 +8,7 @@ import { resolve, dirname, join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { listTargets, resolveTarget } from "../../lib/targets.mjs";
+import { identify, listTargets, resolveTarget } from "../../lib/targets.mjs";
 import { readSettings, resolveSettings } from "../../lib/settings.mjs";
 import {
 	assertLocalReviewAllowed,
@@ -31,7 +31,11 @@ Options:
   --all [--drafts]   All PRs (excluding drafts unless requested) or open issues
   --dry-run          Read metadata without preparing a checkout
   --prepare          Return launch descriptions without starting Pi
-  --json             Machine-readable output (requires --prepare or --dry-run for reviews)
+  For tabs or spaces, pass the full JSON launch to a terminal host such as Herdr.
+  --json             Full JSON including launch arguments (requires --prepare or --dry-run for reviews)
+  --compact          Short JSON for agents (default when piped without --json)
+  --limit N --offset N  Page through list results. Follow nextOffset.
+  --project-settings Use .pi/pi-review.json in the trusted source checkout
   --second-opinion   Intentionally create a separate review
   --retry            Recover a failed preparation`;
 
@@ -40,8 +44,19 @@ function invalid(message) {
 }
 
 function options() {
-	const strings = ["cwd", "repo", "worktree-root", "model", "thinking", "profile", "extra", "base"];
-	const switches = ["all", "drafts", "dry-run", "prepare", "json", "retry", "second-opinion", "help"];
+	const strings = ["cwd", "repo", "worktree-root", "model", "thinking", "profile", "extra", "base", "limit", "offset"];
+	const switches = [
+		"all",
+		"drafts",
+		"dry-run",
+		"prepare",
+		"json",
+		"retry",
+		"second-opinion",
+		"project-settings",
+		"compact",
+		"help",
+	];
 	const {
 		values,
 		positionals: [kind, ...refs],
@@ -53,6 +68,23 @@ function options() {
 		]),
 	});
 	if (values.help) return { help: true };
+	if (values.compact || (!values.json && !process.stdout.isTTY)) {
+		values.compact = true;
+		values.json = true;
+	}
+	for (const key of ["offset", "limit"]) {
+		const value = values[key];
+		if (value === undefined) continue;
+		if (
+			kind !== "list" ||
+			!/^\d+$/.test(value) ||
+			!Number.isSafeInteger(Number(value)) ||
+			(key === "limit" && Number(value) < 1)
+		)
+			invalid("Invalid --" + key + " for " + kind + ".");
+	}
+	if (values["project-settings"] && ["status", "result", "resume", "list"].includes(kind))
+		invalid("Project settings apply to new reviews or settings only.");
 	if (!kind) invalid(usage);
 	const cwd = resolve(values.cwd ?? process.cwd());
 	const settings = { model: values.model, thinking: values.thinking, profile: values.profile };
@@ -141,24 +173,48 @@ function display(result, json) {
 		}
 		console.log(result.items.length + " item(s)");
 		if (result.omittedDrafts) console.log(result.omittedDrafts + " draft(s) omitted. Use --drafts to include them.");
-		if (result.truncated) console.log("Only the latest 200 commits are shown. Supply an older commit explicitly.");
+		if (result.truncated) console.log("Continue with --offset " + result.nextOffset + ".");
 	} else console.log(JSON.stringify(result, null, 2));
+}
+
+async function configuration(cwd, project) {
+	if (!project) return readSettings();
+	await assertLocalReviewAllowed(cwd);
+	return readSettings((await identify(cwd)).root);
 }
 
 async function main() {
 	const { help, kind, refs, cwd, settings, values } = options();
 	if (help) return console.log(usage);
-	if (kind === "settings") return display({ settings: await readSettings() }, values.json);
+	if (kind === "settings")
+		return display({ settings: await configuration(cwd, values["project-settings"]) }, values.json);
 	if (kind === "list") {
-		const all = await listTargets(cwd, refs[0], { repo: values.repo, limit: 201 });
+		const offset = Number(values.offset ?? 0);
+		const limit = values.limit === undefined ? (refs[0] === "commit" ? 200 : undefined) : Number(values.limit);
+		const end = limit === undefined ? undefined : offset + limit;
+		if (end !== undefined && !Number.isSafeInteger(end + 1)) invalid("The requested page is too large.");
+		const all = await listTargets(cwd, refs[0], { repo: values.repo, limit: end === undefined ? undefined : end + 1 });
 		const visible = refs[0] === "pr" && !values.drafts ? all.filter((item) => !item.draft) : all;
-		const items = refs[0] === "commit" ? visible.slice(0, 200) : visible;
+		const page = visible.slice(offset, end);
+		const more = end !== undefined && end < visible.length;
+		const items = values.compact
+			? page.map(({ ref, title, labels, draft, base, source, updatedAt }) => ({
+					ref,
+					title,
+					labels: labels?.length ? labels : undefined,
+					updatedAt,
+					draft: draft || undefined,
+					base,
+					source,
+				}))
+			: page;
 		return display(
 			{
 				items,
 				repository: values.repo ?? all[0]?.repo ?? cwd,
 				omittedDrafts: all.length - visible.length,
-				truncated: items.length < visible.length,
+				truncated: more,
+				nextOffset: more ? end : undefined,
 			},
 			values.json,
 		);
@@ -209,7 +265,7 @@ async function main() {
 	if (!requests.length && !values.all) invalid("Missing review target for " + kind);
 	if (!values.prepare && !values["dry-run"] && (!process.stdin.isTTY || !process.stdout.isTTY))
 		invalid("Use --prepare outside an interactive terminal.");
-	const config = await readSettings();
+	const config = await configuration(cwd, values["project-settings"]);
 	const items = [];
 	for (const request of requests) {
 		let prepared;
@@ -270,12 +326,25 @@ async function main() {
 			process.exitCode = 1;
 		}
 	}
+	if (values.compact) {
+		for (const item of items) {
+			delete item.launch;
+			if (item.notices?.length === 0) delete item.notices;
+			if (item.unresolved?.length === 0) delete item.unresolved;
+			if (item.selection) {
+				const { model, thinking } = item.selection;
+				delete item.selection;
+				if (model || thinking) item.selection = { model, thinking };
+			}
+		}
+	}
 	display({ items }, values.json);
 }
 
 main().catch((error) => {
 	const diagnostic = { code: error.code ?? "REVIEW_FAILED", message: error.message };
-	if (process.argv.includes("--json")) console.log(JSON.stringify({ schema: 1, error: diagnostic }));
+	if (!process.stdout.isTTY || process.argv.includes("--compact") || process.argv.includes("--json"))
+		console.log(JSON.stringify({ schema: 1, error: diagnostic }));
 	else console.error(error.message);
 	process.exitCode = error.code === "USAGE" || error.code?.startsWith("ERR_PARSE_ARGS_") ? 2 : 1;
 });

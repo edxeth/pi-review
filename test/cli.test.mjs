@@ -43,7 +43,7 @@ function cli(t) {
 		const { stdout, status, stderr } = spawnSync(
 			process.execPath,
 			[join(root, "skill", "pi-review.mjs"), "--json", ...args],
-			{ cwd, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: agent } },
+			{ cwd, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: agent, HOME: root } },
 		);
 		assert.ok(stdout, stderr);
 		const data = JSON.parse(stdout);
@@ -102,7 +102,7 @@ test("failed jobs retain their identity and can be retried by file", (t) => {
 			"-e",
 			`import {writeStatus} from ${JSON.stringify(jobsUrl)}; await writeStatus({id: ${JSON.stringify(first.id)}}, "failed", {message:"model unavailable"});`,
 		],
-		{ cwd, env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent") } },
+		{ cwd, env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent"), HOME: root } },
 	);
 	const second = run(...args);
 	assert.equal(second.status, 1);
@@ -110,4 +110,44 @@ test("failed jobs retain their identity and can be retried by file", (t) => {
 	assert.equal(second.items[0].error.message, "model unavailable");
 	assert.equal(run("resume", first.jobFile, "--prepare", "--retry").id, first.id);
 	assert.equal(run("status", first.jobFile).status.phase, "prepared");
+});
+
+test("compact discovery pages and plans keep enough data to select and verify the target", (t) => {
+	const { run, head, base, git } = cli(t);
+	git("switch", "-q", "feature");
+	const first = run("list", "commit", "--compact", "--limit", "1");
+	assert.equal(first.status, 0);
+	assert.equal(first.nextOffset, 1);
+	assert.equal(first.items[0].ref, head);
+	assert.equal(first.items.length, 1);
+	const next = run("list", "commit", "--compact", "--limit", "1", "--offset", "1");
+	assert.equal(next.items[0].ref, base);
+	assert.equal(next.truncated, false);
+	const { items } = run("commit", head, "--prepare", "--compact");
+	assert.equal(items[0].phase, "prepared");
+	assert.equal(items[0].head, head);
+	assert.ok(items[0].jobFile);
+	assert.ok(!("launch" in items[0]));
+	assert.equal(run("status", items[0].jobFile).status.phase, "prepared");
+	assert.equal(run("list", "issue", "--limit", "0").status, 2);
+});
+test("CLI uses project choices only on explicit opt-in and prefers per-job flags", (t) => {
+	const { run, cwd, root } = cli(t);
+	mkdirSync(join(root, "agent"));
+	writeFileSync(
+		join(root, "agent", "pi-review.json"),
+		JSON.stringify({ version: 1, targets: { commit: { model: "example/global", thinking: "low" } } }),
+	);
+	mkdirSync(join(cwd, ".pi"));
+	writeFileSync(
+		join(cwd, ".pi", "pi-review.json"),
+		JSON.stringify({ version: 1, targets: { commit: { thinking: "high" } } }),
+	);
+	mkdirSync(join(cwd, "sub"));
+	const args = ["commit", "HEAD", "--dry-run", "--cwd", join(cwd, "sub")];
+	assert.equal(run(...args).items[0].selection.thinking, "low");
+	const local = run(...args, "--project-settings").items[0].selection;
+	assert.equal(local.thinking, "high");
+	assert.equal(local.model, "example/global");
+	assert.equal(run(...args, "--project-settings", "--thinking", "medium").items[0].selection.thinking, "medium");
 });
