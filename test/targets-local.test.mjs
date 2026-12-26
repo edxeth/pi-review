@@ -345,8 +345,10 @@ test("a checkout is refused only when a configured filter applies to its revisio
 
 test("a program that hangs is stopped with its children", async () => {
 	const pidFile = newPath("pid");
-	const script = `sleep 60 & echo $! > "${pidFile}"; wait`;
-	await assert.rejects(run("sh", ["-c", script], { cwd: sandbox, env: process.env, timeoutMs: 500 }), code("TIMEOUT"));
+	// Reap sleep before the shell exits. Otherwise an orphan can remain a zombie
+	// until the runner's init process reaps it, and kill(pid, 0) still succeeds.
+	const script = `trap 'wait "$child"; exit' TERM; sleep 60 & child=$!; echo "$child" > "$1"; wait "$child"`;
+	await assert.rejects(run("sh", ["-c", script, "fixture", pidFile], { cwd: sandbox, env: process.env, timeoutMs: 500 }), code("TIMEOUT"));
 	const pid = Number(readFileSync(pidFile, "utf8"));
 	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
