@@ -24,11 +24,16 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Changed
 
+- `/skill:review` now asks for full reports only for the selected backlog items, not the entire queue. Use `/skill:review triage all` for a recommendation on every matching item.
+- When you request separate jobs for named targets, the coordinator can prepare them directly instead of previewing the same jobs first. Tracker changes still require your approval of an exact preview.
 - Global preferences now live in `$PI_CODING_AGENT_DIR/pi-review.json`. Pi reads the previous settings file until you save the new one. New installations keep private job data under `~/.local/state/pi-review/`.
 - Use `--instructions` for one-off guidance. The original `--extra` spelling still works.
 
 ### Fixed
 
+- Triage now tells the coordinator to look up labels without calling a write action and to recheck comments even for label-only changes.
+- Review summaries now include changes to feature flags and configuration defaults. When you choose to fix findings in the current session, Pi uses the review that just ended rather than looking for an earlier summary.
+- Folder reviews no longer ask for a matching diff. Reviewer profiles and one-off instructions now consistently guide what to examine without overriding the review rules.
 - Some Node versions hid text between a terminal color code and a later bell character. Reproduction reports now keep that text.
 - Starting a completed job again or opening a new Pi session could overwrite its result. Completed reviews now keep their original result.
 - Isolated reviews could report on committed files while missing local edits. Pi now refuses local targets in isolated worktrees and directs you to a trusted checkout.
