@@ -10,6 +10,7 @@ pi-review list pr --drafts --json
 pi-review list branch --compact
 pi-review list commit --offset 20 --limit 10
 pi-review settings --project-settings
+pi-review history pr 17 --json
 ```
 
 `list` omits drafts unless you pass `--drafts`. Its response reports `omittedDrafts`. A page with more entries has `truncated: true` and `nextOffset`. Pass that value to `--offset`. The default commit limit is 200. Pagination limits the output, not the number of GitHub requests.
@@ -18,12 +19,17 @@ pi-review settings --project-settings
 
 ```sh
 pi-review pr 12 14 --dry-run --compact
-pi-review issue 42 --prepare --json
+pi-review issue 42 --reproduce --prepare --json
+pi-review pr 17 --follow-up --prepare --json
+pi-review pr 17 --since abc1234 --dry-run --compact
+pi-review pr 17 --full --profile reliability --prepare --json
 pi-review branch feature --base origin/main --prepare --json
 pi-review commit HEAD --prepare
 pi-review folder src "test fixtures" --dry-run
 pi-review uncommitted --prepare
 ```
+
+The PR modes are mutually exclusive. `--since` accepts one PR and at least seven hexadecimal commit digits. If a dry run reports `blockers`, the comparison is not yet verified. Preparation can fetch missing objects. Do not treat a successful preview as a review.
 
 The CLI takes a **source** branch and requires `--base`. In contrast, `/review branch BASE` in Pi compares the current branch to the base.
 
@@ -34,7 +40,11 @@ The CLI takes a **source** branch and requires `--base`. In contrast, `/review b
 | `--worktree-root DIR` | Places new worktrees under this absolute path. |
 | `--all` | Selects all open issues or all open pull requests. Add `--drafts` to include draft pull requests. |
 | `--project-settings` | Reads the starting checkout's project overrides. Use this only for trusted projects. |
-| `--model`, `--thinking`, `--profile`, `--extra` | Apply [review settings and guidance](reference.md) to this request. |
+| `--model`, `--thinking`, `--profile`, `--instructions` | Apply [review settings and guidance](reference.md) to this request. The old `--extra` spelling is still accepted. |
+| `--follow-up` | Recheck previous findings and inspect the new changes on a pull request. |
+| `--since SHA` | Compare a pull request with a specific earlier commit. |
+| `--full` | Request a new review of the entire pull request. |
+| `--reproduce` | Allow the issue reviewer to request [live runs](setup.md#reproduce-an-issue). You still approve each run. |
 | `--dry-run` | Resolves metadata without creating jobs or worktrees. A remote comparison can have unresolved fields. |
 | `--prepare` | Prepares the checkout and job without starting Pi. |
 | `--retry` | Retries an unfinished job if the checkout still matches. |
@@ -51,6 +61,8 @@ pi-review resume JOB_FILE --retry --prepare --json
 
 A job file identifies one review. A prepared job hasn't started. `resume` starts a prepared job in an interactive terminal. Without a terminal, use `--prepare`. See [how to reopen a saved conversation](setup.md#reopen-a-review).
 
+`--reproduce` only makes the request tool available in the interactive Pi terminal. A CLI flag or RPC client cannot approve a run.
+
 Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
 
 `result` returns the visible answer for a completed job, not the transcript. Match the job ID, attempt, and revision before combining results. The freshness value describes the check at completion.
@@ -58,6 +70,8 @@ Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted t
 ## Output
 
 Piped output defaults to compact JSON. To open tabs or spaces, pass the full launch instructions to a terminal host such as Herdr. Use `--compact` for short lists and summaries. Use `--json` to get full launch instructions. Pass `launch.executable`, `launch.argv`, and `launch.cwd` directly to a process launcher. Do not join arguments into a shell command.
+
+For a selected profile, the item includes `profile.id` and `profile.name`. The item does not repeat the profile instructions. `settings --compact` omits those instructions too. With an explicit review mode, check `mode`, the starting revision in `from`, and the earlier job in `previousId` when present.
 
 JSON responses use schema 1. Check each element of `items` in a batch. A failed item has an error code and message. Exit code 0 means the requested stage succeeded. Exit code 1 means at least one operation failed. Exit code 2 means invalid arguments.
 

@@ -14,19 +14,53 @@
 
 Issues and pull requests also accept a GitHub URL. Use `--repo OWNER/REPO` to resolve an ambiguous repository.
 
-Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The isolated session reads pinned Git objects with `review_source`. It cannot run the application, install dependencies, or see uncommitted edits. Use a trusted development checkout for local changes.
+Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The isolated session reads pinned Git objects with `review_source`. By default it cannot run the application or see uncommitted edits. Use a trusted development checkout for local changes.
 
 An issue doesn't need a patch. For a bug, the agent traces the reported behavior and describes how to reproduce it. For a suggestion, it assesses the need and alternatives. A static diagnosis isn't a live reproduction.
 
+## End an investigation
+
+Use `/end-review` to return, keep a summary, draft a reply, or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started a static investigation, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision.
+
+## Follow-up reviews
+
+A normal PR review covers the whole proposed change. Pick one of these modes to change how Pi uses previous work:
+
+| Command | Scope |
+| --- | --- |
+| `/review pr 17 --follow-up` | Check each previous finding against the new code and review changes since the last compatible report. |
+| `/review pr 17 --since abc1234` | Review the changes since the named commit without using a previous report. |
+| `/review pr 17 --full` | Start a new full review instead of reusing an existing result. |
+
+A follow-up uses one local report for the same repository and PR. It picks the most recently prepared completed review, excluding partial `--since` reviews. It does not combine findings across profiles or second opinions. Check `previousId` to see which report it used.
+
+If the history no longer supports a reliable comparison, use `--full`. A partial fix can leave a finding open even when its original line has moved.
+
 ## Guidance and results
 
-Use `--extra "check retry behavior"` for one review. Pi reads committed `REVIEW_GUIDELINES.md` at the repository root from the base revision, or the reviewed commit if there is no base. Uncommitted edits to the guidelines do not apply.
+Use `--instructions "check retry behavior"` for one review. The previous `--extra` flag is an alias. Don't pass both. Pi reads committed `REVIEW_GUIDELINES.md` at the repository root from the base revision, or the reviewed commit if there is no base. Uncommitted edits to the guidelines do not apply.
 
 In an existing conversation, **Empty branch** separates the review from earlier messages. **Current session** keeps the conversation. These are conversation choices, not Git branches.
 
 `/end-review` restores the previous model and thinking level. You can return with a summary from a separate conversation branch. Pi offers local fixes only in an eligible checkout. A change to the files, branch, or revision blocks the handoff.
 
 `/skill:review` runs only when invoked. It can rank a backlog, plan reviews, or coordinate investigations. An advice request doesn't start new jobs. A request to review the backlog includes linked pull requests and investigates three issues unless you specify another scope.
+
+## Triage
+
+Use the bundled review skill in your normal Pi session. No separate triage skill or setup command is required.
+
+| Request | What to expect |
+| --- | --- |
+| `/skill:review triage` | List untriaged items, items under evaluation, and reports with new replies. |
+| `/skill:review triage the backlog` | Rank the queue and investigate the top three distinct items. |
+| `/skill:review triage all open issues` | Propose an outcome for each open issue. Report any uncovered items. |
+| `/skill:review triage #42` | Check the report, earlier decisions, and available evidence. |
+| `/skill:review triage move #42 to ready-for-agent` | Preview the requested transition. Offer a brief if one is missing. |
+
+The coordinator uses the project's tracker conventions or proposes a mapping. It can draft questions, prepare an implementation brief, or record a rejected enhancement. External pull requests enter the queue only when requested or configured.
+
+No label, comment, closure, or local file edit is approved by starting triage. Check the preview and approve the changes you want. The coordinator uses your session's available tools. If it cannot write, it hands back the proposed changes. These are instructions for the agent, not a permission system for third-party tools. See [the workflow](../skills/review/references/triage.md).
 
 ## Settings
 
@@ -35,7 +69,13 @@ In an existing conversation, **Empty branch** separates the review from earlier 
 | `/review settings` | `$PI_CODING_AGENT_DIR/pi-review.json`. The default is `~/.pi/agent/pi-review.json`. |
 | `/review settings project` | `.pi/pi-review.json` in the current Git checkout's root. |
 
-Both files use the same format. For example, this file sets a default thinking level, a model for pull requests, and a profile:
+Both files use the same format.
+
+## Profiles
+
+A profile selects **one** reviewer. Its name and description help you choose. Its instructions tell the reviewer what to focus on without changing the action or granting permissions.
+
+For example, with this configuration, `/review pr 17 --profile reliability` reviews a diff for retry errors. `/review issue 42 --profile reliability` investigates a report with the same focus.
 
 ```json
 {
@@ -44,9 +84,18 @@ Both files use the same format. For example, this file sets a default thinking l
 	"targets": {
 		"pr": { "model": "openai/gpt-6.3-astra", "thinking": "high" }
 	},
-	"profiles": { "quick": { "thinking": "low" } }
+	"profiles": {
+		"reliability": {
+			"name": "Reliability",
+			"description": "Retries and interrupted work",
+			"instructions": "Check for lost data or duplicate effects after a retry.",
+			"thinking": "high"
+		}
+	}
 }
 ```
+
+The profile ID is the key under `profiles`. If you omit the name, Pi shows the ID. Names and descriptions occupy one line each. Instructions can span several lines. Model and thinking settings are optional.
 
 Target names are `issue`, `pr`, `branch`, `commit`, `folder`, and `uncommitted`. Use a model ID from `/model`. Thinking levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Each model supports a subset.
 

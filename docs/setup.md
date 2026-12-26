@@ -36,6 +36,19 @@ Before you start, check which provider will receive the review material. A workt
 
 If Pi asks whether to use project settings, check the file first. Decline to keep global settings for this review.
 
+## Reproduce an issue
+
+By default, the reviewer reads code and suggests reproduction steps. It cannot run commands. A suggestion or usability question does not need a test run.
+
+This mode requires the interactive Pi terminal and a local Docker daemon. Use an image with `/bin/sh`, `cp`, and the tools your check needs. An image can contain its own credentials or other sensitive files. Only choose an image you trust.
+
+1. Prepare `/review issue 42 --reproduce` and open the isolated session.
+2. Select a local Docker image you trust. Pi does not pull an image for you.
+3. Check the revision, environment, and proposed command. Approve only the exact run you want. Declining a run does not approve any later attempt.
+4. Compare the observed output with the reported behavior. A missing dependency, a timeout, or an unavailable environment is not proof that the report is wrong.
+
+Each command starts with a fresh copy of the committed files. The container runs as a non-root user without host mounts or network access. The time limit is two minutes. Submodule contents and Git LFS objects are not included. The reviewer receives bounded output, which can reach the model provider. A visual bug may still need a separate check on the affected device. Issue reviews do not publish replies, open pull requests, or close issues.
+
 ## Reopen a review
 
 Keep the complete launch command. Append `--continue` to open the latest conversation in the job's session directory. To choose a session, append `--session PATH` instead.

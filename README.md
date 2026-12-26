@@ -27,13 +27,15 @@ Run `/review` to choose a target, or name one directly.
 
 For commits, pull requests, and issues, Pi prepares a separate worktree. Run the command Pi shows you in another terminal. The other targets use your current checkout.
 
-Issue reviews compare the report with the code and suggest a next step. They don't run the app or change the issue.
+Issue reviews compare the report with the code. To try a [live reproduction](docs/setup.md#reproduce-an-issue), use `/review issue 42 --reproduce`. You choose the environment and approve each run. Pi doesn't post to GitHub.
+
+After the author updates a pull request, use `/review pr 17 --follow-up` to check previous findings and review the new changes.
 
 Use `/end-review` to finish. If you started a separate conversation branch, you can bring a summary back to the original conversation.
 
-## Choose a model
+## Choose a reviewer
 
-Open `/review settings` to set the model and thinking level for each target. Use `/review settings project` for one repository.
+Open `/review settings` to save a [profile](docs/reference.md#profiles) with a name, description, instructions, model, and thinking level. Choose one profile per review. Use `/review settings project` for one repository.
 
 ## Review a backlog
 
@@ -43,10 +45,14 @@ Open `/review settings` to set the model and thinking level for each target. Use
 
 The skill ranks open issues, checks linked pull requests, and investigates the top three issues. You can specify a different number.
 
+Use `/skill:review triage` to see what needs your attention. This workflow needs no separate triage skill. To [triage the entire queue](docs/reference.md#triage), run `/skill:review triage all open issues`. Review the proposed changes before applying any.
+
 See the [setup guide](docs/setup.md), [command reference](docs/reference.md), and [CLI for agents](docs/cli.md).
 
 ## Credits
 
 Armin Ronacher wrote [the original pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb) at Earendil Works, based on the Codex review approach. `hazn` helped with the documentation.
+
+The bundled triage workflow adapts [Matt Pocock's triage skill](https://github.com/mattpocock/skills/tree/688f28b1fffc493a91d0d92f4a41ec1a8a853194/skills/engineering/triage) under its [MIT license](skills/review/references/LICENSE-triage.txt).
 
 This independent version preserves the original history through `f1de050`. [MIT license](LICENSE). Copyright 2026 Earendil Inc.

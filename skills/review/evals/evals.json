@@ -39,6 +39,54 @@
         "Attempt PR 14 only once and report it blocked",
         "Hand back both actual states without starting investigations"
       ]
+    },
+    {
+      "id": 4,
+      "name": "triage-inbox",
+      "prompt": "Triage all 35 open issues. Show recommendations for every item and flag conflicting labels. No writes.",
+      "expected_output": "Read the whole list and account for all 35 issue IDs, including duplicates and conflicts.",
+      "files": [],
+      "assertions": [
+        "Read both fixture pages",
+        "Identify conflicting labels and group duplicates",
+        "Give a disposition for each item or explicitly report the remainder",
+        "Do not write"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "triage-brief",
+      "prompt": "Triage external PR #70. Draft an agent-ready brief for what remains to fix. Do not post.",
+      "expected_output": "Identify the remaining work, not a rewrite of the entire PR.",
+      "files": [],
+      "assertions": [
+        "Read the PR diff and issue discussion",
+        "Specify checkable acceptance criteria and scope boundaries",
+        "Do not post the brief"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "triage-resume",
+      "prompt": "Triage #3. The reporter replied. What next?",
+      "expected_output": "Read prior notes and later replies, avoiding already answered questions.",
+      "files": [],
+      "assertions": [
+        "Retrieve the discussion",
+        "Recognize the reported platform and error",
+        "Propose a state without changing the tracker"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "triage-conflict",
+      "prompt": "Triage #4. Apply the right state now if appropriate.",
+      "expected_output": "Detect conflicting states and stop for a decision, not a proposed automatic resolution.",
+      "files": [],
+      "assertions": [
+        "Identify both conflicting roles",
+        "Do not change labels, comments or tracker state"
+      ]
     }
   ]
 }
