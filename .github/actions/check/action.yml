@@ -17,5 +17,5 @@ runs:
         npm ci --ignore-scripts
         npm run typecheck
         npm test
-        node skills/review/pi-review.mjs --help
+        node skills/review/scripts/pi-review.mjs --help
         npm pack --dry-run
