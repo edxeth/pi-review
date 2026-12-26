@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
 import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
-import { applySelection, configureSettings, currentSelection, restoreSelection } from "../settings-ui.ts";
+import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "../settings-ui.ts";
 
 const MODELS = [
 	{ provider: "acme", id: "deep", name: "Deep", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max" } },
@@ -57,6 +57,11 @@ function fakePi({ model = "acme/deep", thinking = "max", defaultThinking = "medi
 			notify: (message, type) => session.notices.push({ message, type }),
 			confirm: async (title) => nextAnswer(title),
 			input: async (title) => nextAnswer(title),
+			// Like Pi's editor, an answer of undefined cancels. A function edits the text that is already there.
+			editor: async (title, prefill = "") => {
+				const answer = nextAnswer(title + "\n" + prefill);
+				return typeof answer === "function" ? answer(prefill) : answer;
+			},
 			select: async (title, options) => {
 				const answer = nextAnswer([title, ...options].join("\n"));
 				return options.find((option) => option.startsWith(answer));
@@ -193,6 +198,45 @@ test("values can be unset, reset and deleted", async () => {
 	assert.deepEqual(readSettings(), { version: 1 });
 });
 
+test("a profile's name, description and instructions are edited without losing its other fields", async () => {
+	const { pi, ctx, session } = fakePi();
+	const quick = { model: "acme/deep", thinking: "low", name: "Quick pass", description: "Obvious defects only", instructions: "Check tests.\nSkip style." };
+	session.answers = [
+		"Add profile", "quick", "Instructions", " Check tests.\nSkip style.\n", "Name", "Quick pass", "Description", "Obvious defects\nonly ",
+		"Model", "deep", "Thinking", "low", ESCAPE,
+		"Save",
+	];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(readSettings().profiles, { quick });
+
+	session.answers = ["Quick pass", "Name", "", "Description", undefined, "Instructions", (text) => text + "\nBe brief.", "Model", "Not set", ESCAPE, "Save"];
+	await configureSettings(pi, ctx);
+	const { name: _name, model: _model, ...kept } = quick;
+	assert.deepEqual(readSettings().profiles, { quick: { ...kept, instructions: quick.instructions + "\nBe brief." } });
+});
+
+test("a review profile is found by name, ID or description and returned as its ID", async () => {
+	const settings = {
+		version: 1,
+		profiles: {
+			sec: { name: "Security", description: "Trust boundaries and secrets" },
+			api: { name: "Security", description: "Public contracts" },
+			plain: { model: "acme/basic" },
+		},
+	};
+	for (const mode of ["tui", "rpc"]) {
+		const { ctx, session } = fakePi({ mode });
+		const answers = mode === "tui" ? ["boundaries", "api", "plain", "No profile", ESCAPE] : ["Security (sec)", "Security (api)", "plain", "No profile", ESCAPE];
+		for (const [index, expected] of ["sec", "api", "plain", null, undefined].entries()) {
+			session.answers = [answers[index]];
+			assert.equal(await chooseProfile(ctx, settings), expected);
+		}
+		assert.match(session.screens[0], /Security \(sec\):? +Trust boundaries and secrets/);
+		assert.match(session.screens[0], /plain:? +acme\/basic/);
+	}
+	assert.equal(await chooseProfile(fakePi().ctx, { version: 1 }), null, "nothing to ask without profiles");
+});
+
 test("cancelling discards edits only after confirmation", async () => {
 	const { pi, ctx, session } = fakePi();
 	session.answers = ["Folder", "Thinking", "low", ESCAPE, ESCAPE, false, ESCAPE, true];
@@ -240,7 +284,7 @@ test("project settings are edited as overrides of the visible global ones", asyn
 	const global = {
 		version: 1,
 		defaults: { model: "acme/deep", thinking: "max" },
-		profiles: { quick: { model: "acme/basic", thinking: "low" } },
+		profiles: { quick: { model: "acme/basic", thinking: "low", instructions: "Be brief." } },
 	};
 	await updateSettings({ version: 1 }, global);
 	const { pi, ctx, session } = fakePi();
@@ -248,6 +292,7 @@ test("project settings are edited as overrides of the visible global ones", asyn
 	session.answers = ["Profile quick", "Thinking", "high", ESCAPE, "Issue", "Thinking", "low", ESCAPE, "Save"];
 	await configureSettings(pi, ctx, project);
 	assert.match(session.screens[0], /Profile quick +acme\/basic \(global\), thinking low \(global\)/);
+	assert.match(session.screens[1], /Instructions +Be brief\. \(global\)/);
 	assert.match(session.screens[2], /Levels that acme\/basic supports/);
 	assert.deepEqual(readProjectSettings(project), {
 		version: 1,

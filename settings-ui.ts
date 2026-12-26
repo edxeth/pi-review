@@ -7,6 +7,7 @@ import {
 	type Choice,
 	isProfileName,
 	mergeSettings,
+	type Profile,
 	readProjectSettings,
 	readSettings,
 	resolveSettings,
@@ -173,7 +174,7 @@ function reportSelection(ctx: ExtensionContext, selection: Selection, active: { 
 type Scope =
 	| { readonly type: "defaults" }
 	| { readonly type: "target"; readonly kind: TargetKind }
-	| { readonly type: "profile"; readonly name: string };
+	| { readonly type: "profile"; readonly id: string };
 
 const TARGET_LABELS: Record<TargetKind, string> = {
 	issue: "Issue",
@@ -183,6 +184,29 @@ const TARGET_LABELS: Record<TargetKind, string> = {
 	uncommitted: "Uncommitted changes",
 	folder: "Folder",
 };
+
+/**
+ * Let the user choose one of the configured profiles for a review. Asks nothing when there are none.
+ *
+ * @param settings - The settings that apply to the review, including a trusted project's overrides.
+ * @returns The profile's ID, null for no profile, or undefined when the user cancels.
+ */
+export async function chooseProfile(ctx: ExtensionContext, settings: Settings): Promise<string | null | undefined> {
+	const profiles = Object.entries(settings.profiles ?? {});
+	if (profiles.length === 0) return null;
+	const id = await pick(ctx, {
+		title: "Review profile",
+		items: [
+			{ value: UNSET, label: "No profile", description: "Use the settings for this kind of review" },
+			...profiles.map(([id, profile]) => ({
+				value: id,
+				label: profileLabel(id, profile),
+				description: profile.description ?? describeChoice(ctx, profile, undefined),
+			})),
+		],
+	});
+	return id === UNSET ? null : id;
+}
 
 /**
  * Let the user edit the saved review settings. Nothing is written until the user picks Save.
@@ -241,15 +265,15 @@ export async function configureSettings(
 		} else if (action === "reset") {
 			draft = { version: 1 };
 		} else if (action === "add-profile") {
-			const name = (await ctx.ui.input("Profile name", "letters, digits, dots, dashes, underscores"))?.trim();
-			if (!name) continue;
-			if (!isProfileName(name)) {
-				ctx.ui.notify("Invalid profile name " + JSON.stringify(name) + ". Use up to 64 letters, digits, dots, dashes or underscores, starting with a letter or digit.", "error");
+			const id = (await ctx.ui.input("Profile ID for --profile", "letters, digits, dots, dashes, underscores"))?.trim();
+			if (!id) continue;
+			if (!isProfileName(id)) {
+				ctx.ui.notify("Invalid profile ID " + JSON.stringify(id) + ". Use up to 64 letters, digits, dots, dashes or underscores, starting with a letter or digit.", "error");
 				continue;
 			}
-			const scope: Scope = { type: "profile", name };
+			const scope: Scope = { type: "profile", id };
 			draft = await editScope(ctx, withChoice(draft, scope, choiceIn(draft, scope) ?? {}), scope, base);
-			position = "profile:" + name;
+			position = "profile:" + id;
 		} else {
 			draft = await editScope(ctx, draft, scopeFor(action), base);
 		}
@@ -266,8 +290,8 @@ function mainMenu(ctx: ExtensionContext, draft: Settings, base: Settings, isProj
 	return [
 		item("defaults", "All reviews"),
 		...TARGET_KINDS.map((kind) => item("target:" + kind, TARGET_LABELS[kind])),
-		...Object.keys(mergeSettings(base, draft).profiles ?? {}).map((name) => item("profile:" + name, "Profile " + name)),
-		{ value: "add-profile", label: "Add profile", description: "A named model and thinking level to choose per review" },
+		...Object.entries(mergeSettings(base, draft).profiles ?? {}).map(([id, profile]) => item("profile:" + id, "Profile " + profileLabel(id, profile))),
+		{ value: "add-profile", label: "Add profile", description: "A model, thinking level and instructions to choose per review" },
 		{ value: "reset", label: "Reset everything", description: isProject ? "Removes all project overrides" : "Clears all values and deletes all profiles" },
 		{ value: "save", label: "Save" },
 	];
@@ -275,7 +299,11 @@ function mainMenu(ctx: ExtensionContext, draft: Settings, base: Settings, isProj
 
 async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope, base: Settings): Promise<Settings> {
 	const global = choiceIn(base, scope);
-	const unset = (value: string | undefined) => (value === undefined ? "not set" : value + " (global)");
+	const describe = (field: keyof Profile, choice: Profile) => {
+		const value = choice[field] ?? global?.[field];
+		if (value === undefined) return "not set";
+		return value.replace(/\s+/g, " ") + (choice[field] === undefined ? " (global)" : "");
+	};
 	let draft = settings;
 	let position: string | undefined;
 	for (;;) {
@@ -283,28 +311,46 @@ async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope
 		const action = await pick(ctx, {
 			title: scopeLabel(scope),
 			items: [
-				{ value: "model", label: "Model", description: choice.model ?? unset(global?.model) },
-				{ value: "thinking", label: "Thinking", description: choice.thinking ?? unset(global?.thinking) },
+				{ value: "model", label: "Model", description: describe("model", choice) },
+				{ value: "thinking", label: "Thinking", description: describe("thinking", choice) },
+				...(scope.type === "profile"
+					? PROFILE_TEXTS.map(({ field, label }) => ({ value: field, label, description: describe(field, choice) }))
+					: []),
 				scope.type === "profile" && !global
 					? { value: "remove", label: "Delete profile" }
-					: { value: "remove", label: "Reset", description: "Unset model and thinking" },
+					: { value: "remove", label: "Reset", description: scope.type === "profile" ? "Remove the project's changes" : "Unset model and thinking" },
 			],
 			initial: position,
 		});
 		position = action;
 		if (action === undefined) return draft;
 		if (action === "remove") return withChoice(draft, scope, undefined);
-		if (action === "model") {
+		const text = PROFILE_TEXTS.find(({ field }) => field === action);
+		if (text) {
+			const answer = await ctx.ui.editor(scopeLabel(scope) + ": " + text.prompt + " Leave empty to unset.", choice[text.field]);
+			if (answer === undefined) continue;
+			const value = text.field === "instructions" ? answer.trim() : answer.trim().replace(/\s+/g, " ");
+			const { [text.field]: _previous, ...others } = choice;
+			draft = withChoice(draft, scope, { ...others, ...(value && { [text.field]: value }) });
+		} else if (action === "model") {
 			const model = await pickModel(ctx, choice.model);
-			if (model) draft = withChoice(draft, scope, { ...model, ...(choice.thinking && { thinking: choice.thinking }) });
+			const { model: _previous, ...others } = choice;
+			if (model) draft = withChoice(draft, scope, { ...others, ...model });
 		} else {
 			const effective = mergeSettings(base, draft);
 			const model = choiceIn(effective, scope)?.model ?? (scope.type === "target" ? effective.defaults?.model : undefined);
 			const thinking = await pickThinking(ctx, choice.thinking, model);
-			if (thinking) draft = withChoice(draft, scope, { ...(choice.model && { model: choice.model }), ...thinking });
+			const { thinking: _previous, ...others } = choice;
+			if (thinking) draft = withChoice(draft, scope, { ...others, ...thinking });
 		}
 	}
 }
+
+const PROFILE_TEXTS = [
+	{ field: "name", label: "Name", prompt: "the name to show instead of the ID." },
+	{ field: "description", label: "Description", prompt: "one line on when to choose this profile." },
+	{ field: "instructions", label: "Instructions", prompt: "what the reviewer should focus on." },
+] as const;
 
 const UNSET = "";
 
@@ -350,8 +396,8 @@ async function pickThinking(
 function unsupportedThinking(ctx: ExtensionContext, draft: Settings): string[] {
 	const selections = [
 		...TARGET_KINDS.map((kind) => resolveSettings(draft, kind)),
-		...Object.entries(draft.profiles ?? {}).map(([name, profile]) =>
-			resolveSettings({ version: 1, profiles: { [name]: profile } }, "pr", { profile: name }),
+		...Object.entries(draft.profiles ?? {}).map(([id, profile]) =>
+			resolveSettings({ version: 1, profiles: { [id]: profile } }, "pr", { profile: id }),
 		),
 	];
 	const problems = new Set<string>();
@@ -367,7 +413,7 @@ function unsupportedThinking(ctx: ExtensionContext, draft: Settings): string[] {
 	return [...problems];
 }
 
-function describeChoice(ctx: ExtensionContext, choice: Choice | undefined, global: Choice | undefined): string {
+function describeChoice(ctx: ExtensionContext, choice: Profile | undefined, global: Profile | undefined): string {
 	const parts: string[] = [];
 	const ref = choice?.model ?? global?.model;
 	if (ref) {
@@ -377,39 +423,45 @@ function describeChoice(ctx: ExtensionContext, choice: Choice | undefined, globa
 	}
 	const thinking = choice?.thinking ?? global?.thinking;
 	if (thinking) parts.push("thinking " + thinking + (choice?.thinking ? "" : " (global)"));
+	if (choice?.instructions ?? global?.instructions) parts.push("instructions" + (choice?.instructions ? "" : " (global)"));
 	return parts.join(", ") || "not set";
 }
 
+/** Names need not be unique, so the ID stays visible beside a different name. */
+function profileLabel(id: string, { name }: Profile): string {
+	return name === undefined || name === id ? id : name + " (" + id + ")";
+}
+
 function scopeFor(value: string): Scope {
-	if (value.startsWith("profile:")) return { type: "profile", name: value.slice("profile:".length) };
+	if (value.startsWith("profile:")) return { type: "profile", id: value.slice("profile:".length) };
 	const kind = TARGET_KINDS.find((candidate) => value === "target:" + candidate);
 	return kind ? { type: "target", kind } : { type: "defaults" };
 }
 
 function scopeLabel(scope: Scope): string {
 	if (scope.type === "defaults") return "All reviews";
-	return scope.type === "target" ? TARGET_LABELS[scope.kind] : "Profile " + scope.name;
+	return scope.type === "target" ? TARGET_LABELS[scope.kind] : "Profile " + scope.id;
 }
 
-function choiceIn(settings: Settings, scope: Scope): Choice | undefined {
+function choiceIn(settings: Settings, scope: Scope): Profile | undefined {
 	if (scope.type === "defaults") return settings.defaults;
 	if (scope.type === "target") return settings.targets?.[scope.kind];
 	const profiles = settings.profiles ?? {};
-	return Object.hasOwn(profiles, scope.name) ? profiles[scope.name] : undefined;
+	return Object.hasOwn(profiles, scope.id) ? profiles[scope.id] : undefined;
 }
 
 /** An undefined choice removes it. Emptied parts disappear, so that undoing an edit equals not making it. */
-function withChoice(settings: Settings, scope: Scope, choice: Choice | undefined): Settings {
+function withChoice(settings: Settings, scope: Scope, choice: Profile | undefined): Settings {
 	const { defaults, targets, profiles, ...rest } = settings;
 	const isSet = choice !== undefined && Object.keys(choice).length > 0;
-	const replace = (group: Readonly<Record<string, Choice>> | undefined, key: string, keep: boolean) => {
+	const replace = (group: Readonly<Record<string, Profile>> | undefined, key: string, keep: boolean) => {
 		const { [key]: _removed, ...others } = group ?? {};
 		const next = keep && choice ? { ...group, [key]: choice } : others;
 		return Object.keys(next).length > 0 ? next : undefined;
 	};
 	const nextDefaults = scope.type === "defaults" ? (isSet ? choice : undefined) : defaults;
 	const nextTargets = scope.type === "target" ? replace(targets, scope.kind, isSet) : targets;
-	const nextProfiles = scope.type === "profile" ? replace(profiles, scope.name, choice !== undefined) : profiles;
+	const nextProfiles = scope.type === "profile" ? replace(profiles, scope.id, choice !== undefined) : profiles;
 	return {
 		...rest,
 		...(nextDefaults && { defaults: nextDefaults }),

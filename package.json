@@ -55,6 +55,7 @@
     "instructions.ts",
     "queue.ts",
     "source.ts",
+    "reproduction.ts",
     "settings-ui.ts",
     "arguments.ts",
     "lib",

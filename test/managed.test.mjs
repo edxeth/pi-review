@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
-import { prepareJob, readStatus, writeStatus } from "../lib/jobs.mjs";
-import { newRepo, commit, write, sandbox } from "./support/target-repos.mjs";
+import { prepareJob, readStatus, retryJob, writeStatus } from "../lib/jobs.mjs";
+import { newPath, newRepo, commit, fakeGitHub, write, sandbox, sh } from "./support/target-repos.mjs";
 import { managedReview } from "../managed.ts";
 
 process.env.PI_CODING_AGENT_DIR = join(sandbox, "agent");
@@ -16,10 +17,66 @@ const selection = {
 	strictThinking: true,
 };
 
-async function fixture(t) {
-	const repo = newRepo("jobs");
-	const head = commit(repo, { code: "new content" });
-	const { job, launch } = await prepareJob(repo, { kind: "commit", ref: head }, { selection });
+// PR and issue jobs use the real gh against a local socket.
+let hasGh = true;
+try {
+	execFileSync("gh", ["--version"]);
+} catch {
+	hasGh = false;
+}
+const needsGh = { skip: hasGh ? false : "gh is not installed" };
+const github = await fakeGitHub();
+
+/** A clone of github.com/<name> with issue 42 and PR 7. Pushing to the PR moves its head. */
+function published(name) {
+	const server = newRepo("server");
+	const base = sh(server, "rev-parse", "HEAD");
+	const url = `https://github.com/${name}.git`;
+	const root = newPath("clone");
+	sh(sandbox, "clone", "-q", server, root);
+	sh(root, "remote", "set-url", "origin", url);
+	sh(root, "config", `url.${server}.insteadOf`, url);
+	const at = `github.com/repos/${name}`;
+	const person = { user: { login: "ann" }, author_association: "NONE", created_at: "2026-01-02T03:04:05Z" };
+	const head = { sha: base, ref: "topic", label: "acme:topic" };
+	github.routes.set(at, { full_name: name, default_branch: "main", fork: false });
+	github.routes.set(`${at}/issues/42`, {
+		number: 42, title: "Crash", body: "It fails", state: "open", comments: 0, html_url: `https://github.com/${name}/issues/42`, ...person,
+	});
+	github.routes.set(`${at}/issues/42/timeline?per_page=100`, { pages: [[]] });
+	github.routes.set(`${at}/issues/7`, { number: 7, pull_request: {} });
+	github.routes.set(`${at}/pulls/7`, {
+		number: 7, title: "Add topic", body: "Why", state: "open", merged: false, draft: false,
+		html_url: `https://github.com/${name}/pull/7`, head, base: { sha: base, ref: "main" },
+	});
+	sh(server, "checkout", "-q", "-b", "topic");
+	return {
+		root,
+		push(files) {
+			head.sha = commit(server, files);
+			sh(server, "update-ref", "refs/pull/7/head", head.sha);
+			return head.sha;
+		},
+	};
+}
+
+async function finish(s, text = "The verdict", call = { action: "files" }) {
+	await s.events.agent_start();
+	await s.tools.review_source.execute("tool", call);
+	await s.events.message_end({
+		message: { role: "assistant", provider: "fixture", model: "test", stopReason: "stop", content: [{ type: "text", text }] },
+	});
+	await s.events.agent_settled({ aborted: false }, s.ctx);
+}
+
+const resultOf = (job) => JSON.parse(readFileSync(join(dirname(job.file), "result-1.json"), "utf8"));
+
+async function fixture(t, { repo, request, options, reproduction } = {}) {
+	if (!repo) {
+		repo = newRepo("jobs");
+		request = { kind: "commit", ref: commit(repo, { code: "new content" }) };
+	}
+	const { job, launch } = await prepareJob(repo, request, { selection, ...options });
 	const argv = process.argv;
 	process.argv = [...argv, ...launch.argv];
 	t.after(() => (process.argv = argv));
@@ -59,7 +116,7 @@ async function fixture(t) {
 		const lifecycle = managedReview(pi, async (ctx, job) => {
 			await lifecycle.accept(ctx, job);
 			calls++;
-		});
+		}, reproduction);
 		return {
 			events,
 			ctx,
@@ -68,6 +125,7 @@ async function fixture(t) {
 			closed: () => closed,
 			calls: () => calls,
 			activeTools: () => activeTools,
+			currentJob: () => lifecycle.currentJob(),
 		};
 	}
 	return { job, open, notices, entries };
@@ -190,4 +248,129 @@ test("late startup after a failed launch does not replace the original diagnosti
 	assert.equal(s.closed(), true);
 	await s.events.session_shutdown();
 	assert.equal((await readStatus(job)).detail.code, "starting-failed");
+});
+
+test("a follow-up reads only the new changes by default and its result names the earlier review", needsGh, async (t) => {
+	const { root, push } = published("acme/follow-up");
+	const request = { kind: "pr", ref: "7" };
+	const from = push({ "first.txt": "first" });
+	const earlier = await fixture(t, { repo: root, request });
+	const first = earlier.open();
+	await first.start();
+	await finish(first, "[P1] private earlier finding");
+	const head = push({ "second.txt": "second" });
+
+	const profile = { id: "sec", name: "Security", instructions: "private focus" };
+	const options = { followUp: true, selection: { ...selection, profile } };
+	const { job, open, notices } = await fixture(t, { repo: root, request, options });
+	const s = open();
+	assert.equal(s.currentJob(), undefined);
+	await s.start();
+	assert.equal(s.currentJob().id, job.id);
+	assert.ok(notices.some((n) => n.includes(from.slice(0, 12)) && n.includes(head.slice(0, 12))));
+	const read = async (params) => (await s.tools.review_source.execute("tool", params)).content[0].text;
+	const changes = await read({ action: "diff" });
+	assert.match(changes, /second\.txt/);
+	assert.doesNotMatch(changes, /first\.txt/);
+	assert.match(await read({ action: "diff", side: "base" }), /first\.txt[^]*second\.txt/);
+	assert.doesNotMatch(await read({ action: "files", side: "previous" }), /second\.txt/);
+	await finish(s);
+	const result = resultOf(job);
+	assert.deepEqual([result.mode, result.from, result.previousId, result.head], ["follow-up", from, earlier.job.id, head]);
+	assert.deepEqual(result.profile, { id: "sec", name: "Security" });
+	assert.doesNotMatch(JSON.stringify(result), /private/);
+});
+
+test("a follow-up at an unchanged head completes only after the reviewer received pinned content", needsGh, async (t) => {
+	const { root, push } = published("acme/unchanged");
+	const request = { kind: "pr", ref: "7" };
+	// The text that an unsuccessful search returns, to tell a file with it from such a search.
+	push({ "first.txt": "(no matches)" });
+	const earlier = await fixture(t, { repo: root, request });
+	const first = earlier.open();
+	await first.start();
+	await finish(first, "[P1] earlier finding");
+
+	const { job, open, entries } = await fixture(t, { repo: root, request, options: { followUp: true } });
+	assert.equal(job.followUp.from, job.target.head);
+	const attempt = async (call) => {
+		entries.length = 0; // a new process has no saved job marker
+		const s = open();
+		await s.start();
+		await finish(s, "All fixed", call);
+		const { phase, detail } = await readStatus(job);
+		return [phase, detail.code];
+	};
+	assert.deepEqual(await attempt({ action: "diff" }), ["failed", "NO_SOURCE_READ"]);
+	await retryJob(job);
+	assert.deepEqual(await attempt({ action: "search", query: "absent text" }), ["failed", "NO_SOURCE_READ"]);
+	await retryJob(job);
+	assert.deepEqual(await attempt({ action: "file", path: "first.txt" }), ["completed", undefined]);
+});
+
+for (const [name, files, call, phase] of [
+	["the header of a commit without changes is not", {}, { action: "diff" }, "failed"],
+	["a page past the end is not", { code: "needle" }, { action: "file", path: "code", offset: 100 }, "failed"],
+	["a search with a match is", { code: "needle" }, { action: "search", query: "needle" }, "completed"],
+]) {
+	test(`${name} evidence of reading the source`, async (t) => {
+		const repo = newRepo("evidence");
+		const { job, open } = await fixture(t, { repo, request: { kind: "commit", ref: commit(repo, files) } });
+		const s = open();
+		await s.start();
+		await finish(s, "The verdict", call);
+		assert.equal((await readStatus(job)).phase, phase);
+	});
+}
+
+test("only an issue job that asked for reproduction gets the tool, also after a resume, and its result keeps the runs", needsGh, async (t) => {
+	const { root } = published("acme/reproduce");
+	const request = { kind: "issue", ref: "42" };
+	const evidence = { outcome: "declined" };
+	const reproduction = (pi, job, onRun) =>
+		pi.registerTool({ name: "review_reproduce", execute: async () => onRun(evidence) });
+	const allowed = async (s) => {
+		const names = ["review_source", "review_reproduce", "bash", "codemode"];
+		const blocks = await Promise.all(names.map((toolName) => s.events.tool_call({ toolName })));
+		return names.filter((_, i) => !blocks[i]?.block);
+	};
+
+	const plain = await fixture(t, { repo: root, request, reproduction });
+	const without = plain.open();
+	await without.start();
+	assert.deepEqual(await allowed(without), ["review_source"]);
+	assert.equal(without.tools.review_reproduce, undefined);
+	await finish(without);
+	assert.equal("runs" in resultOf(plain.job), false);
+
+	const { job, open } = await fixture(t, { repo: root, request, options: { reproduce: true }, reproduction });
+	const s = open();
+	await s.start();
+	assert.deepEqual(s.activeTools(), ["review_source", "review_reproduce"]);
+	assert.deepEqual(await allowed(s), ["review_source", "review_reproduce"]);
+	for (let i = 0; i < 51; i++) await s.tools.review_reproduce.execute();
+	await finish(s);
+	const result = resultOf(job);
+	assert.equal(result.mode, "reproduce");
+	assert.equal(result.runCount, 51);
+	assert.deepEqual(result.runs, Array(50).fill(evidence));
+
+	const resumed = open();
+	await resumed.start();
+	assert.equal(resumed.calls(), 0);
+	assert.deepEqual(resumed.activeTools(), ["review_source", "review_reproduce"]);
+	assert.deepEqual(await allowed(resumed), ["review_source", "review_reproduce"]);
+});
+
+test("prompt events that Pi does not wait for never overwrite the final phase", async (t) => {
+	const { job, open } = await fixture(t);
+	const s = open();
+	await s.start();
+	await s.events.agent_start();
+	const prompts = [];
+	// Enough writes to still be under way when the review settles.
+	for (let i = 0; i < 100; i++) prompts.push(s.events.ui_prompt_start(), s.events.ui_prompt_end());
+	await s.events.agent_settled({ aborted: true }, s.ctx);
+	await Promise.all(prompts);
+	assert.equal((await readStatus(job)).phase, "cancelled");
 });

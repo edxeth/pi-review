@@ -5,8 +5,8 @@
  * not exist, the file of earlier versions, <agent dir>/pi-review/settings.json, is read instead. A save always
  * writes the new file and leaves the old one as it is.
  *
- * Project file: <repository root>/.pi/pi-review.json. Each model or thinking level that it sets replaces the global
- * one of the same defaults, target or profile. It can replace a global value but not unset it.
+ * Project file: <repository root>/.pi/pi-review.json. Each field that it sets replaces the global one of the same
+ * defaults, target or profile. It can replace a global value but not unset it.
  *
  * Both files have the same format. A missing file means no settings. Unknown fields and invalid values are errors,
  * never ignored.
@@ -15,7 +15,15 @@
  *   "version": 1,
  *   "defaults": { "thinking": "medium" },
  *   "targets": { "issue": { "model": "provider/model-a", "thinking": "high" } },
- *   "profiles": { "quick": { "model": "provider/model-b", "thinking": "low" } }
+ *   "profiles": {
+ *     "quick": {
+ *       "name": "Quick pass",
+ *       "description": "Obvious defects only",
+ *       "instructions": "Report only defects that break existing behavior.",
+ *       "model": "provider/model-b",
+ *       "thinking": "low"
+ *     }
+ *   }
  * }
  *
  * Model and thinking resolve independently, highest priority first: override, selected profile, target,
@@ -42,19 +50,30 @@ export type Choice = {
 	readonly thinking?: ThinkingLevel;
 };
 
+/** A named choice for one reviewer. An absent model or thinking level falls through as in any {@link Choice}. */
+export type Profile = Choice & {
+	/** One line that people see instead of the ID. */
+	readonly name?: string;
+	/** One line that tells people when to choose this profile. */
+	readonly description?: string;
+	/** Focus for the reviewer, possibly several lines. It grants no permission and overrides no review rule. */
+	readonly instructions?: string;
+};
+
 /** The settings file, schema version 1. */
 export type Settings = {
 	readonly version: 1;
 	readonly defaults?: Choice;
 	readonly targets?: { readonly [kind in TargetKind]?: Choice };
-	/** Named choices for one reviewer, selected per review. Names satisfy {@link isProfileName}. */
-	readonly profiles?: { readonly [name: string]: Choice };
+	/** Profiles by stable ID, selected per review. IDs satisfy {@link isProfileName}. */
+	readonly profiles?: { readonly [id: string]: Profile };
 };
 
 /** Explicit choices for one review. They never change the saved settings. */
 export type Overrides = {
 	readonly model?: string;
 	readonly thinking?: string;
+	/** The ID of a configured profile. */
 	readonly profile?: string;
 };
 
@@ -67,7 +86,7 @@ export type Inherited = {
 /**
  * The resolved choice for one review. An absent model or thinking level means: use Pi's own default.
  *
- * Sources are "override", "profile:<name>", "target:<kind>", "defaults", "inherited" or "pi" (nothing set).
+ * Sources are "override", "profile:<id>", "target:<kind>", "defaults", "inherited" or "pi" (nothing set).
  */
 export type Selection = {
 	readonly model?: string;
@@ -79,6 +98,14 @@ export type Selection = {
 	 * without that level is then an error. When false, Pi's adjustment to a supported level applies.
 	 */
 	readonly strictThinking: boolean;
+	/** The selected profile. Absent when the review uses none. */
+	readonly profile?: {
+		readonly id: string;
+		/** The configured name, or the ID when there is none. */
+		readonly name: string;
+		readonly description?: string;
+		readonly instructions?: string;
+	};
 };
 
 /** Stable codes of {@link SettingsError}. */
@@ -119,7 +146,7 @@ export class SettingsError extends Error {
  */
 export function settingsPath(projectRoot?: string): string;
 
-/** Whether a value can name a profile: 1 to 64 letters, digits, ".", "-" or "_", starting with a letter or digit. */
+/** Whether a value can be a profile ID: 1 to 64 letters, digits, ".", "-" or "_", starting with a letter or digit. */
 export function isProfileName(value: unknown): value is string;
 
 /**
@@ -140,7 +167,7 @@ export function readSettings(projectRoot?: string): Settings;
  */
 export function readProjectSettings(projectRoot: string): Settings;
 
-/** Apply overrides to settings: a model or thinking level set in both comes from the overrides. */
+/** Apply overrides to settings: a field set in both comes from the overrides. */
 export function mergeSettings(base: Settings, overrides: Settings): Settings;
 
 /**
@@ -158,7 +185,7 @@ export function mergeSettings(base: Settings, overrides: Settings): Settings;
 export function updateSettings(before: Settings, after: Settings, projectRoot?: string): Promise<Settings>;
 
 /**
- * Resolve the model and thinking level for one review. Does not check that Pi knows the model.
+ * Resolve the model, thinking level and profile for one review. Does not check that Pi knows the model.
  *
  * @throws SettingsError unknown-profile or invalid-selection.
  */

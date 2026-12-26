@@ -12,10 +12,13 @@ import {
 	launchFor,
 } from "./lib/jobs.mjs";
 import { checkFreshness } from "./lib/targets.mjs";
+import type { registerReproduction, RunEvidence } from "./reproduction.ts";
 import { registerSource } from "./source.ts";
 import { currentSelection } from "./settings-ui.ts";
 
 const marker = "pi-review-job";
+/** Runs kept in a result. The total is stored beside them. */
+const RUN_LIMIT = 50;
 
 /** Display only; a launcher must pass argv directly, not a joined shell string. */
 export function launchCommand(launch: Awaited<ReturnType<typeof launchFor>>, session?: string) {
@@ -31,12 +34,54 @@ function sessionJob(ctx: ExtensionContext) {
 	}
 }
 
-/** Managed sessions start from an authenticated local job, never a slash command pasted as chat. */
-export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, job: Job) => Promise<void>) {
+/** What a result covers. IDs and names only: guidance and the earlier report stay in the private job. */
+function provenance({ followUp, full, reproduce, selection: { profile } }: Job) {
+	return {
+		mode: followUp?.mode ?? (full ? "full" : reproduce ? "reproduce" : undefined),
+		from: followUp?.from,
+		previousId: followUp?.previousId,
+		profile: profile && { id: profile.id, name: profile.name },
+	};
+}
+
+/** Tell the user when a review covers less than its target, or can ask to run something. */
+function scopeNotice({ followUp, reproduce, target }: Job) {
+	if (followUp) {
+		const range = followUp.from.slice(0, 12) + " to " + target.head.slice(0, 12);
+		return followUp.mode === "since"
+			? "Reviewing only the changes from " + range + ", not the full pull request."
+			: "Following up on review " + followUp.previousId + ": its findings and the changes from " + range + ".";
+	}
+	if (reproduce) return "Reproduction is available. Nothing runs until you approve the exact command.";
+}
+
+/**
+ * Managed sessions start from an authenticated local job, never a slash command pasted as chat.
+ *
+ * @param reproduction - Registers review_reproduce. Tests replace it, because the real one needs Docker.
+ */
+export function managedReview(
+	pi: ExtensionAPI,
+	begin: (ctx: ExtensionContext, job: Job) => Promise<void>,
+	reproduction?: typeof registerReproduction,
+) {
 	let current: Job | undefined;
 	let pending = false;
 	let started = false;
 	let inspectedSource = false;
+	let canReproduce = false;
+	const runs: RunEvidence[] = [];
+	let progress = Promise.resolve();
+	// Pi does not wait for prompt handlers. Keep their writes in order, and never after the final phase.
+	const report = (phase: "active" | "waiting") => {
+		const job = current;
+		if (!job || !pending || !started) return;
+		const written = progress.then(async () => {
+			if (pending) await writeStatus(job, phase);
+		});
+		progress = written.catch(() => {});
+		return written;
+	};
 	let blocked = false;
 	let reply: { model: string; stopReason: string; text: string } | undefined;
 	pi.registerFlag("review-job", { type: "string", description: "Start a prepared pi-review job by absolute path." });
@@ -50,8 +95,14 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		return { trusted: "undecided" };
 	});
 	pi.on("tool_call", async (event) => {
-		if (blocked || (current?.isolated && event.toolName !== "review_source")) {
-			return { block: true, reason: "Isolated review: only pinned source inspection is enabled." };
+		const allowed = event.toolName === "review_source" || (canReproduce && event.toolName === "review_reproduce");
+		if (blocked || (current?.isolated && !allowed)) {
+			return {
+				block: true,
+				reason: canReproduce
+					? "Isolated review: only pinned source inspection and approved reproduction are enabled."
+					: "Isolated review: only pinned source inspection is enabled.",
+			};
 		}
 	});
 	pi.on("input", async () => (blocked ? { action: "handled" } : { action: "continue" }));
@@ -106,6 +157,17 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				registerSource(pi, job, () => {
 					inspectedSource = true;
 				});
+			if (job.isolated && job.target.kind === "issue" && job.reproduce) {
+				// This only offers the tool. Each run still needs its own approval, also after a resume.
+				const register = reproduction ?? (await import("./reproduction.ts")).registerReproduction;
+				register(pi, job, (run) => {
+					runs.push(run);
+				});
+				pi.setActiveTools(["review_source", "review_reproduce"]);
+				canReproduce = true;
+			}
+			const notice = scopeNotice(job);
+			if (notice) ctx.ui.notify(notice, "info");
 			if (saved) {
 				ctx.ui.notify("Reopened review " + job.id + " at " + job.target.head, "info");
 				return;
@@ -135,14 +197,10 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 	pi.on("agent_start", async () => {
 		if (!current || !pending) return;
 		started = true;
-		await writeStatus(current, "active");
+		await report("active");
 	});
-	pi.on("ui_prompt_start", async () => {
-		if (current && pending && started) await writeStatus(current, "waiting");
-	});
-	pi.on("ui_prompt_end", async () => {
-		if (current && pending && started) await writeStatus(current, "active");
-	});
+	pi.on("ui_prompt_start", () => report("waiting"));
+	pi.on("ui_prompt_end", () => report("active"));
 	pi.on("message_end", async ({ message }) => {
 		if (pending && message.role === "assistant")
 			reply = {
@@ -158,6 +216,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		if (!current || !pending || !started) return;
 		const job = current;
 		pending = false;
+		await progress;
 		const noEvidence = job.isolated && !inspectedSource;
 		const phase =
 			aborted || reply?.stopReason === "aborted"
@@ -179,7 +238,9 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				attempt: status.attempt,
 				head: job.target.head,
 				base: job.target.base,
+				...provenance(job),
 				...detail,
+				...(canReproduce && { runs: runs.slice(-RUN_LIMIT), runCount: runs.length }),
 				answer: reply.text,
 			};
 			if (!reply.text.trim()) {
@@ -207,8 +268,10 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		await writeStatus(job, phase, { ...detail, code: phase === "failed" && noEvidence ? "NO_SOURCE_READ" : null });
 	});
 	pi.on("session_shutdown", async () => {
-		if (pending && current) await writeStatus(current, "interrupted");
+		const interrupted = pending;
 		pending = false;
+		await progress;
+		if (interrupted && current) await writeStatus(current, "interrupted");
 	});
 	return {
 		async accept(ctx: ExtensionContext, job: Job) {
@@ -220,5 +283,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			});
 		},
 		isolated: () => current?.isolated ?? false,
+		/** The job of this session, or undefined outside a managed review. */
+		currentJob: () => current,
 	};
 }

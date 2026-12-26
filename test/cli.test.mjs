@@ -1,10 +1,76 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync, execFileSync } from "node:child_process";
+import { spawnSync, execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, existsSync } from "node:fs";
+import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
+
+let hasGh = true;
+try {
+	execFileSync("gh", ["--version"]);
+} catch {
+	hasGh = false;
+}
+
+/** A clone of github.com/acme/scoped with pull request 7 and issue 42, and a CLI that reaches both through a local gh. */
+async function tracker() {
+	const github = await fakeGitHub();
+	const server = newRepo("server");
+	const base = sh(server, "rev-parse", "HEAD");
+	const url = "https://github.com/acme/scoped";
+	const api = "github.com/repos/acme/scoped";
+	const push = (content) => {
+		sh(server, "checkout", "-q", "topic");
+		const head = commit(server, { "topic.txt": content });
+		sh(server, "checkout", "-q", "main");
+		sh(server, "update-ref", "refs/pull/7/head", head);
+		github.routes.set(api + "/pulls/7", {
+			number: 7, title: "Add topic", body: "Why", state: "open", merged: false, draft: false, html_url: url + "/pull/7",
+			head: { sha: head, ref: "topic", label: "acme:topic" }, base: { sha: base, ref: "main" },
+		});
+		return head;
+	};
+	sh(server, "branch", "topic");
+	github.routes.set(api, { full_name: "acme/scoped", default_branch: "main", fork: false });
+	github.routes.set(api + "/issues/7", { number: 7, pull_request: {} });
+	github.routes.set(api + "/issues/42", {
+		number: 42, title: "Crash", body: "It fails", state: "open", comments: 0, html_url: url + "/issues/42",
+		user: { login: "ann" }, author_association: "NONE", created_at: "2026-01-02T03:04:05Z",
+	});
+	github.routes.set(api + "/issues/42/timeline?per_page=100", { pages: [[]] });
+	const cwd = newPath("clone");
+	sh(sandbox, "clone", "-q", "--single-branch", "--branch", "main", server, cwd);
+	sh(cwd, "remote", "set-url", "origin", url + ".git");
+	sh(cwd, "config", "url." + server + ".insteadOf", url + ".git");
+	const agent = newPath("agent");
+	mkdirSync(agent);
+	const env = { ...process.env, PI_CODING_AGENT_DIR: agent };
+	const script = fileURLToPath(new URL("../skills/review/scripts/pi-review.mjs", import.meta.url));
+	// Asynchronous, because this process also serves the tracker.
+	const run = (...args) =>
+		new Promise((resolve) => {
+			execFile(process.execPath, [script, ...args], { cwd, env }, (error, stdout, stderr) => {
+				assert.ok(stdout, stderr);
+				resolve({ exit: error ? error.code : 0, stdout, ...JSON.parse(stdout) });
+			});
+		});
+	/** Move a prepared job through these phases in another process, as Pi does. */
+	const advance = ({ id }, ...phases) => {
+		const jobs = new URL("../lib/jobs.mjs", import.meta.url).href;
+		const code = `import { writeStatus } from ${JSON.stringify(jobs)};
+			for (const phase of ${JSON.stringify(phases)}) await writeStatus({ id: ${JSON.stringify(id)} }, phase);`;
+		execFileSync(process.execPath, ["--input-type=module", "-e", code], { env });
+	};
+	const complete = (item, answer) => {
+		const { id, jobFile, head, base } = item;
+		const result = { schema: 1, id, attempt: 1, head, base, answer };
+		writeFileSync(join(jobFile, "..", "result-1.json"), JSON.stringify(result), { mode: 0o600 });
+		advance(item, "accepted", "active", "completed");
+	};
+	return { cwd, agent, url, push, run, advance, complete };
+}
 
 function cli(t) {
 	const root = mkdtempSync(join(tmpdir(), "pi-review cli "));
@@ -89,6 +155,101 @@ test("invalid invocations return a structured error without opening a session", 
 	assert.equal(res.status, 2);
 	assert.equal(res.error.code, "USAGE");
 });
+
+test("scope options that would be ignored or contradict each other are refused", (t) => {
+	const { run } = cli(t);
+	for (const args of [
+		["pr", "7", "--instructions", "a", "--extra", "a"],
+		["pr", "7", "--follow-up", "--full"],
+		["pr", "7", "--follow-up", "--since", "abcdef1"],
+		["pr", "7", "--since", "abcdef1", "--full"],
+		["pr", "7", "--reproduce"],
+		["issue", "42", "--follow-up"],
+		["commit", "HEAD", "--since", "abcdef1"],
+		["branch", "feature", "--base", "main", "--full"],
+		["pr", "7", "--since="],
+		["pr", "7", "--since", "main"],
+		["pr", "7", "8", "--since", "abcdef1"],
+		["pr", "--all", "--since", "abcdef1"],
+		["resume", "job.json", "--follow-up"],
+		["resume", "job.json", "--instructions", "a"],
+		["history", "pr"],
+		["history", "issue", "42"],
+		["history", "pr", "7", "8"],
+	]) {
+		const { status, error } = run(...args, ...(["resume", "history"].includes(args[0]) ? [] : ["--dry-run"]));
+		assert.deepEqual([status, error?.code], [2, "USAGE"], args.join(" "));
+	}
+});
+
+test(
+	"output names the scope, checkpoint and profile of a review but no guidance or earlier report",
+	{ skip: hasGh ? false : "gh is not installed" },
+	async () => {
+		const { cwd, agent, url, push, run, advance, complete } = await tracker();
+		writeFileSync(
+			join(agent, "pi-review.json"),
+			JSON.stringify({
+				version: 1,
+				profiles: { strict: { name: "Strict review", description: "Errors first", instructions: "SECRET focus" } },
+			}),
+		);
+		const seen = [];
+		const review = async (...args) => {
+			const { exit, stdout, items } = await run(...args);
+			assert.equal(exit, 0, stdout);
+			seen.push(stdout);
+			return items[0];
+		};
+		const refs = () => sh(cwd, "for-each-ref");
+		const profile = { id: "strict", name: "Strict review" };
+
+		const oldHead = push("one");
+		const prepare = ["pr", "7", "--prepare", "--json", "--profile", "strict"];
+		const first = await review(...prepare, "--instructions", "SECRET request");
+		assert.deepEqual([first.decision, first.mode, first.profile], ["new", undefined, profile]);
+		complete(first, "SECRET report");
+		const newHead = push("two");
+
+		const before = refs();
+		const blocked = await review("pr", "7", "--follow-up", "--dry-run", "--compact");
+		assert.deepEqual([blocked.phase, blocked.mode, blocked.from], ["planned", "follow-up", undefined]);
+		assert.equal(blocked.blockers[0].code, "MISSING_HISTORY");
+		assert.equal(refs(), before, "a dry run fetches nothing");
+
+		const second = await review(...prepare, "--follow-up");
+		assert.deepEqual(
+			[second.decision, second.head, second.mode, second.from, second.previousId, second.profile],
+			["new", newHead, "follow-up", oldHead, first.id, profile],
+		);
+		assert.ok(second.launch.argv.includes(second.jobFile));
+		const planned = await review("pr", "7", "--follow-up", "--dry-run", "--compact", "--profile", "strict");
+		assert.deepEqual(
+			[planned.mode, planned.from, planned.previousId, planned.profile, planned.blockers],
+			["follow-up", oldHead, first.id, profile, undefined],
+		);
+		const since = await review("pr", "7", "--since", oldHead, "--prepare", "--compact");
+		assert.deepEqual([since.mode, since.from], ["since", oldHead]);
+		const full = await review("pr", "7", "--full", "--prepare", "--compact");
+		assert.equal(full.mode, "full");
+		advance(full, "failed");
+		const retried = await review("pr", "7", "--full", "--retry", "--prepare", "--compact");
+		assert.deepEqual([retried.id, retried.phase, retried.mode], [full.id, "prepared", "full"]);
+		assert.equal((await review("issue", "42", "--reproduce", "--prepare", "--compact")).mode, "reproduce");
+
+		const history = await run("history", "pr", url + "/pull/7");
+		assert.equal(history.exit, 0, history.stdout);
+		assert.deepEqual(
+			history.items.map(({ id, head }) => ({ id, head })),
+			[{ id: first.id, head: oldHead }],
+			"only a completed review is a checkpoint",
+		);
+		const compact = await run("settings", "--compact");
+		assert.equal(compact.settings.profiles.strict.description, "Errors first");
+		for (const text of [...seen, history.stdout, compact.stdout]) assert.doesNotMatch(text, /SECRET/);
+		assert.match((await run("settings", "--json")).stdout, /SECRET focus/, "full settings stay complete");
+	},
+);
 
 test("failed jobs retain their identity and can be retried by file", (t) => {
 	const { run, head, root, cwd } = cli(t);

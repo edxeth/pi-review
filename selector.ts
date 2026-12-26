@@ -2,7 +2,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import type { Request } from "./lib/targets.mjs";
-import { words } from "./arguments.ts";
+import type { Checkpoint } from "./lib/follow-up.mjs";
+import { type ReviewMode, words } from "./arguments.ts";
 import { Container, fuzzyFilter, Input, type SelectItem, SelectList, Spacer, Text } from "@earendil-works/pi-tui";
 
 async function getLocalBranches(pi: ExtensionAPI): Promise<string[]> {
@@ -77,6 +78,53 @@ const REVIEW_PRESETS = [
 
 const TOGGLE_CUSTOM_INSTRUCTIONS_VALUE = "toggleCustomInstructions" as const;
 type ReviewPresetValue = (typeof REVIEW_PRESETS)[number]["value"] | typeof TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
+
+/**
+ * Ask how to review a chosen target. Asks nothing when there is only one way.
+ *
+ * @param checkpoints - Completed reviews of this PR, newest first.
+ * @returns undefined when the user cancels.
+ */
+export async function chooseMode(
+	ctx: ExtensionContext,
+	request: Request,
+	checkpoints: readonly Checkpoint[],
+): Promise<ReviewMode | undefined> {
+	if (request.kind === "issue") {
+		const reproduce = "Also propose reproduction runs (you approve each one)";
+		const choice = await ctx.ui.select("How should Pi investigate this issue?", ["Read the code only", reproduce]);
+		if (choice === undefined) return undefined;
+		return choice === reproduce ? { reproduce: true } : {};
+	}
+	if (request.kind !== "pr" || checkpoints.length === 0) return {};
+
+	const full = "The whole PR, in a new review";
+	const followUp = "Follow up: check earlier findings and new changes";
+	const since = "Only the changes since a reviewed commit";
+	// A review of only some changes cannot be followed up: its findings do not stand for the whole PR.
+	const isPartial = (checkpoint: Checkpoint) => checkpoint.mode === "since";
+	const choice = await ctx.ui.select("This PR was reviewed before. What should Pi review?", [
+		full,
+		...(checkpoints.every(isPartial) ? [] : [followUp]),
+		since,
+	]);
+	if (choice === undefined) return undefined;
+	if (choice === full) return { full: true };
+	if (choice === followUp) return { followUp: true };
+
+	const commits = [...new Set(checkpoints.map(({ head }) => head))].map((head) => {
+		const reviews = checkpoints.filter((checkpoint) => checkpoint.head === head);
+		const [{ at, model }] = reviews;
+		const facts = [head.slice(0, 12), "reviewed " + at.slice(0, 10), model, reviews.every(isPartial) && "changes only"];
+		return { head, label: facts.filter(Boolean).join(" · ").replace(/\p{C}/gu, " ") };
+	});
+	const label = await ctx.ui.select(
+		"Review the changes since:",
+		commits.map((commit) => commit.label),
+	);
+	const commit = commits.find((commit) => commit.label === label);
+	return commit && { since: commit.head };
+}
 
 /** Choose a target without changing the branch. */
 export async function selectTarget(

@@ -4,8 +4,11 @@ import { execFileSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import review from "../review.ts";
+import { loadJob, prepareJob, readStatus, writeStatus } from "../lib/jobs.mjs";
+import { chooseMode } from "../selector.ts";
+import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
 function session(t) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review command "));
@@ -29,6 +32,11 @@ function session(t) {
 	writeFileSync(join(cwd, "my folder", "feature.txt"), "hello");
 	git("add", ".");
 	git("commit", "-qm", "Initial");
+	return { ...open(cwd), agentDir };
+}
+
+/** Load the extension into a fake Pi. A launch starts it as the managed session of that job. */
+function open(cwd, launch) {
 	const handlers = {},
 		entries = [],
 		prompts = [],
@@ -47,24 +55,41 @@ function session(t) {
 			getBranch: () => entries,
 			getLeafId: () => entries.at(-1)?.id ?? null,
 			getSessionId: () => "test",
+			getSessionFile: () => "test.jsonl",
+			getSessionDir: () => launch?.argv[launch.argv.indexOf("--session-dir") + 1],
 		},
 		ui: {
 			notify: (m) => notices.push(m),
 			setWidget() {},
-			select: async () => choices.shift(),
+			// A function picks from the offered options.
+			select: async (_title, options) => {
+				const choice = choices.shift();
+				return typeof choice === "function" ? choice(options) : choice;
+			},
+			custom: async () => choices.shift(),
+			input: async () => choices.shift(),
+			editor: async () => choices.shift(),
 			getEditorText: () => "",
 			setEditorText() {},
 		},
 		navigateTree: async () => ({ cancelled: false }),
+		shutdown() {},
 	};
 	let thinking = "medium";
 	const pi = {
 		registerCommand: (k, v) => (handlers[k] = v.handler),
 		registerTool() {},
 		registerFlag() {},
-		getFlag() {},
+		getFlag: () => launch?.jobFile,
+		getCommands: () => [{ name: "review", source: "extension" }],
 		on(k, h) {
-			handlers[k] = h;
+			const earlier = handlers[k];
+			handlers[k] = earlier
+				? async (...args) => {
+						await earlier(...args);
+						return h(...args);
+					}
+				: h;
 		},
 		getThinkingLevel: () => thinking,
 		setThinkingLevel(level) {
@@ -72,13 +97,18 @@ function session(t) {
 		},
 		getActiveTools: () => [],
 		setActiveTools() {},
-		exec: async (cmd, args) => ({ ...(await promisify(execFile)(cmd, args, { cwd })), code: 0 }),
+		// Like Pi, report a failed command by its exit code.
+		exec: (cmd, args) =>
+			promisify(execFile)(cmd, args, { cwd }).then(
+				(output) => ({ ...output, code: 0 }),
+				({ stdout, stderr, code }) => ({ stdout, stderr, code }),
+			),
 		appendEntry: (customType, data) => entries.push({ type: "custom", customType, data, id: String(entries.length) }),
 		sendUserMessage: (m) => prompts.push(m),
 	};
 	review(pi);
-	handlers.session_start({ reason: "startup" }, ctx);
 	return {
+		started: handlers.session_start({ reason: "startup" }, ctx),
 		handlers,
 		pi,
 		run: (s) => handlers.review(s, ctx),
@@ -215,4 +245,304 @@ test("a default-trusted session cannot silently apply a repository model choice"
 	await s.run("folder .");
 	assert.ok(asked);
 	assert.equal(s.pi.getThinkingLevel(), "medium");
+});
+
+const offered = (text) => (options) => {
+	const option = options.find((option) => option.includes(text));
+	assert.ok(option, text + " is not offered in " + options.join(", "));
+	return option;
+};
+const saveProfile = (s) =>
+	writeFileSync(
+		join(s.agentDir, "pi-review.json"),
+		JSON.stringify({ version: 1, profiles: { security: { name: "Security focus", thinking: "high" } } }),
+	);
+
+test("the picker applies the profile that the user chooses", async (t) => {
+	const s = session(t);
+	saveProfile(s);
+	s.choices.push("folder", ".", offered("Security focus"));
+	await s.run("");
+	assert.equal(s.prompts.length, 1, s.notices.join("; "));
+	assert.equal(s.pi.getThinkingLevel(), "high");
+});
+
+test("cancelling the profile picker starts nothing", async (t) => {
+	const s = session(t);
+	saveProfile(s);
+	s.choices.push("folder", ".", undefined);
+	await s.run("");
+	assert.equal(s.prompts.length, 0);
+	assert.equal(s.pi.getThinkingLevel(), "medium");
+	assert.deepEqual(s.notices, []);
+});
+
+test("a command that names its target asks nothing, also with profiles configured", async (t) => {
+	const s = session(t);
+	saveProfile(s);
+	s.ctx.ui.select = s.ctx.ui.custom = async () => assert.fail("a direct command must not ask");
+	await s.run("folder .");
+	assert.equal(s.prompts.length, 1, s.notices.join("; "));
+	assert.equal(s.pi.getThinkingLevel(), "medium");
+});
+
+const newest = "a".repeat(40);
+const older = "b".repeat(40);
+const checkpoints = [
+	{ id: "3", head: newest, at: "2026-03-03T00:00:00.000Z", mode: "since", model: "local/one" },
+	{ id: "2", head: newest, at: "2026-02-02T00:00:00.000Z", mode: "follow-up", model: "local/two" },
+	{ id: "1", head: older, at: "2026-01-01T00:00:00.000Z", mode: "full" },
+];
+for (const [name, request, reviews, answers, expected] of [
+	["a PR without earlier reviews is reviewed in full without a question", { kind: "pr", ref: "7" }, [], [], {}],
+	["a reviewed PR can get a new full review", { kind: "pr", ref: "7" }, checkpoints, [offered("whole PR")], { full: true }],
+	[
+		"a PR with only partial reviews cannot get a follow-up, but can be reviewed in full",
+		{ kind: "pr", ref: "7" },
+		checkpoints.slice(0, 1),
+		[
+			(options) => {
+				assert.ok(!options.some((option) => option.includes("Follow up")), options.join(", "));
+				return offered("whole PR")(options);
+			},
+		],
+		{ full: true },
+	],
+	["a reviewed PR can get a follow-up", { kind: "pr", ref: "7" }, checkpoints, [offered("Follow up")], { followUp: true }],
+	[
+		"a commit reviewed twice is offered once, and the chosen one is passed as a full ID",
+		{ kind: "pr", ref: "7" },
+		checkpoints,
+		[
+			offered("Only the changes"),
+			(options) => {
+				assert.equal(options.length, 2);
+				return offered(older.slice(0, 12))(options);
+			},
+		],
+		{ since: older },
+	],
+	["cancelling the commit list cancels the review", { kind: "pr", ref: "7" }, checkpoints, [offered("Only the changes"), undefined], undefined],
+	["cancelling the PR question cancels the review", { kind: "pr", ref: "7" }, checkpoints, [undefined], undefined],
+	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("Read the code only")], {}],
+	["an issue can opt in to reproduction", { kind: "issue", ref: "4" }, [], [offered("reproduction")], { reproduce: true }],
+	["cancelling the issue question cancels the investigation", { kind: "issue", ref: "4" }, [], [undefined], undefined],
+]) {
+	test("mode picker: " + name, async () => {
+		const pending = [...answers];
+		const select = async (_title, options) => {
+			assert.ok(pending.length, "unexpected question");
+			return pending.shift()?.(options);
+		};
+		assert.deepEqual(await chooseMode({ ui: { select } }, request, reviews), expected);
+		assert.equal(pending.length, 0);
+	});
+}
+
+let hasGh = true;
+try {
+	execFileSync("gh", ["--version"]);
+} catch {
+	hasGh = false;
+}
+const withGitHub = { skip: hasGh ? false : "gh is not installed" };
+const github = await fakeGitHub();
+
+const selection = {
+	model: "local/offline",
+	thinking: "high",
+	modelSource: "override",
+	thinkingSource: "override",
+	strictThinking: true,
+};
+
+/** Clone a repository that the local GitHub serves with issue 42 and pull request 7. */
+function published() {
+	const name = "acme/app" + github.routes.size;
+	const url = "https://github.com/" + name;
+	const server = newRepo("server");
+	const base = sh(server, "rev-parse", "HEAD");
+	sh(server, "checkout", "-q", "-b", "topic");
+	const head = commit(server, { "topic.txt": "topic" });
+	sh(server, "checkout", "-q", "main");
+	sh(server, "update-ref", "refs/pull/7/head", head);
+	const root = newPath("clone");
+	sh(sandbox, "clone", "-q", server, root);
+	sh(root, "remote", "set-url", "origin", url + ".git");
+	sh(root, "config", "url." + server + ".insteadOf", url + ".git");
+	const at = "github.com/repos/" + name;
+	const person = { user: { login: "ann" }, author_association: "NONE", created_at: "2026-01-02T03:04:05Z" };
+	const issue = { number: 42, title: "Crash", body: "It fails", state: "open", comments: 0, html_url: url + "/issues/42" };
+	github.routes.set(at, { full_name: name, default_branch: "main", fork: false });
+	github.routes.set(at + "/issues/42", { ...issue, ...person });
+	github.routes.set(at + "/issues/42/timeline?per_page=100", { pages: [[]] });
+	github.routes.set(at + "/pulls/7", {
+		...{ number: 7, title: "Topic", body: "", state: "open", merged: false, draft: false, html_url: url + "/pull/7" },
+		...{ head: { sha: head, ref: "topic", label: "acme:topic" }, base: { sha: base, ref: "main" } },
+	});
+	return { server, root, at };
+}
+
+/** Finish the investigation of issue 42 in its managed session, up to /end-review. */
+async function investigation(t, options) {
+	session(t);
+	const { server, root, at } = published();
+	const { job, launch } = await prepareJob(root, { kind: "issue", ref: "42" }, { selection, ...options });
+	const argv = process.argv;
+	process.argv = [...argv, ...launch.argv];
+	t.after(() => (process.argv = argv));
+	const s = open(launch.cwd, launch);
+	await s.started;
+	assert.equal(s.prompts.length, 1, s.notices.join("; "));
+	const visits = [];
+	s.ctx.navigateTree = async (_id, options) => {
+		visits.push(options.summarize);
+		// Pi redraws the conversation from its session entries, which notices are not part of.
+		s.notices.length = 0;
+		return { cancelled: false };
+	};
+	const reviewing = () => s.entries.findLast((e) => e.customType === "review-session").data.active;
+	return { ...s, server, root, job, at, visits, reviewing };
+}
+
+/** The job behind the last launch command that the user was shown. */
+async function preparedJob({ notices }) {
+	const notice = notices.findLast((text) => text.includes("--review-job"));
+	assert.ok(notice, notices.join("; "));
+	return loadJob(/'--review-job' '([^']+)'/.exec(notice)[1]);
+}
+
+test("the picker prepares an issue reproduction that the user opted in to", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	s.choices.push("issue", "42", offered("reproduction"));
+	await s.run("");
+	const job = await preparedJob(s);
+	assert.equal(job.reproduce, true);
+	assert.equal((await readStatus(job)).phase, "prepared");
+	assert.equal(s.prompts.length, 0);
+});
+
+test("the picker prepares a follow-up of the completed review of a PR", withGitHub, async (t) => {
+	session(t);
+	const { root } = published();
+	const { job: earlier } = await prepareJob(root, { kind: "pr", ref: "7" }, { selection });
+	for (const phase of ["launched", "accepted", "active"]) await writeStatus(earlier, phase);
+	const { id, target } = earlier;
+	writeFileSync(
+		join(dirname(earlier.file), "result-1.json"),
+		JSON.stringify({ schema: 1, id, attempt: 1, head: target.head, base: target.base, answer: "One finding" }),
+		{ mode: 0o600 },
+	);
+	await writeStatus(earlier, "completed");
+	const s = open(root);
+	s.choices.push("pullRequest", "7", offered("Follow up"));
+	await s.run("");
+	assert.equal((await preparedJob(s)).followUp.previousId, id);
+});
+
+test("a follow-up without an earlier review is refused with the full review as remedy", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	await s.run("pr 7 --follow-up");
+	assert.ok(!s.notices.some((text) => text.includes("--review-job")), s.notices.join("; "));
+	assert.match(s.notices.at(-1), /--full/);
+});
+
+for (const [option, request] of [
+	["draft a reply", /^Draft a reply[^]*Do not post/],
+	["plan a fix", /^Plan the smallest fix[^]*Do not change files/],
+]) {
+	test("an investigation can " + option + " in the conversation, with its summary and the earlier model settings", withGitHub, async (t) => {
+		const s = await investigation(t);
+		const requests = github.requests.length;
+		s.choices.push(offered(option));
+		await s.end();
+		assert.deepEqual(s.visits, [true]);
+		assert.equal(s.reviewing(), false);
+		assert.equal(s.pi.getThinkingLevel(), "medium");
+		assert.equal(s.prompts.length, 2, s.notices.join("; "));
+		assert.match(s.prompts[1], request);
+		assert.ok((await s.handlers.tool_call({ toolName: "bash" })).block, "the session stays isolated");
+		assert.equal(github.requests.length, requests, "nothing goes to the tracker");
+	});
+}
+
+test("a cancelled return queues no draft", withGitHub, async (t) => {
+	const s = await investigation(t);
+	s.ctx.navigateTree = async () => ({ cancelled: true });
+	s.choices.push(offered("draft a reply"));
+	await s.end();
+	assert.equal(s.prompts.length, 1);
+	assert.equal(s.reviewing(), true);
+});
+
+test("a reproduction session is prepared at the investigated revision and not started", withGitHub, async (t) => {
+	const s = await investigation(t, { instructions: "look at retries" });
+	commit(s.server, { "later.txt": "later" });
+	s.choices.push(offered("reproduction"));
+	await s.end();
+	const job = await preparedJob(s);
+	assert.notEqual(job.id, s.job.id);
+	assert.equal(job.reproduce, true);
+	assert.equal(job.instructions, "look at retries");
+	assert.equal(job.target.head, s.job.target.head);
+	assert.equal((await readStatus(job)).phase, "prepared");
+	assert.equal(s.prompts.length, 1, "nothing is sent to the model");
+	assert.equal(s.reviewing(), false);
+});
+
+for (const [outcome, change, error] of [
+	["the return is cancelled", (s) => (s.ctx.navigateTree = async () => ({ cancelled: true }))],
+	["the return fails", (s) => (s.ctx.navigateTree = async () => Promise.reject(new Error("No summary"))), /No summary/],
+	[
+		"the earlier model settings cannot be restored",
+		(s) =>
+			(s.pi.setThinkingLevel = () => {
+				throw new Error("No such level");
+			}),
+		/No such level/,
+	],
+]) {
+	test("a prepared reproduction session can still be opened when " + outcome, withGitHub, async (t) => {
+		const s = await investigation(t);
+		change(s);
+		s.choices.push(offered("reproduction"));
+		await s.end();
+		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
+		assert.equal(s.reviewing(), true);
+		if (error) assert.match(s.notices.at(-1), error);
+	});
+}
+
+test("a reproduction that cannot be prepared leaves the investigation open", withGitHub, async (t) => {
+	const s = await investigation(t);
+	github.routes.delete(s.at + "/issues/42");
+	s.choices.push(offered("reproduction"));
+	await s.end();
+	assert.deepEqual(s.visits, []);
+	assert.equal(s.reviewing(), true);
+	assert.equal(s.pi.getThinkingLevel(), "high");
+});
+
+test("keeping an existing reproduction leaves the investigation open", withGitHub, async (t) => {
+	const s = await investigation(t);
+	const request = { kind: "issue", ref: "42", base: s.job.target.head };
+	const { job } = await prepareJob(s.root, request, { selection, reproduce: true });
+	await writeStatus(job, "failed");
+	s.choices.push(offered("reproduction"), offered("Keep existing"));
+	await s.end();
+	assert.deepEqual(s.visits, []);
+	assert.equal(s.reviewing(), true);
+});
+
+test("a reproduction session does not offer to prepare another one", withGitHub, async (t) => {
+	const s = await investigation(t, { reproduce: true });
+	s.choices.push((options) => {
+		assert.ok(!options.some((option) => /reproduction/i.test(option)), options.join(", "));
+		return undefined;
+	});
+	await s.end();
+	assert.equal(s.choices.length, 0);
+	assert.equal(s.reviewing(), true);
 });

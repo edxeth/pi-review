@@ -1,3 +1,4 @@
+import type { FollowUp, FollowUpErrorCode } from "./follow-up.mjs";
 import type { Selection } from "./settings.mjs";
 import type { Identity, Request, Resolved } from "./targets.mjs";
 
@@ -19,7 +20,16 @@ export type Job = {
 	/** `snapshot(checkout.root)` when the job was prepared. */
 	readonly snapshot: string;
 	readonly selection: Selection;
+	/** One-off guidance for the reviewer. Read `job.instructions ?? job.extra`; a job has at most one of them. */
+	readonly instructions?: string;
+	/** The same guidance in jobs that were prepared with the older option name. */
 	readonly extra?: string;
+	/** PRs only: review the changes since `from`. Absent for a full review. Its report is private, untrusted data. */
+	readonly followUp?: FollowUp;
+	/** PRs only: a full review was asked for explicitly. */
+	readonly full?: boolean;
+	/** Issues only: a reproduction may be proposed. It permits no command: each run needs its own approval. */
+	readonly reproduce?: boolean;
 	/**
 	 * The checkout is untrusted: start Pi in `launchDir` without project trust and context files.
 	 * False only for uncommitted and folder reviews of a checkout that pi-review did not prepare.
@@ -70,7 +80,18 @@ export type JobStatus = {
 
 export type PrepareOptions = {
 	readonly selection: Selection;
+	/** One-off guidance for the reviewer. */
+	readonly instructions?: string;
+	/** Older name of `instructions`. Giving both is refused. */
 	readonly extra?: string;
+	/** PRs only: check the findings of the last compatible review and review what changed since. */
+	readonly followUp?: boolean;
+	/** PRs only: review what changed since this commit. */
+	readonly since?: string;
+	/** PRs only: start a fresh full review, also when one exists. At most one of followUp, since and full. */
+	readonly full?: boolean;
+	/** Issues only: allow the reviewer to propose a reproduction. It permits no command. */
+	readonly reproduce?: boolean;
 	/** Absolute directory for new worktrees. Default: `worktrees` in pi-review's state directory. */
 	readonly worktreeRoot?: string;
 	/** Ask for a separate review of a target that already has one. */
@@ -103,6 +124,8 @@ export type JobErrorCode =
 	| "job-invalid"
 	| "job-version"
 	| "invalid-status"
+	/** The baseline of a follow-up or range cannot be used. */
+	| FollowUpErrorCode
 	/** The job's current phase does not allow the requested one. */
 	| "invalid-transition";
 
@@ -122,15 +145,16 @@ export class JobError extends Error {
 /**
  * Pin the target of a request and prepare its checkout, or return the job that already covers it.
  *
- * The same target, revision, local changes, model, thinking level and guidance give the same job
- * (`reused: true`) in whatever phase it is: read its status before offering a launch. With `retry`,
+ * The same target, revision, local changes, model, thinking level, profile (its ID and instructions), guidance,
+ * mode and follow-up baseline give the same job (`reused: true`) in whatever phase it is: read its status before
+ * offering a launch. `full` and `secondOpinion` reuse only a job that was not launched yet. With `retry`,
  * a job that failed, was cancelled or lost its process becomes `prepared` again when its checkout is
  * unchanged. A completed job is never reset. PRs, issues, branches and commits get a new worktree
  * and branch; no existing checkout, branch or file is changed or removed, also after a failure.
  *
  * Preparing does not start Pi. Call `writeStatus(job, "launched")` before starting it.
  *
- * @throws JobError, or an error of targets.mjs.
+ * @throws JobError, or an error of targets.mjs or follow-up.mjs.
  */
 export function prepareJob(
 	cwd: string,
@@ -151,9 +175,13 @@ export function loadJob(file: string): Promise<Job>;
  * Check before a launch, and again before content goes to a model, that the job's checkout is
  * registered, at the pinned revision and branch and unchanged, and that its isolation is intact.
  * Isolation and placement are checked first, so `checkout-changed` means that only files differ, as
- * they do when a session with edits is resumed. Remote changes are not checked: see `checkFreshness`.
+ * they do when a session with edits is resumed. The baseline of a follow-up is checked before all of these. Remote
+ * changes are not checked: see `checkFreshness`.
  *
- * @throws JobError
+ * `resume` is only for reopening the job's own conversation, never for a launch or retry. It accepts a later commit in
+ * the checkout, and a follow-up whose earlier review is no longer available. All other checks stay.
+ *
+ * @throws JobError, or an error of follow-up.mjs.
  */
 export function verifyJob(job: Job, options?: {resume?:boolean}): Promise<void>;
 

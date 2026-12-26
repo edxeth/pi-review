@@ -46,6 +46,18 @@ export function words(value: string): string[] {
 	return tokens;
 }
 
+/** How one review differs from a normal full review of its target. No field set means a normal full review. */
+export type ReviewMode = {
+	/** PRs only: check the findings of the last review and everything that changed since. */
+	followUp?: boolean;
+	/** PRs only: review the exact changes after this commit. */
+	since?: string;
+	/** PRs only: start a new full review, also when one exists. */
+	full?: boolean;
+	/** Issues only: let the reviewer propose reproduction runs. It grants no permission to run anything. */
+	reproduce?: boolean;
+};
+
 /** Parse an interactive /review command. Branch takes a base, never a source. */
 export function parseReview(line: string) {
 	const { values, positionals } = parseArgs({
@@ -55,7 +67,13 @@ export function parseReview(line: string) {
 			model: { type: "string" },
 			thinking: { type: "string" },
 			profile: { type: "string" },
+			instructions: { type: "string" },
+			// The earlier name of --instructions.
 			extra: { type: "string" },
+			"follow-up": { type: "boolean" },
+			since: { type: "string" },
+			full: { type: "boolean" },
+			reproduce: { type: "boolean" },
 			repo: { type: "string" },
 			checkout: { type: "boolean" },
 			"no-checkout": { type: "boolean" },
@@ -65,6 +83,15 @@ export function parseReview(line: string) {
 	if (values.checkout && values["no-checkout"]) throw new Error("Choose either --checkout or --no-checkout.");
 	if ((values.checkout || values["no-checkout"]) && kind !== "pr") throw new Error("Checkout flags apply to PRs only.");
 	if (values.repo && kind !== "pr" && kind !== "issue") throw new Error("--repo applies to PRs and issues only.");
+	if (values.instructions !== undefined && values.extra !== undefined)
+		throw new Error("--extra is the earlier name of --instructions. Use --instructions only.");
+	const { "follow-up": followUp, since, full, reproduce } = values;
+	const scopes = [followUp, since !== undefined, full].filter(Boolean).length;
+	if (scopes > 1) throw new Error("Choose one of --follow-up, --since and --full.");
+	if (scopes && kind !== "pr") throw new Error("--follow-up, --since and --full apply to PRs only.");
+	if (since !== undefined && !/^[0-9a-f]{7,64}$/i.test(since))
+		throw new Error("--since needs a commit SHA with at least 7 characters, not " + JSON.stringify(since) + ".");
+	if (reproduce && kind !== "issue") throw new Error("--reproduce applies to issues only.");
 	const request = (): Request | null => {
 		const ref = refs[0];
 		if (!kind) return null;
@@ -80,5 +107,15 @@ export function parseReview(line: string) {
 		);
 	};
 	const { model, thinking, profile, extra, checkout } = values;
-	return { request: request(), overrides: { model, thinking, profile }, extra, checkout };
+	return {
+		request: request(),
+		overrides: { model, thinking, profile },
+		instructions: values.instructions ?? extra,
+		extra,
+		checkout,
+		followUp,
+		since,
+		full,
+		reproduce,
+	};
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { promisify } from "node:util";
-import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
+import { mergeSettings, readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 let scratch;
@@ -65,6 +65,7 @@ test("model and thinking each come from the highest priority that sets them", ()
 				modelSource,
 				thinking: layers[thinkingSource].thinking,
 				thinkingSource,
+				profile: { id: "quick", name: "quick" },
 			});
 		}
 	}
@@ -109,6 +110,13 @@ test("invalid settings files are errors that name the file and field", () => {
 		[{ version: 1, targets: { pull: {} } }, '"pull"'],
 		[{ version: 1, targets: { pr: { thinking: "extreme" } } }, "targets.pr"],
 		[{ version: 1, profiles: { "a b": {} } }, '"a b"'],
+		[{ version: 1, defaults: { instructions: "text" } }, '"instructions"'],
+		[{ version: 1, targets: { pr: { name: "text" } } }, '"name"'],
+		[{ version: 1, profiles: { a: { name: "two\nlines" } } }, "profiles.a: name"],
+		[{ version: 1, profiles: { a: { description: "\u001b[2J" } } }, "profiles.a: description"],
+		[{ version: 1, profiles: { a: { description: " " } } }, "profiles.a: description"],
+		[{ version: 1, profiles: { a: { instructions: "\u009b2J" } } }, "profiles.a: instructions"],
+		[{ version: 1, profiles: { a: { instructions: ["text"] } } }, "profiles.a: instructions"],
 		['{"version":1,"profiles":{"__proto__":{"model":"p/m"}}}', "__proto__"],
 	]) {
 		store(content);
@@ -141,6 +149,27 @@ test("a save that would undo another session's change to the same choice writes 
 	await assert.rejects(updateSettings(before, { ...before, targets: { pr: { model: "p/b" } } }), { code: "settings-conflict" });
 	await assert.rejects(updateSettings(before, { version: 1, targets: before.targets }), { code: "settings-conflict" });
 	assert.equal(readFileSync(settingsPath(), "utf8"), stored);
+});
+
+const PROFILE_FIELDS = ["model", "thinking", "name", "description", "instructions"];
+const profileOf = (who, thinking) => ({ model: "p/" + who, thinking, name: who, description: who + " text", instructions: who + "\n\tmore" });
+
+test("a save never drops or overwrites another session's change to any field of the same profile", async () => {
+	const original = profileOf("original", "low");
+	const theirs = profileOf("theirs", "high");
+	const mine = profileOf("mine", "max");
+	const before = { version: 1, profiles: { deep: original } };
+	const withField = (values, field) => ({ version: 1, profiles: { deep: { ...original, [field]: values[field] } } });
+	for (const field of PROFILE_FIELDS) {
+		store(before);
+		await updateSettings(before, withField(mine, field));
+		assert.deepEqual(readSettings(), withField(mine, field), "an edit of " + field + " alone");
+		for (const theirField of PROFILE_FIELDS) {
+			store(withField(theirs, theirField));
+			await assert.rejects(updateSettings(before, withField(mine, field)), { code: "settings-conflict" }, field + " against " + theirField);
+			assert.deepEqual(readSettings(), withField(theirs, theirField));
+		}
+	}
 });
 
 test("simultaneous saves from separate processes all survive", async () => {
@@ -207,6 +236,28 @@ test("project values replace global ones field by field without changing the ord
 		for (const thinkingRank of order.keys()) {
 			const { model, thinking } = winner(modelRank, thinkingRank);
 			assert.deepEqual({ model, thinking }, { model: "p/" + order[modelRank], thinking: levels[thinkingRank] });
+		}
+	}
+});
+
+test("a selected profile takes each field from the project, else from the global settings", () => {
+	const global = profileOf("global", "low");
+	const local = profileOf("project", "high");
+	const subset = (values, mask) => Object.fromEntries(PROFILE_FIELDS.filter((_, bit) => mask & (1 << bit)).map((field) => [field, values[field]]));
+	for (let globalMask = 0; globalMask < 32; globalMask++) {
+		for (let localMask = 0; localMask < 32; localMask++) {
+			const settings = mergeSettings(
+				{ version: 1, profiles: { deep: subset(global, globalMask) } },
+				{ version: 1, profiles: { deep: subset(local, localMask) } },
+			);
+			const { model, thinking, profile } = resolveSettings(settings, "pr", { profile: "deep" });
+			const actual = { model, thinking, ...profile };
+			for (const [bit, field] of PROFILE_FIELDS.entries()) {
+				const fallback = field === "name" ? "deep" : undefined;
+				const expected = localMask & (1 << bit) ? local[field] : globalMask & (1 << bit) ? global[field] : fallback;
+				assert.equal(actual[field], expected, field + " " + globalMask + " " + localMask);
+			}
+			assert.equal(profile.id, "deep");
 		}
 	}
 });

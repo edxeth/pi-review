@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { identify, listTargets, resolveTarget } from "../../../lib/targets.mjs";
 import { readSettings, resolveSettings } from "../../../lib/settings.mjs";
+import { listCheckpoints, resolveFollowUp } from "../../../lib/follow-up.mjs";
 import {
 	assertLocalReviewAllowed,
 	prepareJob,
@@ -24,10 +25,16 @@ import {
 const usage = `pi-review [options] pr|issue NUMBER_OR_URL ... | commit SHA ... | branch SOURCE ... --base BASE
 pi-review [options] uncommitted | folder PATH ...
 pi-review [options] list pr|issue|branch|commit
+pi-review [options] history pr NUMBER_OR_URL
 pi-review [options] status JOB_FILE | result JOB_FILE | resume JOB_FILE | settings
 Options:
   --cwd DIR --repo HOST/OWNER/REPO --worktree-root DIR
-  --model PROVIDER/MODEL --thinking LEVEL --profile NAME --extra TEXT
+  --model PROVIDER/MODEL --thinking LEVEL --profile NAME --instructions TEXT
+                     --extra is the former name of --instructions
+  --follow-up        PR: check the findings of the last completed review and the changes since then
+  --since SHA        One PR: review only the changes after this commit
+  --full             PR: start a fresh review of the whole pull request
+  --reproduce        Issue: offer reproduction runs. Each run still needs your approval in Pi.
   --all [--drafts]   All PRs (excluding drafts unless requested) or open issues
   --dry-run          Read metadata without preparing a checkout
   --prepare          Return launch descriptions without starting Pi
@@ -44,8 +51,11 @@ function invalid(message) {
 }
 
 function options() {
-	const strings = ["cwd", "repo", "worktree-root", "model", "thinking", "profile", "extra", "base", "limit", "offset"];
+	const strings = ["cwd", "repo", "worktree-root", "model", "thinking", "profile", "instructions", "extra", "since", "base", "limit", "offset"];
 	const switches = [
+		"follow-up",
+		"full",
+		"reproduce",
 		"all",
 		"drafts",
 		"dry-run",
@@ -83,7 +93,7 @@ function options() {
 		)
 			invalid("Invalid --" + key + " for " + kind + ".");
 	}
-	if (values["project-settings"] && ["status", "result", "resume", "list"].includes(kind))
+	if (values["project-settings"] && ["status", "result", "resume", "list", "history"].includes(kind))
 		invalid("Project settings apply to new reviews or settings only.");
 	if (!kind) invalid(usage);
 	const cwd = resolve(values.cwd ?? process.cwd());
@@ -92,6 +102,7 @@ function options() {
 		![
 			"settings",
 			"list",
+			"history",
 			"status",
 			"result",
 			"resume",
@@ -106,6 +117,8 @@ function options() {
 		invalid("Unknown command: " + kind);
 	if (["list", "status", "result", "resume"].includes(kind) && refs.length !== 1)
 		invalid("Expected exactly one argument for " + kind);
+	if (kind === "history" && (refs.length !== 2 || refs[0] !== "pr"))
+		invalid("Use history pr NUMBER_OR_URL to list earlier reviews of one pull request.");
 	if (["settings", "uncommitted"].includes(kind) && refs.length) invalid("Unexpected argument for " + kind);
 	if (values.all && (refs.length || !["pr", "issue"].includes(kind)))
 		invalid("--all requires pr or issue without individual references.");
@@ -113,11 +126,65 @@ function options() {
 	if (kind !== "branch" && values.base) invalid("--base requires a branch source.");
 	if (kind === "list" && !["pr", "issue", "branch", "commit"].includes(refs[0]))
 		invalid("Expected a kind: pr, issue, branch or commit.");
+	checkScope(kind, refs, values);
 	if (values.retry && values["second-opinion"]) invalid("Choose either --retry or --second-opinion.");
 	if (values["dry-run"] && kind === "resume") invalid("Use status to inspect a job.");
-	if (values.json && !values.prepare && !values["dry-run"] && !["settings", "list", "status", "result"].includes(kind))
+	if (values.json && !values.prepare && !values["dry-run"] && !["settings", "list", "history", "status", "result"].includes(kind))
 		invalid("Use --prepare with --json to keep Pi interactive.");
 	return { kind, refs, cwd, settings, values };
+}
+
+/** Refuse options that would otherwise be ignored: the review would then cover something else than requested. */
+function checkScope(kind, refs, values) {
+	if (values.instructions !== undefined && values.extra !== undefined)
+		invalid("Choose either --instructions or --extra. They are two names for the same option.");
+	if (values.instructions !== undefined && ["settings", "list", "history", "status", "result", "resume"].includes(kind))
+		invalid("--instructions applies to new reviews only.");
+	const modes = ["follow-up", "since", "full"].filter((name) => values[name] !== undefined);
+	if (modes.length > 1) invalid("Choose only one of --follow-up, --since and --full.");
+	if (modes.length && kind !== "pr") invalid("--" + modes[0] + " applies to new pull request reviews only.");
+	if (values.reproduce && kind !== "issue") invalid("--reproduce applies to new issue investigations only.");
+	if (values.since === undefined) return;
+	if (!/^[0-9a-f]{7,64}$/i.test(values.since))
+		invalid("--since needs a commit SHA of the pull request, at least 7 characters.");
+	if (values.all || refs.length > 1) invalid("--since applies to one pull request at a time.");
+}
+
+/** What a review covers, for output. The report of the previous review and all guidance stay private. */
+function scopeOf({ followUp, full, reproduce }) {
+	if (followUp) return { mode: followUp.mode, from: followUp.from, previousId: followUp.previousId };
+	if (full) return { mode: "full" };
+	return reproduce ? { mode: "reproduce" } : {};
+}
+
+/** The scope that a preparation would get. A dry run fetches nothing, so the checkpoint may stay unchecked. */
+async function plannedScope(cwd, target, values) {
+	const { "follow-up": followUp, since, full, reproduce } = values;
+	if (!followUp && since === undefined) return scopeOf({ full, reproduce });
+	if (target.unresolved.length) {
+		return {
+			mode: followUp ? "follow-up" : "since",
+			blockers: [
+				{
+					code: "MISSING_HISTORY",
+					message:
+						"The starting commit was not checked: the current head or base commit of the pull request is not in this repository, and a dry run does not fetch it. Fetch it, or use --prepare.",
+				},
+			],
+		};
+	}
+	return scopeOf({ followUp: await resolveFollowUp(cwd, target, { followUp, since }) });
+}
+
+/** Selection and profile for output, without the profile's instructions. */
+function publicSelection({ profile, ...selection }) {
+	return { selection, profile: profile && { id: profile.id, name: profile.name } };
+}
+
+function withoutInstructions(settings) {
+	if (!settings.profiles) return settings;
+	const profiles = Object.entries(settings.profiles).map(([id, { instructions, ...profile }]) => [id, profile]);
+	return { ...settings, profiles: Object.fromEntries(profiles) };
 }
 
 async function start(job, launch) {
@@ -186,8 +253,14 @@ async function configuration(cwd, project) {
 async function main() {
 	const { help, kind, refs, cwd, settings, values } = options();
 	if (help) return console.log(usage);
-	if (kind === "settings")
-		return display({ settings: await configuration(cwd, values["project-settings"]) }, values.json);
+	if (kind === "settings") {
+		const config = await configuration(cwd, values["project-settings"]);
+		return display({ settings: values.compact ? withoutInstructions(config) : config }, values.json);
+	}
+	if (kind === "history") {
+		const items = await listCheckpoints(cwd, { kind: "pr", ref: refs[1], repo: values.repo });
+		return display({ items }, values.json);
+	}
 	if (kind === "list") {
 		const offset = Number(values.offset ?? 0);
 		const limit = values.limit === undefined ? (refs[0] === "commit" ? 200 : undefined) : Number(values.limit);
@@ -282,14 +355,20 @@ async function main() {
 					mergeBase: target.mergeBase,
 					notices: target.notices,
 					unresolved: target.unresolved,
-					selection,
+					...(await plannedScope(cwd, target, values)),
+					...publicSelection(selection),
 					isolated: !["folder", "uncommitted"].includes(kind),
 				});
 				continue;
 			}
 			const { job, launch, reused } = await prepareJob(cwd, request, {
 				selection,
+				instructions: values.instructions,
 				extra: values.extra,
+				followUp: values["follow-up"],
+				since: values.since,
+				full: values.full,
+				reproduce: values.reproduce,
 				worktreeRoot: values["worktree-root"],
 				retry: values.retry,
 				secondOpinion: values["second-opinion"],
@@ -313,7 +392,8 @@ async function main() {
 				base: job.target.base,
 				mergeBase: job.target.mergeBase,
 				notices: job.target.notices,
-				selection,
+				...scopeOf(job),
+				...publicSelection(selection),
 				launch,
 			});
 		} catch (error) {

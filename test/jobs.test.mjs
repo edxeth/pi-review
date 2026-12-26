@@ -413,6 +413,12 @@ test("a job file is refused when it is elsewhere, linked or altered", async (t) 
 			{ checkout: { ...job.checkout, commonDir: base } },
 			{ target: { ...job.target, head: "0".repeat(40) } },
 			{ selection: {} },
+			{ selection: { ...selection, profile: { id: "quick", name: 1 } } },
+			{ instructions: 1 },
+			{ instructions: "new", extra: "old" },
+			{ full: true },
+			{ reproduce: "yes" },
+			{ followUp: { mode: "since", from: job.target.head } },
 		],
 	};
 	for (const [code, changes] of Object.entries(altered)) {
