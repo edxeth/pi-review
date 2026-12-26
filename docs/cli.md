@@ -1,0 +1,66 @@
+# CLI reference
+
+Pi installs the extension and the explicit skill. It does not add a command to `PATH`. The CLI entry point is `skills/review/pi-review.mjs` inside the package. Run it with Node.js. The examples below use the `pi-review` binary name. See [how to install the CLI](setup.md#install-the-cli-on-path).
+
+## Discovery
+
+```sh
+pi-review list issue --compact --limit 30
+pi-review list pr --drafts --json
+pi-review list branch --compact
+pi-review list commit --offset 20 --limit 10
+pi-review settings --project-settings
+```
+
+`list` omits drafts unless you pass `--drafts`. Its response reports `omittedDrafts`. A page with more entries has `truncated: true` and `nextOffset`. Pass that value to `--offset`. The default commit limit is 200. Pagination limits the output, not the number of GitHub requests.
+
+## Review requests
+
+```sh
+pi-review pr 12 14 --dry-run --compact
+pi-review issue 42 --prepare --json
+pi-review branch feature --base origin/main --prepare --json
+pi-review commit HEAD --prepare
+pi-review folder src "test fixtures" --dry-run
+pi-review uncommitted --prepare
+```
+
+The CLI takes a **source** branch and requires `--base`. In contrast, `/review branch BASE` in Pi compares the current branch to the base.
+
+| Option | Effect |
+| --- | --- |
+| `--cwd DIR` | Starts in the supplied directory. |
+| `--repo HOST/OWNER/REPO` | Selects the GitHub repository. The host defaults to `github.com`. |
+| `--worktree-root DIR` | Places new worktrees under this absolute path. |
+| `--all` | Selects all open issues or all open pull requests. Add `--drafts` to include draft pull requests. |
+| `--project-settings` | Reads the starting checkout's project overrides. Use this only for trusted projects. |
+| `--model`, `--thinking`, `--profile`, `--extra` | Apply [review settings and guidance](reference.md) to this request. |
+| `--dry-run` | Resolves metadata without creating jobs or worktrees. A remote comparison can have unresolved fields. |
+| `--prepare` | Prepares the checkout and job without starting Pi. |
+| `--retry` | Retries an unfinished job if the checkout still matches. |
+| `--second-opinion` | Requests an independent review without resetting a completed job. |
+
+## Jobs
+
+```sh
+pi-review status JOB_FILE --json
+pi-review result JOB_FILE --json
+pi-review resume JOB_FILE
+pi-review resume JOB_FILE --retry --prepare --json
+```
+
+A job file identifies one review. A prepared job hasn't started. `resume` starts a prepared job in an interactive terminal. Without a terminal, use `--prepare`. See [how to reopen a saved conversation](setup.md#reopen-a-review).
+
+Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
+
+`result` returns the visible answer for a completed job, not the transcript. Match the job ID, attempt, and revision before combining results. The freshness value describes the check at completion.
+
+## Output
+
+Piped output defaults to compact JSON. To open tabs or spaces, pass the full launch instructions to a terminal host such as Herdr. Use `--compact` for short lists and summaries. Use `--json` to get full launch instructions. Pass `launch.executable`, `launch.argv`, and `launch.cwd` directly to a process launcher. Do not join arguments into a shell command.
+
+JSON responses use schema 1. Check each element of `items` in a batch. A failed item has an error code and message. Exit code 0 means the requested stage succeeded. Exit code 1 means at least one operation failed. Exit code 2 means invalid arguments.
+
+## Private state
+
+New installations keep job records, sessions, results, and default worktrees under `~/.local/state/pi-review/`, separate from preferences. Existing registries with jobs or tracked worktrees stay in place to preserve their paths and trust checks. Keep this data private.

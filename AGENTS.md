@@ -1,0 +1,15 @@
+# pi-review
+
+Keep the Pi extension, the bundled CLI, and the explicit review skill usable without a terminal manager.
+
+- Keep code shared with the CLI in JavaScript modules such as `lib/settings.mjs`. Update the matching declarations in `lib/settings.d.mts` when the settings interface changes. Node runs the CLI without a TypeScript loader.
+- Use the Git runner in `lib/target-git.mjs` for target operations. It disables hooks and ignores Git variables that could redirect a command to another checkout. Check checkout filters before creating a worktree.
+- Resolve project settings in the trusted source checkout. A review target must never choose the model provider that receives its own code. See `test/direct.test.mjs`.
+- Check isolation on resume as well as startup. A terminal title or exit code does not prove that Pi accepted a review. Exercise lifecycle changes through `test/managed.test.mjs`.
+- Use temporary agent directories and a clean environment for process tests. Do not start a login shell to find a test double. Shell startup can put the real Pi executable ahead of the double on `PATH`.
+
+## Checks
+
+Run `npm run typecheck` and `npm test` before handoff. Install `gh` to run the tracker tests. They use a local socket, not GitHub.
+
+For package changes, run `npm pack --dry-run` and check that the CLI and skill are present. Test discovery in a clean Pi installation. A duplicate extension can turn a slash command into an ordinary model prompt.
