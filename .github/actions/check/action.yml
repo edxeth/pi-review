@@ -1,0 +1,21 @@
+name: Check one Node version
+description: Install, typecheck, test, and verify the CLI and package.
+inputs:
+  node:
+    description: Node.js version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: ${{ inputs.node }}
+        cache: npm
+    - shell: bash
+      run: |
+        node --version
+        npm ci --ignore-scripts
+        npm run typecheck
+        npm test
+        node skills/review/pi-review.mjs --help
+        npm pack --dry-run
