@@ -104,6 +104,35 @@ test("a managed review acknowledges the exact job, restricts tools, and records 
 	assert.equal(status.detail.replyModel, "fixture/test");
 	assert.equal(status.detail.thinking, "high");
 });
+for (const reason of ["startup", "new"]) {
+	test(`a completed job survives ${reason} without another model request`, async (t) => {
+		const { job, open, entries } = await fixture(t);
+		const first = open();
+		await first.start();
+		await first.events.agent_start();
+		await first.tools.review_source.execute("tool", { action: "diff" });
+		await first.events.message_end({
+			message: {
+				role: "assistant",
+				provider: "fixture",
+				model: "test",
+				stopReason: "stop",
+				content: [{ type: "text", text: "First verdict" }],
+			},
+		});
+		await first.events.agent_settled({ aborted: false }, first.ctx);
+		const completed = await readStatus(job);
+		assert.equal(completed.phase, "completed");
+		entries.length = 0; // the new runtime has no saved job marker
+		const next = open();
+		await next.events.session_start({ reason }, next.ctx);
+		await next.events.session_shutdown();
+		assert.equal(next.calls(), 0);
+		assert.deepEqual(await readStatus(job), completed);
+		assert.equal(JSON.parse(readFileSync(join(dirname(job.file), "result-1.json"), "utf8")).answer, "First verdict");
+	});
+}
+
 test("a normal assistant stop without pinned source inspection is not a completed review", async (t) => {
 	const { job, open } = await fixture(t);
 	const s = open();

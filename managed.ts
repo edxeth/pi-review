@@ -65,7 +65,13 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			if (typeof file !== "string") throw new Error("Missing review job file.");
 			const job = await loadJob(file);
 			const launch = await launchFor(job);
-			if (!saved) starting = job;
+			if (!saved) {
+				const status = await readStatus(job);
+				if (status.phase === "completed") {
+					throw new Error("Review already completed. Reopen with " + launchCommand(launch) + " --continue");
+				}
+				starting = job;
+			}
 			const reopen = () => launchCommand(launch, ctx.sessionManager.getSessionFile());
 			if (
 				flag !== job.file ||
@@ -115,7 +121,9 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			try {
 				if (starting) {
 					const status = await readStatus(starting);
-					if (status.phase === "prepared" || status.phase === "launched" || status.detail.pid === process.pid) {
+					const ownAttempt =
+						["accepted", "active", "waiting"].includes(status.phase) && status.detail.pid === process.pid;
+					if (status.phase === "prepared" || status.phase === "launched" || ownAttempt) {
 						await writeStatus(starting, "failed", { code: "START_FAILED", message: message.slice(0, 512) });
 					}
 				}

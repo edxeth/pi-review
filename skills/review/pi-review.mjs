@@ -10,7 +10,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { listTargets, resolveTarget } from "../../lib/targets.mjs";
 import { readSettings, resolveSettings } from "../../lib/settings.mjs";
-import { prepareJob, loadJob, retryJob, launchFor, readStatus, writeStatus, verifyJob } from "../../lib/jobs.mjs";
+import {
+	assertLocalReviewAllowed,
+	prepareJob,
+	loadJob,
+	retryJob,
+	launchFor,
+	readStatus,
+	writeStatus,
+	verifyJob,
+} from "../../lib/jobs.mjs";
 
 const usage = `pi-review [options] pr|issue NUMBER_OR_URL ... | commit SHA ... | branch SOURCE ... --base BASE
 pi-review [options] uncommitted | folder PATH ...
@@ -207,6 +216,7 @@ async function main() {
 		try {
 			const selection = resolveSettings(config, kind, settings);
 			if (values["dry-run"]) {
+				if (kind === "folder" || kind === "uncommitted") await assertLocalReviewAllowed(cwd);
 				const target = await resolveTarget(cwd, request, { jobId: randomUUID(), dryRun: true });
 				items.push({
 					target: request,

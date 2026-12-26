@@ -7,7 +7,7 @@ import { parseReview } from "./arguments.ts";
 import { selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
 import { type Request, type Resolved, type Identity, identify, snapshot, resolveTarget } from "./lib/targets.mjs";
-import { prepareJob, readStatus, type Job } from "./lib/jobs.mjs";
+import { assertLocalReviewAllowed, prepareJob, readStatus, type Job } from "./lib/jobs.mjs";
 import { readSettings, resolveSettings, type Selection } from "./lib/settings.mjs";
 import { currentSelection, applySelection, restoreSelection, configureSettings } from "./settings-ui.ts";
 import { managedReview, launchCommand } from "./managed.ts";
@@ -228,6 +228,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			);
 			return;
 		}
+		if (request.kind === "folder" || request.kind === "uncommitted") await assertLocalReviewAllowed(ctx.cwd);
 		const target = await resolveTarget(ctx.cwd, request, { jobId: randomUUID() });
 		const entries = ctx.sessionManager.getEntries();
 		const first = entries.find((e) => e.type === "message" && e.message.role === "user");

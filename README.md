@@ -38,6 +38,8 @@ Open a new Pi session in your repository. Use `/review` to open the selector or 
 
 Put trusted project guidance in a committed `REVIEW_GUIDELINES.md` at the repository root. Reviews read it from the pinned base (the current commit for a local snapshot), not an uncommitted file or proposed PR edit. The PR flags `--checkout` and `--no-checkout` both preserve your working branch: checkout happens in an isolated worktree, never over the caller.
 
+PRs, issues and individual commits always use an isolated job. For local changes or a folder, use a trusted development checkout. Running these two modes in an isolated worktree would hide your edits from the pinned reader, so the launcher refuses them. To review a change you made in an isolated worktree, commit it on its own branch and review that commit.
+
 For isolated reviews, Pi prepares a worktree and displays a launch command. Use it in another terminal. No branch switch in your existing checkout is needed. A prepared job is not a running review. The job starts Pi in a neutral directory and gives it read-only access to the pinned Git content through `review_source`. This is static review, not a test run.
 
 For a direct review in an existing conversation, choose **Empty branch** for separate review context or **Current session** to include the conversation. Use `/end-review` to return. You can summarize a review branch or, when the destination still matches, request local fixes. If the branch or files changed, check the findings against the new state first. Isolated review sessions do not automatically hand changes to a different checkout.
@@ -53,7 +55,7 @@ Use `/review settings` to select defaults, per-target choices and named profiles
 
 Each field resolves separately: command override, selected profile, target, global review defaults, then the calling Pi session or the standalone Pi defaults. If a model cannot use an explicitly requested thinking level, the review stops. When a lower-priority thinking setting is inherited, Pi can adjust it to a supported level. Direct reviews restore the original model and thinking when you return.
 
-Model and thinking changes affect the review session, not Pi's global defaults. When reopening an isolated session, keep the full safe launch command; a bare resume command can omit isolation flags. If Pi blocks a resume, it reports how to reopen it safely.
+Model and thinking changes affect the review session, not Pi's global defaults. To reopen an isolated review, append `--session /path/to/saved-session.jsonl` to the full launch command, or append `--continue` for the latest session in its private directory. The launch command alone starts a new review, not a resume. A completed job cannot run again. Choose a second opinion for a new assessment. A bare Pi resume can omit required isolation flags.
 
 The settings file is `pi-review/settings.json` inside Pi's agent directory. Example:
 
@@ -103,6 +105,12 @@ pi-review resume /path/to/job.json
 `--dry-run` reads metadata without preparing a new worktree. `--prepare` returns the launch details without starting Pi. Use `--all` deliberately for open issues or PRs (draft PRs require `--drafts`). Use `--worktree-root PATH` to choose where new checkouts live. Keep the worktree until you are finished with follow-up work. An interactive terminal runs jobs sequentially. A host can use the JSON launch descriptions to create a terminal per job. Pass the executable, cwd and arguments directly, never via shell evaluation.
 
 JSON responses use schema 1. A batch contains an `items` array with per-target outcomes. Exit status 0 means the requested stage succeeded, 1 indicates a failure or partial failure, and 2 means invalid invocation. A launch is not confirmed until the extension acknowledges it. Reuse an existing review rather than starting it twice. Request `--second-opinion` deliberately for a separate job. Inspect an interrupted job before using `--retry`.
+
+## Workspace cleanup
+
+If a checkout needs an external Git filter (for example Git LFS), or does not come out clean, preparation can stop rather than run project code or discard changes. Inspect the reported checkout and its status before retrying.
+
+Use `git worktree list` to identify a finished job's checkout. Close its session and preserve any edits and commits first. From another checkout use `git worktree remove /path/to/checkout` without force. Delete the corresponding local branch with `git branch -d pi-review-…` only if you no longer need it. Private revision pins are listed by `git for-each-ref refs/pi-review/JOB_ID/`. After retiring that job, an individual pin can be removed with `git update-ref -d REF_NAME EXPECTED_OID`. Removing a worktree can prevent reopening that review. The private job directory retains its results and session files.
 
 ## Trust and privacy
 

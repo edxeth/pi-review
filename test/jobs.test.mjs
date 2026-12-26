@@ -258,6 +258,9 @@ test("a retry never resets a completed review", async (t) => {
 	for (const phase of ["accepted", "active", "completed"]) await writeStatus(job, phase);
 	const { reused } = await prepareJob(repo, feature, { ...options, retry: true });
 	assert.deepEqual([reused, (await readStatus(job)).phase], [true, "completed"]);
+	for (const phase of ["accepted","active","failed","interrupted"]) {
+		await rejectsWith(writeStatus(job, phase), "invalid-transition");
+	}
 });
 
 test("a second opinion is a separate job, but not twice before it is launched", async (t) => {
@@ -314,16 +317,15 @@ test("local changes are reviewed in place with the user's normal Pi startup", as
 	assert.notEqual((await prepareJob(repo, { kind: "uncommitted" }, options)).job.id, job.id);
 });
 
-test("local changes in a prepared worktree still start isolated", async (t) => {
+test("pinned-source jobs refuse local reviews in prepared worktrees rather than ignoring edits", async (t) => {
 	const { repo, feature } = await setup(t);
 	const { job } = await prepareJob(repo, feature, options);
 	await writeFile(join(job.checkout.root, "a.txt"), "changed\n");
-	const inner = await prepareJob(job.checkout.root, { kind: "uncommitted" }, options);
-	assert.equal(inner.job.checkout.root, job.checkout.root);
-	assert.equal(inner.job.isolated, true);
-	assert.ok(inner.launch.argv.includes("--no-approve"));
-	assert.notEqual(inner.launch.cwd, job.checkout.root);
-	await verifyJob(inner.job);
+	assert.equal(await isUntrustedWorktree(job.checkout.root), true);
+	for (const request of [{ kind: "uncommitted" }, { kind: "folder", paths: ["."] }]) {
+		await rejectsWith(prepareJob(job.checkout.root, request, options), "local-in-isolated");
+	}
+	assert.equal(await readFile(join(job.checkout.root, "a.txt"), "utf8"), "changed\n");
 });
 
 test("a prepared worktree stays untrusted in subdirectories and after a move or copy", async (t) => {

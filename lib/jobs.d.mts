@@ -90,6 +90,7 @@ export type JobErrorCode =
 	/** It cannot be proved that the job's process has ended, for example on another machine. */
 	| "job-owner-unknown"
 	/** A state, worktree or launch directory is not safe to use. */
+	| "local-in-isolated"
 	| "unsafe-location"
 	| "worktree-failed"
 	/** The checkout is gone, or Git no longer has it registered. */
@@ -139,6 +140,9 @@ export function prepareJob(
 
 /** Retry the same unfinished job after checking its owner and checkout. */
 export function retryJob(job: Job): Promise<void>;
+
+/** Refuse local targets in isolated review worktrees: their tools see only pinned objects. */
+export function assertLocalReviewAllowed(cwd: string): Promise<void>;
 
 /** Read a prepared job. Only a file in pi-review's private state directory is accepted. */
 export function loadJob(file: string): Promise<Job>;
