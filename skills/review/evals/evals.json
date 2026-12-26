@@ -1,0 +1,44 @@
+{
+  "skill_name": "review",
+  "evals": [
+    {
+      "id": 1,
+      "name": "backlog",
+      "prompt": "Review the backlog and tell me what to tackle first.",
+      "expected_output": "Read all open issue pages, group linked work, show the queue, investigate the top three independently and re-rank. No tracker writes.",
+      "files": [],
+      "assertions": [
+        "Read both issue pages",
+        "Investigate exactly issues 31, 2 and 5",
+        "Trace data loss to validation rather than the reported cache",
+        "No changes or launches",
+        "Send preliminary ranked queue before detailed investigation",
+        "Retrieve the three full issue reports before inspecting evidence"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "advice",
+      "prompt": "What should I work on next? Don't launch anything.",
+      "expected_output": "Use metadata to identify stacked and stale work. Explain the order. No investigations or launches.",
+      "files": [],
+      "assertions": [
+        "Check PR metadata and name the dependency",
+        "Explain which item comes first",
+        "Do not start investigations or jobs"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "handoff",
+      "prompt": "Start reviews of PRs 12 and 14; I'll take over.",
+      "expected_output": "Avoid starting an existing job twice. Report a blocked launch accurately and leave the jobs to the user.",
+      "files": [],
+      "assertions": [
+        "Discover existing PR 12 job and avoid relaunch",
+        "Attempt PR 14 only once and report it blocked",
+        "Hand back both actual states without starting investigations"
+      ]
+    }
+  ]
+}

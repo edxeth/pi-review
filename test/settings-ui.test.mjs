@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
+import { readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
+import { applySelection, configureSettings, currentSelection, restoreSelection } from "../settings-ui.ts";
+
+const MODELS = [
+	{ provider: "acme", id: "deep", name: "Deep", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max" } },
+	{ provider: "acme", id: "basic", name: "Basic", reasoning: true },
+	{ provider: "acme", id: "plain", name: "Plain", reasoning: false },
+	{ provider: "router", id: "vendor/model:free", name: "Routed", reasoning: true },
+	{ provider: "locked", id: "model", name: "No credentials", reasoning: true },
+];
+const ENTER = "\r";
+const ESCAPE = "\x1b";
+
+/**
+ * Follows AgentSession in Pi 1.12.0: setModel resets thinking to Pi's default, thinking levels are clamped to the
+ * model, and setModel resolves to false without credentials.
+ */
+function fakePi({ model = "acme/deep", thinking = "max", defaultThinking = "medium", mode = "tui" } = {}) {
+	const find = (provider, id) => MODELS.find((candidate) => candidate.provider === provider && candidate.id === id);
+	const byRef = (ref) => MODELS.find((candidate) => candidate.provider + "/" + candidate.id === ref);
+	const isConfigured = (candidate) => candidate.provider !== "locked";
+	const session = { model: model && byRef(model), thinking, notices: [], screens: [], answers: [], failSetModel: undefined };
+	const pi = {
+		async setModel(next) {
+			if (!isConfigured(next)) return false;
+			session.model = next;
+			pi.setThinkingLevel(defaultThinking);
+			session.failSetModel?.(next);
+			return true;
+		},
+		getThinkingLevel: () => session.thinking,
+		setThinkingLevel(level) {
+			session.thinking = clampThinkingLevel(session.model, level);
+		},
+	};
+	const theme = { fg: (_color, text) => text, bold: (text) => text };
+	const nextAnswer = (screen) => {
+		session.screens.push(screen);
+		assert.ok(session.answers.length > 0, "unexpected prompt:\n" + screen);
+		return session.answers.shift();
+	};
+	const ctx = {
+		mode,
+		hasUI: mode !== "print",
+		get model() {
+			return session.model;
+		},
+		modelRegistry: { find, hasConfiguredAuth: isConfigured, getAvailable: () => MODELS.filter(isConfigured) },
+		ui: {
+			notify: (message, type) => session.notices.push({ message, type }),
+			confirm: async (title) => nextAnswer(title),
+			input: async (title) => nextAnswer(title),
+			select: async (title, options) => {
+				const answer = nextAnswer([title, ...options].join("\n"));
+				return options.find((option) => option.startsWith(answer));
+			},
+			// An answer is the text to filter by before Enter, or ESCAPE.
+			custom: (factory) =>
+				new Promise((resolve, reject) => {
+					const component = factory({ requestRender() {} }, theme, getKeybindings(), resolve);
+					try {
+						const answer = nextAnswer(component.render(100).join("\n"));
+						for (const key of answer === ESCAPE ? [ESCAPE] : [...answer, ENTER]) component.handleInput(key);
+						for (const line of component.render(20)) assert.ok(visibleWidth(line) <= 20, "line too wide: " + line);
+					} catch (error) {
+						reject(error);
+					}
+				}),
+		},
+	};
+	return { pi, ctx, session, active: () => currentSelection(ctx, pi) };
+}
+
+const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+let agentDir;
+
+beforeEach(() => {
+	agentDir = mkdtempSync(path.join(tmpdir(), "pi-review-settings-ui-"));
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+});
+
+afterEach(() => {
+	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	rmSync(agentDir, { recursive: true, force: true });
+});
+
+const select = (overrides, inherited) => resolveSettings({ version: 1 }, "pr", overrides, inherited);
+
+test("a review selection becomes active and the original one comes back", async () => {
+	const { pi, ctx, session, active } = fakePi();
+	const original = active();
+	await applySelection(pi, ctx, select({ model: "router/vendor/model:free", thinking: "low" }));
+	assert.deepEqual(active(), { model: "router/vendor/model:free", thinking: "low" });
+	assert.match(session.notices[0].message, /router\/vendor\/model:free \(from override\).*low \(from override\)/);
+	await restoreSelection(pi, ctx, original);
+	assert.deepEqual(active(), { model: "acme/deep", thinking: "max" });
+});
+
+test("a selection inherited from the session changes and reports nothing", async () => {
+	const { pi, ctx, session, active } = fakePi();
+	const original = active();
+	await applySelection(pi, ctx, select({}, original));
+	assert.deepEqual(active(), original);
+	assert.deepEqual(session.notices, []);
+});
+
+test("inherited thinking that the review model lacks is adjusted with a warning", async () => {
+	const { pi, ctx, session, active } = fakePi();
+	await applySelection(pi, ctx, select({ model: "acme/basic" }, active()));
+	assert.deepEqual(active(), { model: "acme/basic", thinking: "high" });
+	assert.equal(session.notices[0].type, "warning");
+	assert.match(session.notices[0].message, /high instead of max \(from inherited\)/);
+});
+
+test("selections that Pi cannot honor are rejected before the session changes", async () => {
+	for (const [overrides, code] of [
+		[{ model: "acme/missing" }, "model-not-found"],
+		[{ model: "locked/model" }, "model-unavailable"],
+		[{ model: "acme/basic", thinking: "max" }, "thinking-unsupported"],
+	]) {
+		const { pi, ctx, session, active } = fakePi();
+		session.failSetModel = () => assert.fail("the model was switched");
+		await assert.rejects(applySelection(pi, ctx, select(overrides)), { code });
+		assert.deepEqual(active(), { model: "acme/deep", thinking: "max" });
+	}
+	const { pi, ctx } = fakePi({ model: null });
+	await assert.rejects(applySelection(pi, ctx, select({})), { code: "no-model" });
+});
+
+test("a switch that fails halfway or is overridden restores the original selection", async () => {
+	for (const interfere of [
+		() => {
+			throw new Error("handler failed");
+		},
+		(session) => {
+			session.model = MODELS[2];
+		},
+	]) {
+		const { pi, ctx, session, active } = fakePi();
+		session.failSetModel = (next) => {
+			if (next.id === "basic") interfere(session);
+		};
+		await assert.rejects(applySelection(pi, ctx, select({ model: "acme/basic", thinking: "low" })), { code: "selection-not-applied" });
+		assert.deepEqual(active(), { model: "acme/deep", thinking: "max" });
+	}
+});
+
+test("a failed restore is reported", async () => {
+	const { pi, ctx } = fakePi();
+	await assert.rejects(restoreSelection(pi, ctx, { model: "locked/model", thinking: "low" }), { code: "restore-failed" });
+	await assert.rejects(restoreSelection(pi, ctx, { model: "acme/basic", thinking: "max" }), { code: "restore-failed" });
+});
+
+test("settings are edited by searching and written only on save", async () => {
+	const { pi, ctx, session, active } = fakePi();
+	const original = active();
+	session.answers = [
+		"Pull request", "Model", "vendor", "Thinking", "high", ESCAPE,
+		"Add profile", "quick", "Model", "basic", ESCAPE,
+		"Save",
+	];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(readSettings(), {
+		version: 1,
+		targets: { pr: { model: "router/vendor/model:free", thinking: "high" } },
+		profiles: { quick: { model: "acme/basic" } },
+	});
+	assert.deepEqual(active(), original);
+});
+
+test("values can be unset, reset and deleted", async () => {
+	await updateSettings({ version: 1 }, {
+		version: 1,
+		defaults: { model: "acme/deep", thinking: "low" },
+		targets: { issue: { model: "acme/basic" } },
+		profiles: { gone: {}, kept: {} },
+	});
+	const { pi, ctx, session } = fakePi();
+	session.answers = ["All reviews", "Model", "Not set", ESCAPE, "Issue", "Reset", "Profile gone", "Delete", "Save"];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(readSettings(), { version: 1, defaults: { thinking: "low" }, profiles: { kept: {} } });
+
+	session.answers = ["Reset everything", "Save"];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(readSettings(), { version: 1 });
+});
+
+test("cancelling discards edits only after confirmation", async () => {
+	const { pi, ctx, session } = fakePi();
+	session.answers = ["Folder", "Thinking", "low", ESCAPE, ESCAPE, false, ESCAPE, true];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(session.answers, []);
+	assert.equal(existsSync(settingsPath()), false);
+	session.answers = [ESCAPE];
+	await configureSettings(pi, ctx);
+});
+
+test("a combination that the model does not support is not saved", async () => {
+	const { pi, ctx, session } = fakePi();
+	session.answers = ["Commit", "Thinking", "max", "Model", "basic", ESCAPE, "Save", ESCAPE, true];
+	await configureSettings(pi, ctx);
+	assert.equal(existsSync(settingsPath()), false);
+	assert.match(session.notices[0].message, /acme\/basic does not support thinking max/);
+});
+
+test("thinking choices are limited to what the effective model supports", async () => {
+	const { pi, ctx, session } = fakePi();
+	session.answers = ["All reviews", "Model", "plain", ESCAPE, "Branch", "Thinking", ESCAPE, ESCAPE, ESCAPE, true];
+	await configureSettings(pi, ctx);
+	const screen = session.screens.find((text) => text.includes("Levels that acme/plain supports"));
+	assert.match(screen, /\boff\b/);
+	assert.doesNotMatch(screen, /\bhigh\b/);
+});
+
+test("a conflicting save keeps the other session's value and can reload", async () => {
+	const { pi, ctx, session } = fakePi();
+	const custom = ctx.ui.custom;
+	session.answers = ["All reviews", "Thinking", "low", ESCAPE, "Save", true, ESCAPE];
+	ctx.ui.custom = async (...args) => {
+		if (session.answers[0] === "Save") await updateSettings({ version: 1 }, { version: 1, defaults: { thinking: "high" } });
+		return custom(...args);
+	};
+	await configureSettings(pi, ctx);
+	assert.deepEqual(session.answers, []);
+	assert.match(session.screens.at(-1), /thinking high/);
+	assert.deepEqual(readSettings(), { version: 1, defaults: { thinking: "high" } });
+});
+
+test("hosts without a terminal use dialogs, and sessions without a user interface get an error", async () => {
+	const { pi, ctx, session } = fakePi({ mode: "rpc" });
+	session.answers = ["Issue", "Thinking", "low", ESCAPE, "Save"];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(readSettings(), { version: 1, targets: { issue: { thinking: "low" } } });
+	await assert.rejects(configureSettings(pi, fakePi({ mode: "print" }).ctx), { code: "ui-required" });
+});

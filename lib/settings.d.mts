@@ -1,0 +1,142 @@
+/**
+ * User-global review settings.
+ *
+ * File: <agent dir>/pi-review/settings.json, where <agent dir> is PI_CODING_AGENT_DIR or ~/.pi/agent.
+ * A missing file means no settings. Unknown fields and invalid values are errors, never ignored.
+ *
+ * {
+ *   "version": 1,
+ *   "defaults": { "thinking": "medium" },
+ *   "targets": { "issue": { "model": "provider/model-a", "thinking": "high" } },
+ *   "profiles": { "quick": { "model": "provider/model-b", "thinking": "low" } }
+ * }
+ *
+ * Model and thinking resolve independently, highest priority first: override, selected profile, target,
+ * defaults, inherited, Pi.
+ */
+
+/** What a review looks at. */
+export type TargetKind = "issue" | "pr" | "branch" | "commit" | "uncommitted" | "folder";
+
+/** Every target kind, in display order. */
+export const TARGET_KINDS: readonly TargetKind[];
+
+/** Pi's thinking levels. A model supports a subset. */
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** Every thinking level, lowest first. */
+export const THINKING_LEVELS: readonly ThinkingLevel[];
+
+/** A model and thinking level. An absent field falls through to the next lower priority. */
+export type Choice = {
+	/** "provider/model". The model ID can contain further slashes and colons. */
+	readonly model?: string;
+	readonly thinking?: ThinkingLevel;
+};
+
+/** The settings file, schema version 1. */
+export type Settings = {
+	readonly version: 1;
+	readonly defaults?: Choice;
+	readonly targets?: { readonly [kind in TargetKind]?: Choice };
+	/** Named choices for one reviewer, selected per review. Names satisfy {@link isProfileName}. */
+	readonly profiles?: { readonly [name: string]: Choice };
+};
+
+/** Explicit choices for one review. They never change the saved settings. */
+export type Overrides = {
+	readonly model?: string;
+	readonly thinking?: string;
+	readonly profile?: string;
+};
+
+/** The model and thinking level of the session that requests the review. */
+export type Inherited = {
+	readonly model?: string;
+	readonly thinking?: string;
+};
+
+/**
+ * The resolved choice for one review. An absent model or thinking level means: use Pi's own default.
+ *
+ * Sources are "override", "profile:<name>", "target:<kind>", "defaults", "inherited" or "pi" (nothing set).
+ */
+export type Selection = {
+	readonly model?: string;
+	readonly thinking?: string;
+	readonly modelSource: string;
+	readonly thinkingSource: string;
+	/**
+	 * True when the thinking level was set for reviews at the same or a higher priority than the model: a model
+	 * without that level is then an error. When false, Pi's adjustment to a supported level applies.
+	 */
+	readonly strictThinking: boolean;
+};
+
+/** Stable codes of {@link SettingsError}. */
+export type SettingsErrorCode =
+	/** The settings file has invalid JSON, fields or values. */
+	| "settings-invalid"
+	| "settings-unreadable"
+	| "settings-unwritable"
+	/** Another session changed the same choice since it was read. Nothing was written. */
+	| "settings-conflict"
+	/** A lock file did not go away in time. Nothing was written. */
+	| "settings-locked"
+	| "unknown-profile"
+	/** An override, inherited value or target kind is malformed. */
+	| "invalid-selection"
+	/** Neither the selection nor the session has a model. */
+	| "no-model"
+	| "model-not-found"
+	/** The model's provider has no credentials. */
+	| "model-unavailable"
+	| "thinking-unsupported"
+	/** Pi did not end up with the requested model and thinking level. */
+	| "selection-not-applied"
+	| "restore-failed"
+	/** The settings screen needs a session with a user interface. */
+	| "ui-required";
+
+/** A known failure. The message is safe to show and names the remedy where there is one. */
+export class SettingsError extends Error {
+	constructor(code: SettingsErrorCode, message: string, options?: ErrorOptions);
+	readonly code: SettingsErrorCode;
+}
+
+/** The absolute path of the settings file. It need not exist. */
+export function settingsPath(): string;
+
+/** Whether a value can name a profile: 1 to 64 letters, digits, ".", "-" or "_", starting with a letter or digit. */
+export function isProfileName(value: unknown): value is string;
+
+/**
+ * Read the settings file.
+ *
+ * @throws SettingsError settings-invalid or settings-unreadable.
+ */
+export function readSettings(): Settings;
+
+/**
+ * Save the edits between two versions of the settings, keeping what other sessions saved since.
+ *
+ * The defaults, each target and each profile are merged as one unit each.
+ *
+ * @param before - The settings as they were read before editing.
+ * @param after - The edited settings.
+ * @returns The settings now on disk, including other sessions' changes.
+ * @throws SettingsError settings-conflict, settings-locked, settings-invalid, settings-unreadable or settings-unwritable.
+ */
+export function updateSettings(before: Settings, after: Settings): Promise<Settings>;
+
+/**
+ * Resolve the model and thinking level for one review. Does not check that Pi knows the model.
+ *
+ * @throws SettingsError unknown-profile or invalid-selection.
+ */
+export function resolveSettings(
+	settings: Settings,
+	kind: TargetKind,
+	overrides?: Overrides,
+	inherited?: Inherited,
+): Selection;

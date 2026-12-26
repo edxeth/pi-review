@@ -1,0 +1,163 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { prepareJob, readStatus, writeStatus } from "../lib/jobs.mjs";
+import { newRepo, commit, write, sandbox } from "./support/target-repos.mjs";
+import { managedReview } from "../managed.ts";
+
+process.env.PI_CODING_AGENT_DIR = join(sandbox, "agent");
+const selection = {
+	model: "fixture/test",
+	thinking: "high",
+	modelSource: "override",
+	thinkingSource: "override",
+	strictThinking: true,
+};
+
+async function fixture(t) {
+	const repo = newRepo("jobs");
+	const head = commit(repo, { code: "new content" });
+	const { job, launch } = await prepareJob(repo, { kind: "commit", ref: head }, { selection });
+	const argv = process.argv;
+	process.argv = [...argv, ...launch.argv];
+	t.after(() => (process.argv = argv));
+	const entries = [],
+		notices = [];
+	function open({ flag = job.file, commands = ["review"] } = {}) {
+		const events = {},
+			tools = {};
+		let activeTools = [];
+		const pi = {
+			registerFlag() {},
+			getFlag: () => flag,
+			getCommands: () => commands.map((name) => ({ name, source: "extension" })),
+			registerTool: (tool) => (tools[tool.name] = tool),
+			setActiveTools: (names) => (activeTools = names),
+			on: (kind, fn) => (events[kind] = fn),
+			appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
+			getThinkingLevel: () => "high",
+		};
+		let closed = false;
+		const ctx = {
+			cwd: launch.cwd,
+			hasUI: true,
+			model: { provider: "fixture", id: "test" },
+			shutdown: () => {
+				closed = true;
+			},
+			ui: { notify: (text) => notices.push(text) },
+			sessionManager: {
+				getSessionFile: () => "test.jsonl",
+				getSessionId: () => "offline",
+				getSessionDir: () => job.sessionDir,
+				getEntries: () => entries,
+			},
+		};
+		let calls = 0;
+		const lifecycle = managedReview(pi, async (ctx, job) => {
+			await lifecycle.accept(ctx, job);
+			calls++;
+		});
+		return {
+			events,
+			ctx,
+			tools,
+			start: () => events.session_start({ reason: "startup" }, ctx),
+			closed: () => closed,
+			calls: () => calls,
+			activeTools: () => activeTools,
+		};
+	}
+	return { job, open, notices, entries };
+}
+
+test("a managed review acknowledges the exact job, restricts tools, and records the model response", async (t) => {
+	const { job, open } = await fixture(t);
+	const s = open();
+	assert.equal((await s.events.project_trust({ cwd: job.checkout.root })).trusted, "no");
+	await s.start();
+	assert.equal(s.calls(), 1);
+	assert.equal((await readStatus(job)).phase, "accepted");
+	assert.deepEqual(s.activeTools(), ["review_source"]);
+	assert.ok((await s.events.tool_call({ toolName: "bash" })).block);
+	await s.events.agent_start();
+	await s.tools.review_source.execute("tool", { action: "diff" });
+	await s.events.message_end({
+		message: {
+			role: "assistant",
+			provider: "fixture",
+			model: "test",
+			stopReason: "stop",
+			content: [
+				{ type: "text", text: "The verdict" },
+				{ type: "thinking", thinking: "not output" },
+			],
+		},
+	});
+	await s.events.agent_settled({ aborted: false }, s.ctx);
+	const status = await readStatus(job);
+	assert.equal(status.phase, "completed");
+	const result = readFileSync(join(dirname(job.file), "result-1.json"), "utf8");
+	assert.equal(JSON.parse(result).answer, "The verdict");
+	assert.doesNotMatch(result, /not output/);
+	assert.equal(status.detail.replyModel, "fixture/test");
+	assert.equal(status.detail.thinking, "high");
+});
+test("a normal assistant stop without pinned source inspection is not a completed review", async (t) => {
+	const { job, open } = await fixture(t);
+	const s = open();
+	await s.start();
+	await s.events.agent_start();
+	await s.events.message_end({
+		message: {
+			role: "assistant",
+			provider: "fixture",
+			model: "test",
+			stopReason: "stop",
+			content: [
+				{ type: "text", text: "The verdict" },
+				{ type: "thinking", thinking: "not output" },
+			],
+		},
+	});
+	await s.events.agent_settled({ aborted: false }, s.ctx);
+	assert.equal((await readStatus(job)).phase, "failed");
+	assert.equal((await readStatus(job)).detail.code, "NO_SOURCE_READ");
+});
+test("duplicate commands fail before the first model call and record a reason", async (t) => {
+	const { job, open } = await fixture(t);
+	const s = open({ commands: ["review:1", "review:2"] });
+	await s.start();
+	assert.equal(s.calls(), 0);
+	assert.equal(s.closed(), true);
+	const status = await readStatus(job);
+	assert.equal(status.phase, "failed");
+	assert.ok(status.detail.message);
+});
+test("unsafe resume is refused, but safely reopening after edits retains the conversation", async (t) => {
+	const { job, open, notices } = await fixture(t);
+	const first = open();
+	await first.start();
+	await first.events.session_shutdown();
+	const unsafe = open({ flag: false });
+	await unsafe.start();
+	assert.equal(unsafe.closed(), true);
+	assert.ok(notices.some((n) => n.includes("--no-approve") && n.includes("--session")));
+	write(job.checkout.root, { code: "preserve me" });
+	const saved = open();
+	await saved.start();
+	assert.equal(saved.closed(), false);
+	assert.equal(saved.calls(), 0);
+	assert.ok(notices.some((n) => n.includes("files have changed")));
+	assert.equal((await readStatus(job)).phase, "interrupted");
+});
+test("late startup after a failed launch does not replace the original diagnostic", async (t) => {
+	const { job, open } = await fixture(t);
+	await writeStatus(job, "failed", { code: "starting-failed" });
+	const s = open();
+	await s.start();
+	assert.equal(s.closed(), true);
+	await s.events.session_shutdown();
+	assert.equal((await readStatus(job)).detail.code, "starting-failed");
+});

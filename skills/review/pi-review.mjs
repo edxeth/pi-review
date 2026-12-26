@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+// Run this file through Node, including from a symlinked skill. Node resolves
+// module imports from the real script, not from the symlink's parent.
+import { parseArgs } from "node:util";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { resolve, dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
+import { listTargets, resolveTarget } from "../../lib/targets.mjs";
+import { readSettings, resolveSettings } from "../../lib/settings.mjs";
+import { prepareJob, loadJob, retryJob, launchFor, readStatus, writeStatus, verifyJob } from "../../lib/jobs.mjs";
+
+const usage = `pi-review [options] pr|issue NUMBER_OR_URL ... | commit SHA ... | branch SOURCE ... --base BASE
+pi-review [options] uncommitted | folder PATH ...
+pi-review [options] list pr|issue|branch|commit
+pi-review [options] status JOB_FILE | result JOB_FILE | resume JOB_FILE | settings
+Options:
+  --cwd DIR --repo HOST/OWNER/REPO --worktree-root DIR
+  --model PROVIDER/MODEL --thinking LEVEL --profile NAME --extra TEXT
+  --all [--drafts]   All PRs (excluding drafts unless requested) or open issues
+  --dry-run          Read metadata without preparing a checkout
+  --prepare          Return launch descriptions without starting Pi
+  --json             Machine-readable output (requires --prepare or --dry-run for reviews)
+  --second-opinion   Intentionally create a separate review
+  --retry            Recover a failed preparation`;
+
+function invalid(message) {
+	throw Object.assign(new Error(message), { code: "USAGE" });
+}
+
+function options() {
+	const strings = ["cwd", "repo", "worktree-root", "model", "thinking", "profile", "extra", "base"];
+	const switches = ["all", "drafts", "dry-run", "prepare", "json", "retry", "second-opinion", "help"];
+	const {
+		values,
+		positionals: [kind, ...refs],
+	} = parseArgs({
+		allowPositionals: true,
+		options: Object.fromEntries([
+			...strings.map((k) => [k, { type: "string" }]),
+			...switches.map((k) => [k, { type: "boolean" }]),
+		]),
+	});
+	if (values.help) return { help: true };
+	if (!kind) invalid(usage);
+	const cwd = resolve(values.cwd ?? process.cwd());
+	const settings = { model: values.model, thinking: values.thinking, profile: values.profile };
+	if (
+		![
+			"settings",
+			"list",
+			"status",
+			"result",
+			"resume",
+			"issue",
+			"pr",
+			"branch",
+			"commit",
+			"folder",
+			"uncommitted",
+		].includes(kind)
+	)
+		invalid("Unknown command: " + kind);
+	if (["list", "status", "result", "resume"].includes(kind) && refs.length !== 1)
+		invalid("Expected exactly one argument for " + kind);
+	if (["settings", "uncommitted"].includes(kind) && refs.length) invalid("Unexpected argument for " + kind);
+	if (values.all && (refs.length || !["pr", "issue"].includes(kind)))
+		invalid("--all requires pr or issue without individual references.");
+	if (kind === "branch" && !values.base) invalid("Specify the comparison branch with --base.");
+	if (kind !== "branch" && values.base) invalid("--base requires a branch source.");
+	if (kind === "list" && !["pr", "issue", "branch", "commit"].includes(refs[0]))
+		invalid("Expected a kind: pr, issue, branch or commit.");
+	if (values.retry && values["second-opinion"]) invalid("Choose either --retry or --second-opinion.");
+	if (values["dry-run"] && kind === "resume") invalid("Use status to inspect a job.");
+	if (values.json && !values.prepare && !values["dry-run"] && !["settings", "list", "status", "result"].includes(kind))
+		invalid("Use --prepare with --json to keep Pi interactive.");
+	return { kind, refs, cwd, settings, values };
+}
+
+async function start(job, launch) {
+	if (!process.stdin.isTTY || !process.stdout.isTTY)
+		invalid("An interactive terminal is required. Use --prepare to get a launch description.");
+	await verifyJob(job);
+	await writeStatus(job, "launched");
+	const child = spawn(launch.executable, launch.argv, { cwd: launch.cwd, stdio: "inherit", shell: false });
+	// Observe spawn errors immediately, even while the status read is still pending.
+	const exit = once(child, "exit").then(
+		([code]) => ({ code }),
+		(error) => ({ error }),
+	);
+	// Wait for the extension, not for a terminal title or Pi's exit code.
+	let accepted = false;
+	const deadline = job.isolated ? Date.now() + 60000 : Infinity;
+	try {
+		while (Date.now() < deadline) {
+			const phase = (await readStatus(job)).phase;
+			if (["accepted", "active", "waiting", "completed"].includes(phase)) {
+				accepted = true;
+				break;
+			}
+			if (["failed", "cancelled", "interrupted"].includes(phase)) break;
+			if (await Promise.race([exit.then(() => true), delay(200, false)])) break;
+		}
+		if (!accepted) {
+			if (child.pid && child.exitCode === null) child.kill();
+			const outcome = await exit;
+			if (outcome.error) throw outcome.error;
+			const { detail } = await readStatus(job);
+			throw new Error(detail.message ?? "No review acknowledgement. Inspect job " + job.id + " before retrying.");
+		}
+		const { code } = await exit;
+		const state = await readStatus(job);
+		if (code !== 0 || state.phase !== "completed")
+			throw new Error("Pi exited without completing the review: " + state.phase);
+	} catch (error) {
+		if (!accepted && (await readStatus(job)).phase === "launched")
+			await writeStatus(job, "failed", { code: "LAUNCH_FAILED", message: String(error.message).slice(0, 512) });
+		throw error;
+	}
+}
+
+function display(result, json) {
+	if (json) console.log(JSON.stringify({ schema: 1, ...result }));
+	else if (result.items) {
+		for (const item of result.items) {
+			if (item.error)
+				console.error(item.target + ": " + item.error.message + (item.jobFile ? " (" + item.jobFile + ")" : ""));
+			else if (item.launch) console.log(item.phase, item.jobFile, JSON.stringify(item.launch));
+			else console.log(JSON.stringify(item));
+		}
+		console.log(result.items.length + " item(s)");
+		if (result.omittedDrafts) console.log(result.omittedDrafts + " draft(s) omitted. Use --drafts to include them.");
+		if (result.truncated) console.log("Only the latest 200 commits are shown. Supply an older commit explicitly.");
+	} else console.log(JSON.stringify(result, null, 2));
+}
+
+async function main() {
+	const { help, kind, refs, cwd, settings, values } = options();
+	if (help) return console.log(usage);
+	if (kind === "settings") return display({ settings: await readSettings() }, values.json);
+	if (kind === "list") {
+		const all = await listTargets(cwd, refs[0], { repo: values.repo, limit: 201 });
+		const visible = refs[0] === "pr" && !values.drafts ? all.filter((item) => !item.draft) : all;
+		const items = refs[0] === "commit" ? visible.slice(0, 200) : visible;
+		return display(
+			{
+				items,
+				repository: values.repo ?? all[0]?.repo ?? cwd,
+				omittedDrafts: all.length - visible.length,
+				truncated: items.length < visible.length,
+			},
+			values.json,
+		);
+	}
+	if (kind === "status" || kind === "result" || kind === "resume") {
+		const job = await loadJob(resolve(refs[0]));
+		let status = await readStatus(job);
+		if (kind === "status") return display({ id: job.id, head: job.target.head, status }, values.json);
+		if (kind === "result") {
+			if (status.phase !== "completed") invalid("Review is " + status.phase + ". No verified result.");
+			const result = JSON.parse(await readFile(join(dirname(job.file), "result-" + status.attempt + ".json"), "utf8"));
+			if (
+				result.schema !== 1 ||
+				result.id !== job.id ||
+				result.head !== job.target.head ||
+				result.attempt !== status.attempt ||
+				result.base !== job.target.base
+			) {
+				throw new Error("Result does not match the requested review.");
+			}
+			return display({ result }, values.json);
+		}
+		if (values.retry && status.phase !== "prepared") {
+			await retryJob(job);
+			status = await readStatus(job);
+		}
+		if (["launched", "accepted", "active", "waiting"].includes(status.phase))
+			invalid("A review is already active. Return to its terminal.");
+		if (status.phase !== "prepared")
+			invalid(
+				"This review is " +
+					status.phase +
+					". Use --retry for unfinished work or --second-opinion for a separate review.",
+			);
+		const launch = await launchFor(job);
+		if (!values.prepare) await start(job, launch);
+		return display({ id: job.id, launch }, values.json);
+	}
+	const targets = values.all
+		? (await listTargets(cwd, kind, { repo: values.repo, drafts: !!values.drafts })).map((row) => row.ref)
+		: refs;
+	const requests =
+		kind === "uncommitted"
+			? [{ kind }]
+			: kind === "folder" && refs.length
+				? [{ kind, paths: refs }]
+				: targets.map((ref) => ({ kind, ref: String(ref), base: values.base, repo: values.repo }));
+	if (!requests.length && !values.all) invalid("Missing review target for " + kind);
+	if (!values.prepare && !values["dry-run"] && (!process.stdin.isTTY || !process.stdout.isTTY))
+		invalid("Use --prepare outside an interactive terminal.");
+	const config = await readSettings();
+	const items = [];
+	for (const request of requests) {
+		let prepared;
+		try {
+			const selection = resolveSettings(config, kind, settings);
+			if (values["dry-run"]) {
+				const target = await resolveTarget(cwd, request, { jobId: randomUUID(), dryRun: true });
+				items.push({
+					target: request,
+					phase: "planned",
+					head: target.head,
+					base: target.base,
+					mergeBase: target.mergeBase,
+					notices: target.notices,
+					unresolved: target.unresolved,
+					selection,
+					isolated: !["folder", "uncommitted"].includes(kind),
+				});
+				continue;
+			}
+			const { job, launch, reused } = await prepareJob(cwd, request, {
+				selection,
+				extra: values.extra,
+				worktreeRoot: values["worktree-root"],
+				retry: values.retry,
+				secondOpinion: values["second-opinion"],
+			});
+			prepared = { id: job.id, jobFile: job.file, checkout: job.checkout.root };
+			const state = await readStatus(job);
+			if (["failed", "cancelled", "interrupted"].includes(state.phase)) {
+				throw Object.assign(new Error(state.detail.message ?? "Job is " + state.phase + ". Use --retry."), {
+					code: state.detail.code ?? "JOB_UNFINISHED",
+				});
+			}
+			if (!values.prepare && state.phase === "prepared") await start(job, launch);
+			items.push({
+				target: request,
+				decision: reused ? "existing" : "new",
+				id: job.id,
+				phase: (await readStatus(job)).phase,
+				jobFile: job.file,
+				checkout: job.checkout.root,
+				head: job.target.head,
+				base: job.target.base,
+				mergeBase: job.target.mergeBase,
+				notices: job.target.notices,
+				selection,
+				launch,
+			});
+		} catch (error) {
+			items.push({
+				...prepared,
+				target: request.ref ?? kind,
+				phase: "failed",
+				error: { code: error.code ?? "REVIEW_FAILED", message: error.message },
+			});
+			process.exitCode = 1;
+		}
+	}
+	display({ items }, values.json);
+}
+
+main().catch((error) => {
+	const diagnostic = { code: error.code ?? "REVIEW_FAILED", message: error.message };
+	if (process.argv.includes("--json")) console.log(JSON.stringify({ schema: 1, error: diagnostic }));
+	else console.error(error.message);
+	process.exitCode = error.code === "USAGE" || error.code?.startsWith("ERR_PARSE_ARGS_") ? 2 : 1;
+});
