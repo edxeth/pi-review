@@ -42,7 +42,7 @@ function cli(t) {
 	const run = (...args) => {
 		const { stdout, status, stderr } = spawnSync(
 			process.execPath,
-			[join(root, "skill", "pi-review.mjs"), "--json", ...args],
+			[join(root, "skill", "scripts", "pi-review.mjs"), "--json", ...args],
 			{ cwd, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: agent, HOME: root } },
 		);
 		assert.ok(stdout, stderr);

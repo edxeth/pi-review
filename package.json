@@ -46,7 +46,7 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "pi-review": "skills/review/pi-review.mjs"
+    "pi-review": "skills/review/scripts/pi-review.mjs"
   },
   "files": [
     "review.ts",

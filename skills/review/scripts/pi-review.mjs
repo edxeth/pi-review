@@ -8,8 +8,8 @@ import { resolve, dirname, join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { identify, listTargets, resolveTarget } from "../../lib/targets.mjs";
-import { readSettings, resolveSettings } from "../../lib/settings.mjs";
+import { identify, listTargets, resolveTarget } from "../../../lib/targets.mjs";
+import { readSettings, resolveSettings } from "../../../lib/settings.mjs";
 import {
 	assertLocalReviewAllowed,
 	prepareJob,
@@ -19,7 +19,7 @@ import {
 	readStatus,
 	writeStatus,
 	verifyJob,
-} from "../../lib/jobs.mjs";
+} from "../../../lib/jobs.mjs";
 
 const usage = `pi-review [options] pr|issue NUMBER_OR_URL ... | commit SHA ... | branch SOURCE ... --base BASE
 pi-review [options] uncommitted | folder PATH ...
