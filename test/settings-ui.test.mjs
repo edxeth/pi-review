@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
-import { readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
+import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
 import { applySelection, configureSettings, currentSelection, restoreSelection } from "../settings-ui.ts";
 
 const MODELS = [
@@ -232,6 +232,39 @@ test("a conflicting save keeps the other session's value and can reload", async 
 	assert.deepEqual(session.answers, []);
 	assert.match(session.screens.at(-1), /thinking high/);
 	assert.deepEqual(readSettings(), { version: 1, defaults: { thinking: "high" } });
+});
+
+test("project settings are edited as overrides of the visible global ones", async () => {
+	const project = path.join(agentDir, "project");
+	mkdirSync(project);
+	const global = {
+		version: 1,
+		defaults: { model: "acme/deep", thinking: "max" },
+		profiles: { quick: { model: "acme/basic", thinking: "low" } },
+	};
+	await updateSettings({ version: 1 }, global);
+	const { pi, ctx, session } = fakePi();
+
+	session.answers = ["Profile quick", "Thinking", "high", ESCAPE, "Issue", "Thinking", "low", ESCAPE, "Save"];
+	await configureSettings(pi, ctx, project);
+	assert.match(session.screens[0], /Profile quick +acme\/basic \(global\), thinking low \(global\)/);
+	assert.match(session.screens[2], /Levels that acme\/basic supports/);
+	assert.deepEqual(readProjectSettings(project), {
+		version: 1,
+		targets: { issue: { thinking: "low" } },
+		profiles: { quick: { thinking: "high" } },
+	});
+
+	session.answers = ["Profile quick", "Reset", "Issue", "Thinking", "Not set", ESCAPE, "Save"];
+	await configureSettings(pi, ctx, project);
+	assert.deepEqual(readProjectSettings(project), { version: 1 });
+
+	// The global thinking level still applies to the project's model.
+	session.answers = ["All reviews", "Model", "basic", ESCAPE, "Save", ESCAPE, true];
+	await configureSettings(pi, ctx, project);
+	assert.match(session.notices.at(-1).message, /acme\/basic does not support thinking max/);
+	assert.deepEqual(readProjectSettings(project), { version: 1 });
+	assert.deepEqual(readSettings(), global);
 });
 
 test("hosts without a terminal use dialogs, and sessions without a user interface get an error", async () => {

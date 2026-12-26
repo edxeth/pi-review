@@ -45,9 +45,13 @@ async function makeRepository(root) {
 async function setup(t) {
 	const base = await realpath(await mkdtemp(join(tmpdir(), "pi review jöbs ")));
 	const before = process.env.PI_CODING_AGENT_DIR;
+	const previousHome = process.env.HOME;
+	process.env.HOME = base;
 	const agentDir = join(base, "agent dir");
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	t.after(async () => {
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
 		if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = before;
 		await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -91,10 +95,53 @@ test("a branch review gets its own worktree at the pinned revision and leaves th
 	assert.equal(git(job.checkout.root, "branch", "--show-current"), job.checkout.branch);
 	assert.equal(git(job.checkout.root, "status", "--porcelain"), "");
 	assert.equal(job.isolated, true);
-	assert.ok(job.file.startsWith(join(agentDir, "pi-review")));
+	assert.ok(job.file.startsWith(join(process.env.HOME, ".local", "state", "pi-review") + "/"));
+	assert.equal(existsSync(join(agentDir,"pi-review")),false);
 	assert.deepEqual(await loadJob(job.file), job);
 	assert.equal((await readStatus(job)).phase, "prepared");
 	await verifyJob(job);
+});
+
+test("an existing legacy registry continues to protect the worktrees it records", async (t) => {
+	const {repo, agentDir, feature} = await setup(t);
+	const legacy = join(agentDir,"pi-review");
+	await mkdir(join(legacy,"jobs","prior-job"),{recursive:true});
+	const {job} = await prepareJob(repo,feature,options);
+	assert.ok(job.file.startsWith(join(legacy,"jobs") + "/"));
+	assert.equal(await isUntrustedWorktree(job.checkout.root),true);
+	assert.deepEqual(await loadJob(job.file),job);
+});
+
+test("a symlinked legacy registry still guards its checkout and permits opening a stored job", async (t) => {
+	const {repo, base, agentDir, feature} = await setup(t);
+	const legacy = join(base, "private registry");
+	await mkdir(join(legacy,"jobs","prior-job"),{recursive:true});
+	await mkdir(agentDir);
+	await symlink(legacy, join(agentDir,"pi-review"));
+	const {job} = await prepareJob(repo,feature,options);
+	assert.equal(await isUntrustedWorktree(job.checkout.root),true);
+	assert.deepEqual(await loadJob(job.file),job);
+});
+
+test("a fresh launcher finds the same job and trust state across directory aliases and state overrides", async (t) => {
+	const {repo, base, agentDir, feature}=await setup(t);
+	await mkdir(agentDir);
+	const alias=join(base,"alias");
+	await symlink(agentDir,alias);
+	const {job}=await prepareJob(repo,feature,options);
+	const originalState=process.env.XDG_STATE_HOME;
+	try {
+		process.env.PI_CODING_AGENT_DIR=alias;
+		process.env.XDG_STATE_HOME=join(base,"not inherited");
+		assert.equal(await isUntrustedWorktree(job.checkout.root),true);
+		assert.deepEqual(await loadJob(job.file),job);
+		await mkdir(join(agentDir,"pi-review","jobs","legacy"),{recursive:true});
+		assert.equal(await isUntrustedWorktree(job.checkout.root),true);
+		assert.deepEqual(await loadJob(job.file),job);
+	} finally {
+		if (originalState===undefined) delete process.env.XDG_STATE_HOME;
+		else process.env.XDG_STATE_HOME=originalState;
+	}
 });
 
 test("an isolated job starts Pi in an empty neutral directory without project trust or context files", async (t) => {
