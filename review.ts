@@ -2,13 +2,16 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { registerQueue } from "./queue.ts";
 import { Text } from "@earendil-works/pi-tui";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseReview } from "./arguments.ts";
 import { selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
 import { type Request, type Resolved, type Identity, identify, snapshot, resolveTarget } from "./lib/targets.mjs";
-import { assertLocalReviewAllowed, prepareJob, readStatus, type Job } from "./lib/jobs.mjs";
-import { readSettings, resolveSettings, type Selection } from "./lib/settings.mjs";
+import { assertLocalReviewAllowed, isUntrustedWorktree, prepareJob, readStatus, type Job } from "./lib/jobs.mjs";
+import { readSettings, settingsPath, resolveSettings, type Selection } from "./lib/settings.mjs";
 import { currentSelection, applySelection, restoreSelection, configureSettings } from "./settings-ui.ts";
 import { managedReview, launchCommand } from "./managed.ts";
 
@@ -181,6 +184,31 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (active) throw new Error("Already reviewing. Use /end-review first.");
 		if (args.trim() === "settings") return configureSettings(pi, ctx);
 		if (managed.isolated()) throw new Error("Start a separate session for another review.");
+		// Use the caller's trusted checkout only. Never let a PR select the provider
+		// that will receive its code, even when Pi normally trusts every project.
+		const editingProject = args.trim() === "settings project";
+		let project: string | undefined;
+		if (ctx.isProjectTrusted() && !(await isUntrustedWorktree(ctx.cwd))) {
+			const root = (await identify(ctx.cwd)).root;
+			if (editingProject || existsSync(settingsPath(root))) {
+				// Pi can return true without ever asking about a folder that has only pi-review.json.
+				const saved = new ProjectTrustStore(dirname(settingsPath())).getEntry(root);
+				if (
+					saved?.decision !== false &&
+					((saved?.decision && saved.path === root) ||
+						(await ctx.ui.confirm(
+							"Use project review settings?",
+							settingsPath(root) +
+								" can change the model provider that receives your code. Only allow settings you trust.",
+						)))
+				)
+					project = root;
+			}
+		}
+		if (editingProject) {
+			if (!project) throw new Error("Open a trusted development checkout to edit project settings.");
+			return configureSettings(pi, ctx, project);
+		}
 		const parsed = parseReview(args);
 		let custom = getReviewSettings(ctx).customInstructions;
 		const request =
@@ -191,7 +219,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}));
 		if (!request) return;
 		const extra = [custom, parsed.extra].filter(Boolean).join("\n\n");
-		const selection = resolveSettings(await readSettings(), request.kind, parsed.overrides, currentSelection(ctx, pi));
+		const selection = resolveSettings(readSettings(project), request.kind, parsed.overrides, currentSelection(ctx, pi));
 		if (request.kind === "pr" || request.kind === "issue" || request.kind === "commit") {
 			// A checkout of submitted code always belongs in the registered review workspace.
 			if (parsed.checkout)

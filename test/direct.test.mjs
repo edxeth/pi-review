@@ -41,6 +41,7 @@ function session(t) {
 		modelRegistry: { hasConfiguredAuth: () => true },
 		hasUI: true,
 		isIdle: () => true,
+		isProjectTrusted: () => true,
 		sessionManager: {
 			getEntries: () => entries,
 			getBranch: () => entries,
@@ -181,4 +182,37 @@ test("failed startup after navigation returns to the original conversation", asy
 	await s.run("folder .");
 	assert.deepEqual(destinations, ["start", "last"]);
 	assert.equal(s.prompts.length, 0);
+});
+
+for (const trusted of [true, false]) {
+	test(`project review settings are ${trusted ? "applied" : "ignored"} when project trust is ${trusted}`, async (t) => {
+		const s = session(t);
+		s.ctx.isProjectTrusted = () => trusted;
+		s.ctx.ui.confirm = async () => trusted;
+		mkdirSync(join(s.ctx.cwd, ".pi"));
+		writeFileSync(
+			join(s.ctx.cwd, ".pi", "pi-review.json"),
+			JSON.stringify({ version: 1, targets: { folder: { thinking: "high" } } }),
+		);
+		await s.run("folder .");
+		assert.equal(s.prompts.length, 1, s.notices.join("; "));
+		assert.equal(s.pi.getThinkingLevel(), trusted ? "high" : "medium");
+	});
+}
+
+test("a default-trusted session cannot silently apply a repository model choice", async (t) => {
+	const s = session(t);
+	mkdirSync(join(s.ctx.cwd, ".pi"));
+	writeFileSync(
+		join(s.ctx.cwd, ".pi", "pi-review.json"),
+		JSON.stringify({ version: 1, targets: { folder: { thinking: "high" } } }),
+	);
+	let asked = false;
+	s.ctx.ui.confirm = async () => {
+		asked = true;
+		return false;
+	};
+	await s.run("folder .");
+	assert.ok(asked);
+	assert.equal(s.pi.getThinkingLevel(), "medium");
 });

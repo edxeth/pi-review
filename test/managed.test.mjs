@@ -7,6 +7,7 @@ import { newRepo, commit, write, sandbox } from "./support/target-repos.mjs";
 import { managedReview } from "../managed.ts";
 
 process.env.PI_CODING_AGENT_DIR = join(sandbox, "agent");
+process.env.XDG_STATE_HOME = join(sandbox,"state");
 const selection = {
 	model: "fixture/test",
 	thinking: "high",

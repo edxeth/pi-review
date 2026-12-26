@@ -1,29 +1,35 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { promisify } from "node:util";
-import { readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
+import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+let scratch;
 let agentDir;
+let project;
 
 beforeEach(() => {
-	agentDir = mkdtempSync(path.join(tmpdir(), "pi review settings é-"));
+	scratch = mkdtempSync(path.join(tmpdir(), "pi review settings é-"));
+	agentDir = path.join(scratch, "agent");
+	project = path.join(scratch, "project");
+	mkdirSync(agentDir);
+	mkdirSync(project);
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 });
 
 afterEach(() => {
 	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-	rmSync(agentDir, { recursive: true, force: true });
+	rmSync(scratch, { recursive: true, force: true });
 });
 
-function store(content) {
-	mkdirSync(path.dirname(settingsPath()), { recursive: true });
-	writeFileSync(settingsPath(), typeof content === "string" ? content : JSON.stringify(content));
+function store(content, file = settingsPath()) {
+	mkdirSync(path.dirname(file), { recursive: true });
+	writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
 }
 
 test("model and thinking each come from the highest priority that sets them", () => {
@@ -143,7 +149,7 @@ test("simultaneous saves from separate processes all survive", async () => {
 	const names = Array.from({ length: 8 }, (_, index) => "p" + index);
 	await Promise.all(names.map((name) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", save, module, name])));
 	assert.deepEqual(Object.keys(readSettings().profiles).sort(), names);
-	assert.deepEqual(readdirSync(path.dirname(settingsPath())), ["settings.json"]);
+	assert.deepEqual(readdirSync(agentDir), ["pi-review.json"]);
 });
 
 test("a leftover lock blocks the save, names the lock file and is not removed", async () => {
@@ -160,11 +166,110 @@ test("a leftover lock blocks the save, names the lock file and is not removed", 
 });
 
 test("saving through a symlinked settings file updates its target", async () => {
-	mkdirSync(path.dirname(settingsPath()));
-	const target = path.join(agentDir, "dotfiles.json");
+	const target = path.join(scratch, "dotfiles.json");
 	writeFileSync(target, '{"version":1}');
 	symlinkSync(target, settingsPath());
 	await updateSettings({ version: 1 }, { version: 1, defaults: { thinking: "low" } });
 	assert.ok(lstatSync(settingsPath()).isSymbolicLink());
 	assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { version: 1, defaults: { thinking: "low" } });
+});
+
+test("settings of earlier versions apply until the first save, which leaves the old file alone", async () => {
+	const oldFile = path.join(agentDir, "pi-review", "settings.json");
+	const old = { version: 1, defaults: { thinking: "low" }, profiles: { quick: { model: "p/m" } } };
+	store(old, oldFile);
+	const oldText = readFileSync(oldFile, "utf8");
+	assert.deepEqual(readSettings(), old);
+
+	await updateSettings(old, old);
+	assert.deepEqual(JSON.parse(readFileSync(path.join(agentDir, "pi-review.json"), "utf8")), old, "a save without edits");
+	rmSync(settingsPath());
+	await updateSettings(old, { version: 1, profiles: old.profiles });
+	assert.deepEqual(readSettings(), { version: 1, profiles: old.profiles }, "the old default must not come back");
+	assert.equal(readFileSync(oldFile, "utf8"), oldText);
+	assert.deepEqual(readdirSync(path.dirname(oldFile)), ["settings.json"]);
+});
+
+test("project values replace global ones field by field without changing the order of the layers", () => {
+	const order = ["override", "project profile", "global profile", "project target", "global target", "project defaults", "global defaults", "inherited"];
+	const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "off"];
+	const winner = (modelRank, thinkingRank) => {
+		const at = (layer) => {
+			const rank = order.indexOf(layer);
+			return { ...(rank >= modelRank && { model: "p/" + layer }), ...(rank >= thinkingRank && { thinking: levels[rank] }) };
+		};
+		for (const [scope, file] of [["project", settingsPath(project)], ["global", settingsPath()]]) {
+			store({ version: 1, defaults: at(scope + " defaults"), targets: { pr: at(scope + " target") }, profiles: { quick: at(scope + " profile") } }, file);
+		}
+		return resolveSettings(readSettings(project), "pr", { ...at("override"), profile: "quick" }, at("inherited"));
+	};
+	for (const modelRank of order.keys()) {
+		for (const thinkingRank of order.keys()) {
+			const { model, thinking } = winner(modelRank, thinkingRank);
+			assert.deepEqual({ model, thinking }, { model: "p/" + order[modelRank], thinking: levels[thinkingRank] });
+		}
+	}
+});
+
+test("a project save stores only overrides, which can be removed again", async () => {
+	const global = { version: 1, defaults: { model: "p/global", thinking: "low" }, profiles: { mine: {} } };
+	store(global);
+	assert.deepEqual(readSettings(project), global, "a project without overrides");
+	const overrides = { version: 1, defaults: { thinking: "high" }, profiles: { constructor: { model: "p/m" } } };
+	await updateSettings({ version: 1 }, overrides, project);
+	assert.deepEqual(JSON.parse(readFileSync(path.join(project, ".pi", "pi-review.json"), "utf8")), overrides);
+	assert.deepEqual(readSettings(project), {
+		version: 1,
+		defaults: { model: "p/global", thinking: "high" },
+		profiles: { mine: {}, constructor: { model: "p/m" } },
+	});
+	await updateSettings(readProjectSettings(project), { version: 1 }, project);
+	assert.deepEqual(readSettings(project), global);
+	assert.deepEqual(readSettings(), global);
+});
+
+test("project settings never reach outside the repository through symlinks", async () => {
+	const outside = path.join(scratch, "outside");
+	const target = path.join(outside, "pi-review.json");
+	const dotPi = path.join(project, ".pi");
+	const edited = { version: 1, defaults: { thinking: "low" } };
+	const linkDirectory = () => symlinkSync(outside, dotPi);
+	const linkFile = () => {
+		mkdirSync(dotPi);
+		symlinkSync(path.join("..", "..", "outside", "pi-review.json"), settingsPath(project));
+	};
+	for (const link of [linkDirectory, linkFile]) {
+		store({ version: 1 }, target);
+		link();
+		assert.throws(() => readSettings(project), { code: "settings-unreadable" });
+		await assert.rejects(updateSettings({ version: 1 }, edited, project), { code: "settings-unwritable" });
+		assert.deepEqual(readdirSync(outside), ["pi-review.json"]);
+		assert.equal(readFileSync(target, "utf8"), '{"version":1}');
+		rmSync(dotPi, { recursive: true });
+	}
+
+	rmSync(outside, { recursive: true });
+	linkDirectory();
+	await assert.rejects(updateSettings({ version: 1 }, edited, project), { code: "settings-unwritable" });
+	assert.equal(existsSync(outside), false, "a dangling link must not create its target");
+});
+
+test("a project can keep its settings file behind a symlink inside the repository", async () => {
+	const target = path.join(project, "config", "review.json");
+	store({ version: 1 }, target);
+	mkdirSync(path.join(project, ".pi"));
+	symlinkSync(path.join("..", "config", "review.json"), settingsPath(project));
+	const edited = { version: 1, defaults: { thinking: "low" } };
+	await updateSettings({ version: 1 }, edited, project);
+	assert.ok(lstatSync(settingsPath(project)).isSymbolicLink());
+	assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), edited);
+	assert.deepEqual(readSettings(project), edited);
+});
+
+test("a project root that is relative or missing is an error, not a project without settings", async () => {
+	assert.throws(() => readSettings("project"), TypeError);
+	const missing = path.join(scratch, "missing");
+	assert.throws(() => readSettings(missing), { code: "settings-unreadable" });
+	await assert.rejects(updateSettings({ version: 1 }, { version: 1 }, missing), { code: "settings-unwritable" });
+	assert.equal(existsSync(missing), false);
 });

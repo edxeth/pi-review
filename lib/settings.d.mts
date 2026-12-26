@@ -1,8 +1,15 @@
 /**
- * User-global review settings.
+ * Review settings: the user's global ones, and overrides that a trusted project can add.
  *
- * File: <agent dir>/pi-review/settings.json, where <agent dir> is PI_CODING_AGENT_DIR or ~/.pi/agent.
- * A missing file means no settings. Unknown fields and invalid values are errors, never ignored.
+ * Global file: <agent dir>/pi-review.json, where <agent dir> is PI_CODING_AGENT_DIR or ~/.pi/agent. While it does
+ * not exist, the file of earlier versions, <agent dir>/pi-review/settings.json, is read instead. A save always
+ * writes the new file and leaves the old one as it is.
+ *
+ * Project file: <repository root>/.pi/pi-review.json. Each model or thinking level that it sets replaces the global
+ * one of the same defaults, target or profile. It can replace a global value but not unset it.
+ *
+ * Both files have the same format. A missing file means no settings. Unknown fields and invalid values are errors,
+ * never ignored.
  *
  * {
  *   "version": 1,
@@ -12,7 +19,8 @@
  * }
  *
  * Model and thinking resolve independently, highest priority first: override, selected profile, target,
- * defaults, inherited, Pi.
+ * defaults, inherited, Pi. Project overrides do not change this order: a global target still outranks project
+ * defaults.
  */
 
 /** What a review looks at. */
@@ -104,18 +112,36 @@ export class SettingsError extends Error {
 	readonly code: SettingsErrorCode;
 }
 
-/** The absolute path of the settings file. It need not exist. */
-export function settingsPath(): string;
+/**
+ * The absolute path of the settings file. It need not exist.
+ *
+ * @param projectRoot - The absolute root of a repository, for its project file. Omit for the global file.
+ */
+export function settingsPath(projectRoot?: string): string;
 
 /** Whether a value can name a profile: 1 to 64 letters, digits, ".", "-" or "_", starting with a letter or digit. */
 export function isProfileName(value: unknown): value is string;
 
 /**
- * Read the settings file.
+ * Read the global settings, or the settings that apply to reviews in a project.
  *
- * @throws SettingsError settings-invalid or settings-unreadable.
+ * @param projectRoot - The absolute root of a repository whose overrides apply. Pass it only when the user trusts
+ * the project: this function does not check that. Omit for the global settings alone.
+ * @throws SettingsError settings-invalid, or settings-unreadable, also when a symlink leads the project file outside
+ * the repository.
  */
-export function readSettings(): Settings;
+export function readSettings(projectRoot?: string): Settings;
+
+/**
+ * Read only the overrides in a project file, for editing them.
+ *
+ * @param projectRoot - The absolute root of a trusted repository.
+ * @throws SettingsError as {@link readSettings}.
+ */
+export function readProjectSettings(projectRoot: string): Settings;
+
+/** Apply overrides to settings: a model or thinking level set in both comes from the overrides. */
+export function mergeSettings(base: Settings, overrides: Settings): Settings;
 
 /**
  * Save the edits between two versions of the settings, keeping what other sessions saved since.
@@ -124,10 +150,12 @@ export function readSettings(): Settings;
  *
  * @param before - The settings as they were read before editing.
  * @param after - The edited settings.
- * @returns The settings now on disk, including other sessions' changes.
+ * @param projectRoot - The absolute root of a trusted repository, to save its overrides. Both versions then come from
+ * {@link readProjectSettings}, not from the merged settings. Omit to save the global settings.
+ * @returns The settings now in that file, including other sessions' changes.
  * @throws SettingsError settings-conflict, settings-locked, settings-invalid, settings-unreadable or settings-unwritable.
  */
-export function updateSettings(before: Settings, after: Settings): Promise<Settings>;
+export function updateSettings(before: Settings, after: Settings, projectRoot?: string): Promise<Settings>;
 
 /**
  * Resolve the model and thinking level for one review. Does not check that Pi knows the model.

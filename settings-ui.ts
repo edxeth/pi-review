@@ -6,6 +6,8 @@ import { type Component, type Focusable, fuzzyFilter, Input, type SelectItem, Se
 import {
 	type Choice,
 	isProfileName,
+	mergeSettings,
+	readProjectSettings,
 	readSettings,
 	resolveSettings,
 	type Selection,
@@ -185,43 +187,54 @@ const TARGET_LABELS: Record<TargetKind, string> = {
 /**
  * Let the user edit the saved review settings. Nothing is written until the user picks Save.
  *
+ * @param projectRoot - The absolute root of a repository, to edit its overrides instead of the global settings. The
+ * caller checks that the user trusts the project.
  * @throws SettingsError ui-required without a user interface, settings-invalid or settings-unreadable when the
  * settings file cannot be loaded. Failed saves are shown to the user, who keeps the edits.
  */
-export async function configureSettings(pi: Pick<ExtensionAPI, "getThinkingLevel">, ctx: ExtensionContext): Promise<void> {
+export async function configureSettings(
+	pi: Pick<ExtensionAPI, "getThinkingLevel">,
+	ctx: ExtensionContext,
+	projectRoot?: string,
+): Promise<void> {
+	const file = settingsPath(projectRoot);
+	const load = () => (projectRoot === undefined ? readSettings() : readProjectSettings(projectRoot));
 	if (!ctx.hasUI) {
-		throw new SettingsError("ui-required", "Review settings need an interactive session. Edit " + settingsPath() + " instead.");
+		throw new SettingsError("ui-required", "Review settings need an interactive session. Edit " + file + " instead.");
 	}
-	let loaded = readSettings();
+	const base: Settings = projectRoot === undefined ? { version: 1 } : readSettings();
+	let loaded = load();
 	let draft = loaded;
 	let position: string | undefined;
 	for (;;) {
 		const changed = !isDeepStrictEqual(loaded, draft);
 		const session = ctx.model ? currentSelection(ctx, pi) : undefined;
 		const action = await pick(ctx, {
-			title: "Review settings" + (changed ? " (unsaved changes)" : ""),
-			note: "Unset values use the current session" + (session ? ": " + session.model + ", thinking " + session.thinking : ""),
-			items: mainMenu(ctx, draft),
+			title: (projectRoot === undefined ? "Review settings" : "Project review settings") + (changed ? " (unsaved changes)" : ""),
+			note:
+				(projectRoot === undefined ? "Unset values use the current session" : "Unset values use the global settings, then the current session") +
+				(session ? ": " + session.model + ", thinking " + session.thinking : ""),
+			items: mainMenu(ctx, draft, base, projectRoot !== undefined),
 			initial: position,
 		});
 		position = action;
 		if (action === undefined) {
 			if (!changed || (await ctx.ui.confirm("Discard changes?", "The review settings have unsaved changes."))) return;
 		} else if (action === "save") {
-			const problems = unsupportedThinking(ctx, draft);
+			const problems = unsupportedThinking(ctx, mergeSettings(base, draft));
 			if (problems.length > 0) {
 				ctx.ui.notify("Review settings not saved. " + problems.join(" "), "error");
 				continue;
 			}
 			try {
-				await updateSettings(loaded, draft);
-				ctx.ui.notify("Review settings saved to " + settingsPath(), "info");
+				await updateSettings(loaded, draft, projectRoot);
+				ctx.ui.notify("Review settings saved to " + file, "info");
 				return;
 			} catch (error) {
 				if (!(error instanceof SettingsError)) throw error;
 				ctx.ui.notify(error.message, "error");
 				if (error.code === "settings-conflict" && (await ctx.ui.confirm("Reload settings?", "Discard your edits and load the other session's settings."))) {
-					loaded = readSettings();
+					loaded = load();
 					draft = loaded;
 				}
 			}
@@ -235,31 +248,34 @@ export async function configureSettings(pi: Pick<ExtensionAPI, "getThinkingLevel
 				continue;
 			}
 			const scope: Scope = { type: "profile", name };
-			draft = await editScope(ctx, withChoice(draft, scope, choiceIn(draft, scope) ?? {}), scope);
+			draft = await editScope(ctx, withChoice(draft, scope, choiceIn(draft, scope) ?? {}), scope, base);
 			position = "profile:" + name;
 		} else {
-			draft = await editScope(ctx, draft, scopeFor(action));
+			draft = await editScope(ctx, draft, scopeFor(action), base);
 		}
 	}
 }
 
-function mainMenu(ctx: ExtensionContext, draft: Settings): SelectItem[] {
+/** The base holds the global settings below a project's overrides. It is empty when the draft is global itself. */
+function mainMenu(ctx: ExtensionContext, draft: Settings, base: Settings, isProject: boolean): SelectItem[] {
 	const item = (value: string, label: string): SelectItem => ({
 		value,
 		label,
-		description: describeChoice(ctx, choiceIn(draft, scopeFor(value))),
+		description: describeChoice(ctx, choiceIn(draft, scopeFor(value)), choiceIn(base, scopeFor(value))),
 	});
 	return [
 		item("defaults", "All reviews"),
 		...TARGET_KINDS.map((kind) => item("target:" + kind, TARGET_LABELS[kind])),
-		...Object.keys(draft.profiles ?? {}).map((name) => item("profile:" + name, "Profile " + name)),
+		...Object.keys(mergeSettings(base, draft).profiles ?? {}).map((name) => item("profile:" + name, "Profile " + name)),
 		{ value: "add-profile", label: "Add profile", description: "A named model and thinking level to choose per review" },
-		{ value: "reset", label: "Reset everything", description: "Clears all values and deletes all profiles" },
+		{ value: "reset", label: "Reset everything", description: isProject ? "Removes all project overrides" : "Clears all values and deletes all profiles" },
 		{ value: "save", label: "Save" },
 	];
 }
 
-async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope): Promise<Settings> {
+async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope, base: Settings): Promise<Settings> {
+	const global = choiceIn(base, scope);
+	const unset = (value: string | undefined) => (value === undefined ? "not set" : value + " (global)");
 	let draft = settings;
 	let position: string | undefined;
 	for (;;) {
@@ -267,9 +283,9 @@ async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope
 		const action = await pick(ctx, {
 			title: scopeLabel(scope),
 			items: [
-				{ value: "model", label: "Model", description: choice.model ?? "not set" },
-				{ value: "thinking", label: "Thinking", description: choice.thinking ?? "not set" },
-				scope.type === "profile"
+				{ value: "model", label: "Model", description: choice.model ?? unset(global?.model) },
+				{ value: "thinking", label: "Thinking", description: choice.thinking ?? unset(global?.thinking) },
+				scope.type === "profile" && !global
 					? { value: "remove", label: "Delete profile" }
 					: { value: "remove", label: "Reset", description: "Unset model and thinking" },
 			],
@@ -282,7 +298,9 @@ async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope
 			const model = await pickModel(ctx, choice.model);
 			if (model) draft = withChoice(draft, scope, { ...model, ...(choice.thinking && { thinking: choice.thinking }) });
 		} else {
-			const thinking = await pickThinking(ctx, choice, scope.type === "target" ? draft.defaults?.model : undefined);
+			const effective = mergeSettings(base, draft);
+			const model = choiceIn(effective, scope)?.model ?? (scope.type === "target" ? effective.defaults?.model : undefined);
+			const thinking = await pickThinking(ctx, choice.thinking, model);
 			if (thinking) draft = withChoice(draft, scope, { ...(choice.model && { model: choice.model }), ...thinking });
 		}
 	}
@@ -311,10 +329,9 @@ async function pickModel(ctx: ExtensionContext, current: string | undefined): Pr
 /** Offers the levels of the model that the thinking level will apply to, or all levels when that is open. */
 async function pickThinking(
 	ctx: ExtensionContext,
-	choice: Choice,
-	fallbackModel: string | undefined,
+	current: ThinkingLevel | undefined,
+	ref: string | undefined,
 ): Promise<Pick<Choice, "thinking"> | undefined> {
-	const ref = choice.model ?? fallbackModel;
 	const model = ref === undefined ? undefined : lookUpModel(ctx, ref);
 	const value = await pick(ctx, {
 		title: "Thinking",
@@ -323,7 +340,7 @@ async function pickThinking(
 			{ value: UNSET, label: "Not set", description: "Use the next lower setting" },
 			...(model ? getSupportedThinkingLevels(model) : THINKING_LEVELS).map((level) => ({ value: level, label: level })),
 		],
-		initial: choice.thinking,
+		initial: current,
 	});
 	if (value === undefined) return undefined;
 	return value === UNSET ? {} : { thinking: parseThinking(value) };
@@ -350,13 +367,16 @@ function unsupportedThinking(ctx: ExtensionContext, draft: Settings): string[] {
 	return [...problems];
 }
 
-function describeChoice(ctx: ExtensionContext, choice: Choice | undefined): string {
+function describeChoice(ctx: ExtensionContext, choice: Choice | undefined, global: Choice | undefined): string {
 	const parts: string[] = [];
-	if (choice?.model) {
-		const model = lookUpModel(ctx, choice.model);
-		parts.push(choice.model + (model && ctx.modelRegistry.hasConfiguredAuth(model) ? "" : " (not available)"));
+	const ref = choice?.model ?? global?.model;
+	if (ref) {
+		const model = lookUpModel(ctx, ref);
+		const isAvailable = model && ctx.modelRegistry.hasConfiguredAuth(model);
+		parts.push(ref + (choice?.model ? "" : " (global)") + (isAvailable ? "" : " (not available)"));
 	}
-	if (choice?.thinking) parts.push("thinking " + choice.thinking);
+	const thinking = choice?.thinking ?? global?.thinking;
+	if (thinking) parts.push("thinking " + thinking + (choice?.thinking ? "" : " (global)"));
 	return parts.join(", ") || "not set";
 }
 
