@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { promisify } from "node:util";
-import { mergeSettings, readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
+import { mergeSettings, readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../src/settings.mjs";
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 let scratch;
@@ -173,7 +173,7 @@ test("a save never drops or overwrites another session's change to any field of 
 });
 
 test("simultaneous saves from separate processes all survive", async () => {
-	const module = new URL("../lib/settings.mjs", import.meta.url).href;
+	const module = new URL("../src/settings.mjs", import.meta.url).href;
 	const save = "const { updateSettings } = await import(process.argv[1]); await updateSettings({ version: 1 }, { version: 1, profiles: { [process.argv[2]]: {} } });";
 	const names = Array.from({ length: 8 }, (_, index) => "p" + index);
 	await Promise.all(names.map((name) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", save, module, name])));

@@ -1,8 +1,8 @@
 // The original Pi review selector, with separate issue and PR requests.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
-import type { Request } from "./lib/targets.mjs";
-import type { Checkpoint } from "./lib/follow-up.mjs";
+import type { Request } from "../targets/targets.mjs";
+import type { Checkpoint } from "../jobs/follow-up.mjs";
 import { type ReviewMode, words } from "./arguments.ts";
 import { Container, fuzzyFilter, Input, type SelectItem, SelectList, Spacer, Text } from "@earendil-works/pi-tui";
 

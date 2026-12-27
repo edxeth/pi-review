@@ -1,6 +1,6 @@
 import type { FollowUp, FollowUpErrorCode } from "./follow-up.mjs";
-import type { Selection } from "./settings.mjs";
-import type { Identity, Request, Resolved } from "./targets.mjs";
+import type { Selection } from "../settings.mjs";
+import type { Identity, Request, Resolved } from "../targets/targets.mjs";
 
 /** One prepared review. It never changes after it is stored; progress is in its status. */
 export type Job = {

@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { git } from "./lib/targets.mjs";
-import type { Job } from "./lib/jobs.mjs";
+import { git } from "../targets/targets.mjs";
+import type { Job } from "../jobs/jobs.mjs";
 
 /**
  * Read pinned Git objects only. Never follow a submitted symlink or run a worktree program.

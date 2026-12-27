@@ -6,8 +6,8 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import review from "../review.ts";
-import { loadJob, prepareJob, readStatus, writeStatus } from "../lib/jobs.mjs";
-import { chooseMode } from "../selector.ts";
+import { loadJob, prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
+import { chooseMode } from "../src/extension/selector.ts";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
 function session(t) {
