@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -14,6 +15,14 @@ export class TargetError extends Error {
 		this.code = code;
 	}
 }
+
+/**
+ * The AbortSignal that stops every program started inside `cancellation.run(signal, work)`.
+ *
+ * @type {AsyncLocalStorage<AbortSignal | undefined>}
+ */
+export const cancellation = new AsyncLocalStorage();
+const cancelled = () => new TargetError("CANCELLED", "Cancelled.");
 
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const KILL_GRACE_MS = 2000;
@@ -54,9 +63,14 @@ function absolutePath(value) {
  * @returns {Promise<{exitCode: number, stdout: Buffer, stderr: string}>} The result, also for a nonzero exit.
  */
 export async function run(executable, args, { cwd, env, timeoutMs, input }) {
+	const signal = cancellation.getStore();
 	const cwdStats = await stat(cwd).catch(() => null);
 	if (!cwdStats?.isDirectory()) {
 		throw new TargetError("INVALID_CWD", "The working directory does not exist.");
+	}
+
+	if (signal?.aborted) {
+		throw cancelled();
 	}
 
 	return new Promise((resolve, reject) => {
@@ -105,6 +119,8 @@ export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 			() => stop(new TargetError("TIMEOUT", `${label} did not finish within ${timeoutMs / 1000} s.`)),
 			timeoutMs,
 		);
+		const cancel = () => stop(cancelled());
+		signal?.addEventListener("abort", cancel, { once: true });
 		const collect = (chunks) => (chunk) => {
 			bytes += chunk.length;
 			if (bytes > MAX_OUTPUT_BYTES) {
@@ -116,6 +132,7 @@ export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 		const settle = () => {
 			clearTimeout(timer);
 			clearTimeout(forceKill);
+			signal?.removeEventListener("abort", cancel);
 			if (child.pid !== undefined) {
 				runningGroups.delete(child.pid);
 			}

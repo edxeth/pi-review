@@ -12,13 +12,18 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Changed
 
-- `/review` now starts a pull request, commit or issue review in the same terminal. Before, it only showed a command to run in another terminal. Return to your earlier conversation with `/resume`. Pi still shows the command instead if you started it with `--approve` or if your conversation isn't saved.
+- `/review` now starts a pull request, commit or issue review in the same terminal. Before, it only showed a command to run in another terminal. Return to your earlier conversation with `/end-review`. Pi still shows the command instead if you started it with `--approve` or if your conversation isn't saved.
+- `/review` shows what it is doing while it reads a pull request, issue or commit, and Esc cancels it. It also starts sooner, because Pi no longer repeats checks it has just made.
+- `/end-review` hands over the reviewer's report as written, without waiting for the model. Pi writes a new summary only if you continued the conversation after the report. It shows progress, and Esc cancels it.
+- After a pull request, commit or issue review, `/end-review` reopens the conversation in which you ran `/review`. Fixes are made in the review's own conversation, in its worktree.
 - New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`. Their branches are named `review-pr-17` instead of `pi-review-pr-17-<hash>`.
 - `/skill:review` now explains what a review job does, what the CLI returns and how to follow a job to its result. Pi no longer has to read the CLI help first ([#6](https://github.com/edxeth/pi-review/issues/6)).
 - A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
 
 ### Fixed
 
+- **Return and summarize** puts `Act on the review findings` in the empty editor again, as the original extension does.
+- Cancelling `/review` or `/end-review` says so.
 - `/end-review` always offers **Return and fix findings** for a code review. Before, it was missing for pull requests and commits, and after any file change.
 - `/end-review` now offers **Return and implement proposal** for an issue. Pi makes the changes in the review's worktree. Before, this choice never appeared for issues ([#5](https://github.com/edxeth/pi-review/pull/5)).
 - You can review uncommitted changes and folders inside a review worktree.

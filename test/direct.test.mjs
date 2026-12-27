@@ -5,8 +5,9 @@ import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import review from "../review.ts";
-import { loadJob, prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
+import { loadJob, prepareJob, readStatus, retryJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { chooseMode } from "../src/extension/selector.ts";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
@@ -47,13 +48,22 @@ const offline = { provider: "local", id: "offline", reasoning: true };
 function open(
 	cwd,
 	launch,
-	{ resumed, previousSessionFile, loaded = true, commands = ["review"], model = offline } = {},
+	{
+		resumed,
+		previousSessionFile,
+		file = join(sandbox, "conversations", "test.jsonl"),
+		id = "test",
+		loaded = true,
+		commands = ["review"],
+		model = offline,
+	} = {},
 ) {
 	const handlers = {},
 		entries = resumed ?? [],
 		switched = [],
 		prompts = [],
 		notices = [],
+		progress = [],
 		choices = [];
 	const ctx = {
 		cwd,
@@ -66,8 +76,9 @@ function open(
 			getEntries: () => entries,
 			getBranch: () => entries,
 			getLeafId: () => entries.at(-1)?.id ?? null,
-			getSessionId: () => "test",
-			getSessionFile: () => "test.jsonl",
+			getLeafEntry: () => entries.at(-1),
+			getSessionId: () => id,
+			getSessionFile: () => file,
 			getSessionDir: () => launch?.argv[launch.argv.indexOf("--session-dir") + 1],
 		},
 		ui: {
@@ -78,11 +89,31 @@ function open(
 				const choice = choices.shift();
 				return typeof choice === "function" ? choice(options) : choice;
 			},
-			custom: async () => choices.shift(),
+			theme: { fg: (_color, text) => text },
+			// A picker takes the next choice. A progress view stays open until its work is done.
+			custom: async (factory) => {
+				let view;
+				const closed = new Promise((resolve) => {
+					view = factory(
+						{ requestRender: () => view && s.onProgressUpdate?.(view) },
+						{ fg: (_color, text) => text, bold: (text) => text },
+						undefined,
+						resolve,
+					);
+				});
+				if (!view.dispose) {
+					return choices.shift();
+				}
+				progress.push(view.render(80).join("\n"));
+				s.onProgress?.(view);
+				await closed;
+				view.dispose();
+				progress.push("closed");
+			},
 			input: async () => choices.shift(),
 			editor: async () => choices.shift(),
-			getEditorText: () => "",
-			setEditorText() {},
+			getEditorText: () => s.editor,
+			setEditorText: (text) => (s.editor = text),
 		},
 		navigateTree: async () => ({ cancelled: false }),
 		// Like Pi: load the extension again in the folder that the saved session names, then run the callback.
@@ -93,12 +124,15 @@ function open(
 				.map((line) => JSON.parse(line));
 			const next = open(header.cwd, undefined, {
 				resumed: saved,
+				file,
+				id: header.id,
 				previousSessionFile: ctx.sessionManager.getSessionFile(),
 				loaded: s.nextLoaded,
 				commands: s.nextCommands,
 			});
 			switched.push(next);
 			await next.started;
+			next.ctx.sendMessage = async (message, options) => void next.messages.push({ message, options });
 			await options?.withSession?.(next.ctx);
 			return { cancelled: false };
 		},
@@ -140,9 +174,28 @@ function open(
 			),
 		appendEntry: (customType, data) => entries.push({ type: "custom", customType, data, id: String(entries.length) }),
 		sendUserMessage: (m) => prompts.push(m),
+		sendMessage: (message, options) => s.messages.push({ message, options }),
 	};
 	const s = {
 		closed: false,
+		editor: "",
+		messages: [],
+		say: (role, text, stopReason = "stop") =>
+			entries.push({
+				type: "message",
+				id: String(entries.length),
+				message: {
+					role,
+					content: [
+						{
+							type: "text",
+							text,
+						},
+					],
+					...(role === "assistant" && { stopReason }),
+				},
+			}),
+		progress,
 		switched,
 		handlers,
 		pi,
@@ -315,7 +368,7 @@ test("cancelling the profile picker starts nothing", async (t) => {
 	await s.run("");
 	assert.equal(s.prompts.length, 0);
 	assert.equal(s.pi.getThinkingLevel(), "medium");
-	assert.deepEqual(s.notices, []);
+	assert.deepEqual(s.notices, ["Review cancelled."]);
 });
 
 test("a command that names its target asks nothing, also with profiles configured", async (t) => {
@@ -582,7 +635,7 @@ test("a review started from a saved conversation shows the command that reopens 
 	assert.equal((await readStatus(job)).phase, "accepted");
 	assert.equal((await preparedJob(next)).id, job.id);
 	assert.ok(
-		next.notices.some((text) => text.includes("'--session' 'test'")),
+		next.notices.some((text) => text.includes("'--session' '" + next.ctx.sessionManager.getSessionFile() + "'")),
 		next.notices.join("; "),
 	);
 });
@@ -611,7 +664,10 @@ test("keeping an existing review shows the command that opens its conversation",
 	await s.run("pr 7");
 	assert.equal(s.switched.length, 0);
 	assert.equal((await preparedJob(s)).id, job.id);
-	assert.match(s.notices.at(-1), /'--session' 'test'/);
+	const file = first.switched[0].ctx.sessionManager.getSessionFile();
+	assert.ok(s.notices.at(-1).includes("'--session' '" + file + "'"), s.notices.at(-1));
+	// Pi would save the user's later conversations in this private folder.
+	assert.ok(!s.notices.at(-1).includes("--session-dir"), s.notices.at(-1));
 });
 
 test("the picker starts an issue reproduction that the user opted in to", withGitHub, async (t) => {
@@ -855,4 +911,366 @@ test("a reproduction session does not offer to prepare another one", withGitHub,
 	await s.end();
 	assert.equal(s.choices.length, 0);
 	assert.equal(s.reviewing(), true);
+});
+
+/** A finished review of a pull request that was started from a saved conversation, up to /end-review. */
+async function reviewedFromChat(t, command = "pr 7") {
+	session(t);
+	const home = open(published().root);
+	const file = newPath("conversation");
+	const header = { type: "session", version: 3, id: "earlier", timestamp: "2026-01-02T03:04:05Z", cwd: home.ctx.cwd };
+	writeFileSync(file, JSON.stringify(header) + "\n");
+	home.entries.push({ type: "message", id: "1", message: { role: "user" } });
+	home.ctx.sessionManager.getSessionFile = () => file;
+	await home.run(command);
+	const job = await switchedJob(home);
+	const [s] = home.switched;
+	s.say("assistant", "[P1] The one finding");
+	return { s, home, job };
+}
+
+/** Let Pi report the end of the review to the extension, as after a real reply. */
+async function settle({ handlers, ctx }, { usedTool }) {
+	await handlers.agent_start();
+	if (usedTool) {
+		await handlers.tool_execution_end({ durationMs: 1 });
+	}
+	const content = [{ type: "text", text: "[P1] The one finding" }];
+	await handlers.message_end({
+		message: { role: "assistant", provider: "local", model: "offline", stopReason: "stop", content },
+	});
+	await handlers.agent_settled({ aborted: false }, ctx);
+}
+
+test(
+	"a pull request review returns to the conversation it was started from, with the report as it was written",
+	withGitHub,
+	async (t) => {
+		const { s, home, job } = await reviewedFromChat(t);
+		await settle(s, { usedTool: true });
+		s.ctx.modelRegistry.streamSimple = () => assert.fail("a finished report needs no model");
+		s.choices.push("Return and summarize");
+		await s.end();
+		assert.equal(s.switched.length, 1, s.notices.join("; "));
+		const [back] = s.switched;
+		assert.equal(back.ctx.cwd, home.ctx.cwd);
+		assert.equal(back.messages.length, 1);
+		const [{ message, options }] = back.messages;
+		assert.equal(options.triggerTurn, false);
+		assert.ok(!message.content.includes("Warning"), message.content);
+		for (const fact of ["#7", "[P1] The one finding", job.checkout.root]) {
+			assert.ok(message.content.includes(fact), fact);
+		}
+		assert.equal(back.editor, "Act on the review findings");
+		assert.equal(back.prompts.length, 0, "the user decides when to act");
+	},
+);
+
+test("a missing saved conversation keeps the review open instead of starting a blank chat", withGitHub, async (t) => {
+	const { s, home } = await reviewedFromChat(t);
+	const file = home.ctx.sessionManager.getSessionFile();
+	rmSync(file);
+	s.choices.push("Return only");
+	await s.end();
+	assert.equal(s.switched.length, 0);
+	assert.ok(s.notices.at(-1).includes(file), s.notices.join("; "));
+});
+
+test("returning without a summary adds nothing to the earlier conversation", withGitHub, async (t) => {
+	const { s } = await reviewedFromChat(t);
+	s.choices.push("Return only");
+	await s.end();
+	const [back] = s.switched;
+	assert.deepEqual([back.messages.length, back.editor], [0, ""]);
+});
+
+test("findings are fixed in the review's conversation, which can still return afterwards", withGitHub, async (t) => {
+	const { s, home } = await reviewedFromChat(t);
+	s.choices.push(offered("Fix the findings here"), "Return only");
+	await s.end();
+	assert.equal(s.switched.length, 0);
+	assert.match(s.prompts[1], /^Implement the findings/);
+	await s.end();
+	assert.equal(s.switched[0]?.ctx.cwd, home.ctx.cwd, s.notices.join("; "));
+});
+
+test(
+	"a review started before anything was said returns to a new conversation in the same folder",
+	withGitHub,
+	async (t) => {
+		session(t);
+		const home = open(published().root);
+		// Pi creates the folder of a project only with its first saved conversation.
+		home.ctx.sessionManager.getSessionFile = () => join(sandbox, "no-conversation-yet", "never-written.jsonl");
+		await home.run("pr 7");
+		const [s] = home.switched;
+		s.choices.push("Return only");
+		await s.end();
+		assert.equal(s.switched[0]?.ctx.cwd, home.ctx.cwd, s.notices.join("; "));
+	},
+);
+
+test(
+	"a review started without a session file ends in its own conversation and writes nothing into the checkout",
+	withGitHub,
+	async (t) => {
+		session(t);
+		const { root } = published();
+		const home = open(root, undefined, { file: null });
+		home.ctx.sessionManager.getSessionFile = () => undefined; // pi --no-session
+		home.ctx.sessionManager.getSessionDir = () => "";
+		await home.run("pr 7");
+		const [s] = home.switched;
+		s.choices.push("Return only");
+		await s.end();
+		assert.equal(s.switched.length, 0, "there is no conversation to reopen");
+		assert.equal(sh(root, "status", "--porcelain"), "");
+	},
+);
+
+test("a return keeps the place that the user chose with /tree", withGitHub, async (t) => {
+	session(t);
+	const home = open(published().root);
+	const saved = SessionManager.create(home.ctx.cwd, newPath("sessions"));
+	const say = (role, text) =>
+		saved.appendMessage({
+			role,
+			content: [{ type: "text", text }],
+			...(role === "assistant" && { stopReason: "stop" }),
+		});
+	say("user", "one");
+	const place = say("assistant", "first reply");
+	say("user", "two");
+	say("assistant", "abandoned reply");
+	saved.branch(place);
+	home.ctx.sessionManager = saved;
+	home.pi.appendEntry = (type, data) => saved.appendCustomEntry(type, data);
+	await home.run("pr 7");
+	assert.equal(home.switched.length, 1, home.notices.join("; "));
+	const reopened = SessionManager.open(saved.getSessionFile()).getBranch();
+	const texts = reopened.filter(({ type }) => type === "message").map(({ message }) => message.content[0].text);
+	assert.deepEqual(texts, ["one", "first reply"]);
+});
+
+test(
+	"a review opened with its private session folder does not take that folder into the user's project",
+	withGitHub,
+	async (t) => {
+		const { s } = await reviewedFromChat(t);
+		process.argv.push("--session-dir", dirname(s.ctx.sessionManager.getSessionFile()));
+		t.after(() => process.argv.splice(-2));
+		s.choices.push("Return only");
+		await s.end();
+		assert.equal(s.switched.length, 0);
+	},
+);
+
+test("a reopened review carries the changed worktree warning back with the report", withGitHub, async (t) => {
+	const { s, job } = await reviewedFromChat(t);
+	await settle(s, { usedTool: true });
+	writeFileSync(join(job.checkout.root, "local-edit"), "a change since the review");
+	const reopened = open(job.checkout.root, undefined, {
+		resumed: s.entries,
+		file: s.ctx.sessionManager.getSessionFile(),
+	});
+	await reopened.started;
+	reopened.choices.push("Return and summarize");
+	await reopened.end();
+	const [{ message }] = reopened.switched[0].messages;
+	assert.match(message.content, /Warning.*changed after/);
+	assert.ok(message.content.includes("[P1] The one finding"));
+});
+
+test("a report that pi-review could not accept says so in the earlier conversation", withGitHub, async (t) => {
+	const { s } = await reviewedFromChat(t);
+	await settle(s, { usedTool: false });
+	s.choices.push("Return and summarize");
+	await s.end();
+	const [{ message }] = s.switched[0].messages;
+	assert.match(message.content, /Warning.*without looking at the code.*incomplete/);
+});
+
+test("a retry in another conversation does not clear the warning of the first review", withGitHub, async (t) => {
+	const { s, job } = await reviewedFromChat(t);
+	await settle(s, { usedTool: false });
+	await retryJob(job);
+	for (const phase of ["launched", "accepted", "active", "completed"]) {
+		await writeStatus(job, phase);
+	}
+	s.choices.push("Return and summarize");
+	await s.end();
+	assert.match(s.switched[0].messages[0].message.content, /Warning.*incomplete/);
+});
+
+test("a warning also stays with a review that ends in its own conversation", withGitHub, async (t) => {
+	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+	s.say("assistant", "[P1] Unverified");
+	await settle(s, { usedTool: false });
+	s.choices.push("Return and summarize");
+	await s.end();
+	assert.match(s.messages[0]?.message.content, /Warning.*without looking at the code/);
+	assert.equal(s.messages[0].options.triggerTurn, false);
+});
+
+test(
+	"an answer that was cut off is handed over as it is, with a warning and without the model",
+	withGitHub,
+	async (t) => {
+		const { s } = await reviewedFromChat(t);
+		s.entries.pop();
+		s.say("assistant", "FIRST PART", "length");
+		s.ctx.modelRegistry.streamSimple = () => assert.fail("the conversation did not go on");
+		s.choices.push("Return and summarize");
+		await s.end();
+		assert.match(s.switched[0]?.messages[0].message.content, /Warning.*cut off[^]*FIRST PART/, s.notices.join("; "));
+	},
+);
+
+test("an answer that was continued after a cut is summarized, because its last part is not the whole report", async (t) => {
+	const s = session(t);
+	await s.run("folder .");
+	s.say("assistant", "FIRST PART", "length");
+	s.say("user", "Continue");
+	s.say("assistant", "SECOND PART");
+	assert.equal(await summarizeLocal(s), undefined);
+	assert.match(s.progress[0], /Summarizing the review/);
+});
+
+test("a local review after a returned report comes back below that report", async (t) => {
+	const s = session(t);
+	s.entries.push(
+		{ type: "message", id: "question", message: { role: "user" } },
+		{ type: "custom_message", id: "report", customType: "review-report", content: "An earlier report" },
+	);
+	s.choices.push("Empty branch");
+	await s.run("folder .");
+	const { originId } = s.entries.findLast((entry) => entry.customType === "review-session").data;
+	// Pi goes back to the place before a custom message, and puts the text of that message in the editor.
+	const origin = s.entries.findIndex((entry) => entry.id === originId);
+	assert.equal(s.entries[origin].type, "custom");
+	assert.equal(s.entries[origin - 1].id, "report");
+});
+
+test("a review that did not start can only return", withGitHub, async (t) => {
+	session(t);
+	const home = open(published().root);
+	home.nextCommands = ["review:1", "review:2"];
+	await home.run("pr 7");
+	const [s] = home.switched;
+	s.choices.push((options) => {
+		assert.deepEqual(options, ["Return only"]);
+		return "Return only";
+	});
+	await s.end();
+	assert.equal(s.switched[0]?.ctx.cwd, home.ctx.cwd, s.notices.join("; "));
+});
+
+test("Esc during a new summary stops the model and stays in the review", withGitHub, async (t) => {
+	const { s } = await reviewedFromChat(t);
+	s.say("user", "Is that really a bug?");
+	s.say("assistant", "Yes");
+	let stopped = false;
+	s.ctx.modelRegistry.streamSimple = (_model, _context, { signal }) => {
+		signal.addEventListener("abort", () => (stopped = true));
+		return {
+			result: () =>
+				new Promise((resolve) => {
+					signal.addEventListener("abort", () => {
+						resolve({ stopReason: "aborted", content: [] });
+					});
+				}),
+		};
+	};
+	s.onProgress = (view) => setImmediate(() => view.handleInput("\u001b"));
+	s.choices.push("Return and summarize");
+	await s.end();
+	assert.match(s.progress[0], /Summarizing the review/);
+	assert.equal(s.progress.at(-1), "closed");
+	assert.equal(stopped, true);
+	assert.equal(s.switched.length, 0);
+	assert.match(s.notices.at(-1), /still in the review/);
+});
+
+test("Esc does not hide a failure while leaving a local review", async (t) => {
+	const s = open(session(t).ctx.cwd);
+	await s.run("folder .");
+	let progress;
+	s.ctx.navigateTree = async () => {
+		progress.handleInput("\u001b");
+		throw new Error("Cannot write the session");
+	};
+	s.ctx.abort = () => {};
+	s.onProgress = (view) => (progress = view);
+	s.choices.push("Return and summarize");
+	await s.end();
+	assert.equal(s.notices.at(-1), "Cannot write the session");
+});
+
+test("Esc during worktree creation reports the retained worktree and starts nothing", withGitHub, async (t) => {
+	session(t);
+	const { root } = published();
+	const s = open(root);
+	s.onProgressUpdate = (view) => {
+		if (view.render(120).join("\n").includes("Creating a worktree")) {
+			view.handleInput("\u001b");
+		}
+	};
+	await s.run("pr 7");
+	assert.equal(s.switched.length, 0);
+	const [, worktree] = sh(root, "worktree", "list", "--porcelain").split("\n\nworktree ");
+	assert.ok(worktree);
+	const path = worktree.split("\n")[0];
+	assert.ok(s.notices.at(-1).includes(path), s.notices.join("; "));
+});
+
+test("Esc while a pull request is read starts nothing and leaves nothing behind", withGitHub, async (t) => {
+	session(t);
+	const { root } = published();
+	const s = open(root);
+	s.onProgress = (view) => view.handleInput("\u001b");
+	await s.run("pr 7");
+	assert.match(s.progress[0], /Reading pull request 7/);
+	assert.equal(s.switched.length, 0);
+	assert.equal(s.notices.at(-1), "Review cancelled.");
+	assert.equal(sh(root, "worktree", "list").split("\n").length, 1);
+	assert.equal(sh(root, "for-each-ref", "refs/pi-review"), "");
+	s.onProgress = undefined;
+	await s.run("pr 7");
+	assert.equal(s.switched.length, 1, s.notices.join("; "));
+});
+
+/** End a review of local changes with a summary, and return what Pi was asked to keep. */
+async function summarizeLocal(s) {
+	let kept;
+	s.ctx.navigateTree = async (_id, { summarize }) => {
+		kept = await s.handlers.session_before_tree({ preparation: { userWantsSummary: summarize } });
+		return { cancelled: false };
+	};
+	s.choices.push("Return and summarize");
+	await s.end();
+	return kept?.summary.summary;
+}
+
+test("a local review hands over its report as written, and suggests the next step without replacing a draft", async (t) => {
+	const s = session(t);
+	await s.run("folder .");
+	s.say("assistant", "[P2] A local finding");
+	assert.match(await summarizeLocal(s), /\[P2\] A local finding/);
+	assert.equal(s.progress.length, 0, "nothing to wait for");
+	assert.equal(s.ctx.ui.getEditorText(), "Act on the review findings");
+	s.ctx.ui.setEditorText("my own draft");
+	await s.run("folder .");
+	s.say("assistant", "Another");
+	await summarizeLocal(s);
+	assert.equal(s.ctx.ui.getEditorText(), "my own draft");
+});
+
+test("a local review that was discussed after its report gets a new summary, with progress on screen", async (t) => {
+	const s = session(t);
+	await s.run("folder .");
+	s.say("assistant", "[P2] A local finding");
+	s.say("user", "Ignore that one");
+	assert.equal(await summarizeLocal(s), undefined);
+	assert.match(s.progress[0], /Summarizing the review/);
+	assert.equal(s.progress.at(-1), "closed");
 });

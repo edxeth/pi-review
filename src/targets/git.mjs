@@ -35,6 +35,7 @@ const HOOK_FREE = new Set([
 	"show",
 	"show-ref",
 	"status",
+	"symbolic-ref",
 ]);
 const DIFF_COMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "log", "show"]);
 
@@ -497,12 +498,17 @@ async function fingerprint(root) {
 		const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value, "latin1");
 		hash.update(`${bytes.length}:`).update(bytes);
 	};
-	const commonDir = await commonDirectory(root);
-	const index = await listIndex(root);
-	add((await commitId(root, "HEAD")) ?? "unborn");
-	add(Buffer.from((await currentRef(root)) ?? "detached"));
+	const [commonDir, index, head, ref, changes] = await Promise.all([
+		commonDirectory(root),
+		listIndex(root),
+		commitId(root, "HEAD"),
+		currentRef(root),
+		changedEntries(root),
+	]);
+	add(head ?? "unborn");
+	add(Buffer.from(ref ?? "detached"));
 	add(index);
-	for (const { record, file, untracked } of await changedEntries(root)) {
+	for (const { record, file, untracked } of changes) {
 		const target = bytePath(root, file.replace(/\/$/, ""));
 		const nested = untracked && file.endsWith("/") ? await nestedRoot(target) : null;
 		// Another checkout of this repository, such as a prepared review worktree, is not part of this one.
@@ -600,9 +606,11 @@ export async function listRemotes(cwd) {
 	const names = (await gitLine(cwd, ["remote"])).split("\n").filter(Boolean);
 	return Promise.all(
 		names.map(async (name) => {
-			const effective = await tryGit(cwd, ["remote", "get-url", name]);
-			const configured = await tryGit(cwd, ["config", "-z", "--get-all", `remote.${name}.url`]);
-			const selected = await tryGit(cwd, ["config", "--get", `remote.${name}.gh-resolved`]);
+			const [effective, configured, selected] = await Promise.all([
+				tryGit(cwd, ["remote", "get-url", name]),
+				tryGit(cwd, ["config", "-z", "--get-all", `remote.${name}.url`]),
+				tryGit(cwd, ["config", "--get", `remote.${name}.gh-resolved`]),
+			]);
 			return {
 				name,
 				urls: [withoutFinalNewline(effective.stdout), splitNul(configured.stdout)[0] ?? ""],
@@ -645,6 +653,19 @@ export async function remoteRefs(cwd, source, refs) {
 	return new Map(found.filter(([, ref]) => refs.includes(ref)).map(([oid, ref]) => [ref, oid]));
 }
 
+/** Compare a fetched commit with the expected one and with an earlier pin, and return how to pin it. */
+async function checkFetched(cwd, { oid: expected, final, incoming }) {
+	const oid = await commitId(cwd, incoming);
+	if (!oid || (expected && oid !== expected)) {
+		throw new TargetError("REVISION_CHANGED", "The target changed while it was being fetched. Try again.");
+	}
+	const existing = await commitId(cwd, final);
+	if (existing && existing !== oid) {
+		throw new TargetError("REVISION_CHANGED", "This job is already pinned to another revision. Prepare a new job.");
+	}
+	return { oid, command: existing ? `verify ${final} ${oid}\n` : `create ${final} ${oid}\n` };
+}
+
 /**
  * Fetch exact remote refs and pin them below refs/pi-review/<jobId>/ in one transaction.
  *
@@ -652,11 +673,14 @@ export async function remoteRefs(cwd, source, refs) {
  * @param {string} source - Remote name or URL.
  * @param {string} jobId - Validated job ID.
  * @param {string} nonce - Unique ref component for this attempt.
- * @param {Readonly<Record<string, {ref: string, oid: string}>>} wanted - Remote ref and expected commit by pin name.
+ * @param {Readonly<Record<string, {ref: string, oid?: string}>>} wanted - Remote ref by pin name, with the commit that it
+ *   must have when that is known.
+ * @returns {Promise<Record<string, string>>} The pinned commit by pin name.
  */
 export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
 	const prefix = `refs/pi-review/${jobId}`;
 	const pins = Object.entries(wanted).map(([name, { ref, oid }]) => ({
+		name,
 		ref,
 		oid,
 		final: `${prefix}/${name}`,
@@ -690,17 +714,15 @@ export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
 			throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
 		}
 		let transaction = "";
-		for (const { oid, final, incoming } of pins) {
-			if ((await commitId(cwd, incoming)) !== oid) {
-				throw new TargetError("REVISION_CHANGED", "The target changed while it was being fetched. Try again.");
-			}
-			const existing = await commitId(cwd, final);
-			if (existing && existing !== oid) {
-				throw new TargetError("REVISION_CHANGED", "This job is already pinned to another revision. Prepare a new job.");
-			}
-			transaction += existing ? `verify ${final} ${oid}\n` : `create ${final} ${oid}\n`;
+		/** @type {Record<string, string>} */
+		const pinned = {};
+		for (const pin of pins) {
+			const { oid, command } = await checkFetched(cwd, pin);
+			pinned[pin.name] = oid;
+			transaction += command;
 		}
 		await gitRaw(cwd, ["update-ref", "--stdin"], { input: transaction });
+		return pinned;
 	} finally {
 		const deletions = [];
 		for (const { incoming } of pins) {

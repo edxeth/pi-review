@@ -51,7 +51,7 @@ Each command starts with a fresh copy of the committed files. The container runs
 
 ## Reopen a review
 
-When you quit a review, Pi shows the command that resumes it. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session ID`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
+When you quit a review, Pi shows the command that resumes it. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session FILE`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
 
 A saved conversation also opens after you change or commit files. Pi then reminds you to recheck the findings.
 

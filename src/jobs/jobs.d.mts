@@ -92,6 +92,10 @@ export type PrepareOptions = {
 	readonly secondOpinion?: boolean;
 	/** Make an earlier job of this request that did not complete launchable again, or replace it when its files changed. */
 	readonly retry?: boolean;
+	/** Cancellation while reading or fetching rejects with CANCELLED. After claiming the job, preparation finishes. */
+	readonly signal?: AbortSignal;
+	/** Called when the fetch of the commits, and then the creation of the worktree, begins. */
+	readonly onStep?: (step: "fetch" | "worktree") => void;
 };
 
 export type JobErrorCode =
