@@ -13,10 +13,10 @@ import {
 	repositoryName,
 	verifyJob as verifyCheckout,
 	verifyPlacement,
-} from "./jobs-checkout.mjs";
+} from "./checkout.mjs";
 import { resolveFollowUp, verifyFollowUp } from "./follow-up.mjs";
-import { append, readLast } from "./jobs-journal.mjs";
-import { processState } from "./jobs-process.mjs";
+import { append, readLast } from "./journal.mjs";
+import { processState } from "./process.mjs";
 import {
 	advance,
 	agentDirOverride,
@@ -40,8 +40,8 @@ import {
 	statOf,
 	writeDraft,
 	writeStatus,
-} from "./jobs-state.mjs";
-import { identify, resolveTarget, snapshot } from "./targets.mjs";
+} from "./state.mjs";
+import { identify, resolveTarget, snapshot } from "../targets/targets.mjs";
 
 export { assertLocalReviewAllowed, isUntrustedWorktree, JobError, loadJob, readStatus, writeStatus };
 

@@ -1,8 +1,8 @@
 import { mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createExclusive } from "./jobs-journal.mjs";
-import { digest, findState, registries, isLocalKind, JobError, pathsOf, statOf } from "./jobs-state.mjs";
-import { assertSafeCheckout, git, identify, isClean, snapshot } from "./targets.mjs";
+import { createExclusive } from "./journal.mjs";
+import { digest, findState, registries, isLocalKind, JobError, pathsOf, statOf } from "./state.mjs";
+import { assertSafeCheckout, git, identify, isClean, snapshot } from "../targets/targets.mjs";
 
 /** Canonical path, also for a path whose last parts do not exist yet. */
 async function canonical(path) {
@@ -52,7 +52,7 @@ export function repositoryName(commonDir) {
 /**
  * Choose where a new worktree goes. Nothing is created except the root directory.
  *
- * @returns {Promise<import("./targets.mjs").Identity>} The checkout as it has to be once it exists.
+ * @returns {Promise<import("../targets/targets.mjs").Identity>} The checkout as it has to be once it exists.
  */
 export async function planWorktree(state, origin, target, id, worktreeRoot) {
 	if (worktreeRoot !== undefined && !isAbsolute(worktreeRoot)) {

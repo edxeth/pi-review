@@ -3,9 +3,9 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { prepareJob } from "../lib/jobs.mjs";
-import { locateDocker, parseCommand, runCommand } from "../lib/reproduce.mjs";
-import { registerReproduction } from "../reproduction.ts";
+import { prepareJob } from "../src/jobs/jobs.mjs";
+import { locateDocker, parseCommand, runCommand } from "../src/reproduce.mjs";
+import { registerReproduction } from "../src/extension/reproduction.ts";
 import { fakeDocker, imageId } from "./support/fake-docker.mjs";
 import { commit, newRepo, sandbox, sh, write } from "./support/target-repos.mjs";
 
@@ -305,7 +305,7 @@ test("the container is removed after Pi is killed during a run", async (t) => {
 	const repo = newRepo("killed");
 	const docker = await fakeDocker(t, { start: "hang" });
 	const options = { root: repo, revision: sh(repo, "rev-parse", "HEAD"), image: imageId, argv: ["true"], limits: { ...limits, orphanMs: 3000 } };
-	const module = new URL("../lib/reproduce.mjs", import.meta.url).href;
+	const module = new URL("../src/reproduce.mjs", import.meta.url).href;
 	const source =
 		"const { runCommand } = await import(" + JSON.stringify(module) + ");" +
 		"await runCommand(" + JSON.stringify(docker.location) + ", { ..." + JSON.stringify(options) + ", signal: new AbortController().signal });";

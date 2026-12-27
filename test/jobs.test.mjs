@@ -14,14 +14,14 @@ import {
 	readStatus,
 	verifyJob,
 	writeStatus,
-} from "../lib/jobs.mjs";
+} from "../src/jobs/jobs.mjs";
 
 // The user's own Git configuration must not change the results.
 for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 
-const worker = fileURLToPath(new URL("jobs-worker.mjs", import.meta.url));
+const worker = fileURLToPath(new URL("./support/jobs-worker.mjs", import.meta.url));
 const selection = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
 const options = { selection };
 

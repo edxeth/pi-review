@@ -4,8 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerSource } from "../source.ts";
-import { instructions } from "../instructions.ts";
+import { registerSource } from "../src/extension/source.ts";
+import { instructions } from "../src/extension/instructions.ts";
 
 test("isolated review reads only pinned blobs, and guidelines from the base", async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), "source "));

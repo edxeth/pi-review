@@ -50,15 +50,7 @@
   },
   "files": [
     "review.ts",
-    "selector.ts",
-    "managed.ts",
-    "instructions.ts",
-    "queue.ts",
-    "source.ts",
-    "reproduction.ts",
-    "settings-ui.ts",
-    "arguments.ts",
-    "lib",
+    "src",
     "skills/review",
     "LICENSE",
     "README.md"
