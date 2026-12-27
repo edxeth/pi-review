@@ -43,6 +43,7 @@ Intervene when you can resolve a blocker, clarify scope, or supply missing evide
 
 ## Pick the review mode
 
+- If a stacked PR has several merge bases, confirm the intended base and the PR head before changing scope. With both commits available locally, preview the comparison with `node <skill-dir>/scripts/pi-review.mjs branch HEAD_SHA --base BASE_SHA --dry-run`. This compares two revisions as a branch review. The `pr` command rejects `--base`, and `--since` selects a follow-up. For a PR review, ask the author to update the PR branch from its base and retry once there is a single merge base.
 - One job has one reviewer. Choose the requested profile by ID. Its instructions focus the task, not its permissions. Pass one-off guidance with `--instructions`. Do not send private instructions to another reviewer by default.
 - Use `--follow-up` for prior findings plus changes since the latest completed PR review, `--since SHA` for a specific delta or `--full` for a fresh review. Use `history pr NUMBER --json` only to choose between reports. Never silently switch baselines. State the exact scope. A follow-up cannot certify unchanged code it didn't inspect.
 - Only use `--reproduce` for an explicit issue reproduction request. It allows proposing a test, not approving it. Leave environment selection and each run decision to the user. Do not automate consent. Keep a proposed fix or draft reply local. Do not mistake a failed or skipped run for evidence against the report.

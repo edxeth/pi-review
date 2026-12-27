@@ -184,6 +184,26 @@ test("a pull request is pinned to private refs and nothing else in the clone cha
 	assert.deepEqual(pins(root), expected, "a refused retry keeps the pinned revisions");
 });
 
+test("a PR with two merge bases suggests a branch comparison at its head", options, async () => {
+	const { server, root, pr, head } = published("acme/stacked");
+	const other = commit(server, { "main.txt": "m" });
+	sh(server, "merge", "-q", "--no-ff", "-m", "merge topic", head);
+	pr.base.sha = sh(server, "rev-parse", "HEAD");
+	sh(server, "checkout", "-q", "topic");
+	sh(server, "merge", "-q", "--no-ff", "-m", "merge main", other);
+	pr.head.sha = sh(server, "rev-parse", "HEAD");
+	sh(server, "update-ref", "refs/pull/7/head", pr.head.sha);
+
+	await assert.rejects(resolveTarget(root, { kind: "pr", ref: "7" }, newJob()), (error) => {
+		assert.equal(error.code, "AMBIGUOUS_MERGE_BASE");
+		assert.ok(error.message.includes(head) && error.message.includes(other), error.message);
+		assert.ok(error.message.includes(`pi-review branch ${pr.head.sha} --base`), error.message);
+		return true;
+	});
+	const target = await resolveTarget(root, { kind: "branch", ref: pr.head.sha, base: head }, { dryRun: true });
+	assert.equal(target.mergeBase, head);
+});
+
 test("jobs prepared at the same time each get their own pins", options, async () => {
 	const { root, head } = published("acme/parallel");
 	const targets = await Promise.all(
