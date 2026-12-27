@@ -256,8 +256,34 @@ test("a checkout is identified when its path has a line break or another ref is 
 	const root = newRepo();
 	const old = sh(root, "rev-parse", "HEAD");
 	const head = commit(root, { "file.txt": "two\n" });
+	const linked = `${newPath("linked")}\nbreak`;
+	sh(root, "worktree", "add", "-q", "-b", "side", linked);
 	sh(root, "update-ref", "refs/heads/HEAD", old);
 	assert.deepEqual(await identify(root), { root, commonDir: path.join(root, ".git"), head, branch: "main" });
+
+	// Both at once give as many lines as an ordinary checkout.
+	assert.deepEqual(await identify(linked), { root: linked, commonDir: path.join(root, ".git"), head, branch: "side" });
+});
+
+test("a checkout that core.worktree names is described by its own repository", async () => {
+	const outer = newRepo();
+	const inner = path.join(outer, "inner");
+	mkdirSync(inner);
+	sh(inner, "init", "-q", "-b", "other");
+	commit(inner, { "file.txt": "inner\n" });
+	sh(inner, "config", "core.worktree", outer);
+	const expected = {
+		root: outer,
+		commonDir: path.join(outer, ".git"),
+		head: sh(outer, "rev-parse", "HEAD"),
+		branch: "main",
+	};
+	assert.deepEqual(await identify(inner), expected);
+
+	const plain = newPath("plain");
+	mkdirSync(plain);
+	sh(inner, "config", "core.worktree", plain);
+	await assert.rejects(identify(inner), code("NOT_A_REPOSITORY"));
 });
 
 test("a checkout with staged, untracked or hidden changes is not clean", async () => {

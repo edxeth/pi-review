@@ -223,14 +223,8 @@ async function commitId(cwd, revision) {
 /** Whether a commit is present without contacting a remote. */
 export const hasCommit = async (cwd, oid) => (await commitId(cwd, oid)) !== null;
 
-/**
- * Read where a checkout is and what it has checked out.
- *
- * @returns {Promise<{root: string, commonDir: string, head: string | null, ref: string | null}>} No head before the first
- *   commit, no ref when HEAD is detached.
- */
-async function checkoutState(cwd) {
-	// One process for all four, because every step of a review asks this again.
+/** Ask one directory for all of `checkoutState` in one process, or return null when the answer is not clear. */
+async function stateInOneCall(cwd) {
 	const { exitCode, stdout } = await tryGit(cwd, [
 		"rev-parse",
 		"--path-format=absolute",
@@ -241,14 +235,32 @@ async function checkoutState(cwd) {
 		"HEAD",
 	]);
 	const lines = withoutFinalNewline(stdout).split("\n");
-	const [top, common, commit, name] = lines;
-	if (exitCode === 0 && lines.length === 4 && OID.test(commit)) {
-		const [root, commonDir] = await Promise.all([realpath(top), realpath(common)]);
-		return { root, commonDir, head: commit, ref: name === "HEAD" ? null : name };
+	const [top, common, head, name] = lines;
+	// Not clear: there is no commit, a path has a line break, another ref is also called HEAD, or Git reports an error.
+	if (exitCode !== 0 || lines.length !== 4 || !OID.test(head)) {
+		return null;
 	}
-	// There is no commit, a path has a line break, another ref is also called HEAD, or Git refuses the directory.
-	// Separate questions tell these apart.
-	const root = await toplevel(cwd);
+	const [root, commonDir] = await Promise.all([realpath(top), realpath(common)]);
+	return { root, commonDir, head, ref: name === "HEAD" ? null : name };
+}
+
+/**
+ * Read where a checkout is and what it has checked out.
+ *
+ * @returns {Promise<{root: string, commonDir: string, head: string | null, ref: string | null}>} No head before the first
+ *   commit, no ref when HEAD is detached.
+ */
+async function checkoutState(cwd) {
+	const here = await stateInOneCall(cwd);
+	const root = here?.root ?? (await toplevel(cwd));
+	if (here && root === (await realpath(cwd))) {
+		return here;
+	}
+	// The root answers for itself: with core.worktree it can belong to another repository than cwd, or to none.
+	const atRoot = await stateInOneCall(root);
+	if (atRoot?.root === root) {
+		return atRoot;
+	}
 	const [commonDir, head, ref] = await Promise.all([commonDirectory(root), commitId(root, "HEAD"), currentRef(root)]);
 	return { root, commonDir, head, ref };
 }
@@ -525,7 +537,9 @@ async function fingerprint(cwd) {
 		hash.update(`${bytes.length}:`).update(bytes);
 	};
 	const { root, commonDir, head, ref } = await checkoutState(cwd);
-	const [index, changes] = await Promise.all([listIndex(root), changedEntries(root)]);
+	// The index last: when a killed preparation is still filling a new worktree, a clean status means a complete index.
+	const changes = await changedEntries(root);
+	const index = await listIndex(root);
 	let clean = changes.length === 0;
 	add(head ?? "unborn");
 	add(Buffer.from(ref ?? "detached"));
