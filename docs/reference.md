@@ -14,7 +14,7 @@
 
 Issues and pull requests also accept a GitHub URL. Use `--repo OWNER/REPO` to resolve an ambiguous repository.
 
-Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The review opens in that worktree with Pi's normal tools, so it can also run tests. Nothing in Pi restricts a review of someone else's code: a command it runs has your permissions.
+Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The review starts in that worktree, normally in the same terminal, with Pi's normal tools, so it can also run tests. Nothing in Pi restricts a review of someone else's code: a command it runs has your permissions.
 
 Worktrees have short names, such as `~/.local/state/pi-review/worktrees/my-app/pr-17`. A second review of the same pull request gets `pr-17-2`. Use the CLI option `--worktree-root` to choose another folder.
 
@@ -28,7 +28,7 @@ Use `/end-review` to choose what happens next:
 - **Return and fix findings** summarizes the review and starts on the fixes. For a pull request or commit, they are made in the review's worktree. Pi doesn't push them.
 - **Return and summarize** keeps the findings in the conversation.
 
-For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started without `--reproduce`, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision.
+For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started without `--reproduce`, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision. Pi shows the command that starts it in another terminal.
 
 ## Follow-up reviews
 

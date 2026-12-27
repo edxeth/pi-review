@@ -1,6 +1,12 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionAPI,
+	type ExtensionCommandContext,
+	type ExtensionContext,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { writeFile } from "node:fs/promises";
 import {
 	type Job,
 	JobError,
@@ -18,8 +24,10 @@ const marker = "pi-review-job";
 /** Runs kept in a result. The total is stored beside them. */
 const RUN_LIMIT = 50;
 
+type Launch = Awaited<ReturnType<typeof launchFor>>;
+
 /** Display only; a launcher must pass argv directly, not a joined shell string. */
-export function launchCommand(launch: Awaited<ReturnType<typeof launchFor>>, session?: string) {
+export function launchCommand(launch: Launch, session?: string) {
 	const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
 	const args = [launch.executable, ...launch.argv, ...(session ? ["--session", session] : [])];
 	return "cd " + quote(launch.cwd) + " && " + args.map(quote).join(" ");
@@ -28,6 +36,63 @@ export function launchCommand(launch: Awaited<ReturnType<typeof launchFor>>, ses
 function sessionJob(ctx: ExtensionContext) {
 	for (const entry of ctx.sessionManager.getEntries()) {
 		if (entry.type === "custom" && entry.customType === marker && typeof entry.data === "string") return entry.data;
+	}
+}
+
+/** Why this Pi process must not open the worktree of a review, or undefined when it can. */
+function reasonToStay({ sessionManager }: ExtensionContext) {
+	// Pi applies this flag to every folder that the process opens, so it would run the extensions of the reviewed code.
+	if (process.argv.includes("--approve") || process.argv.includes("-a")) {
+		return "This Pi was started with --approve, which would also trust the code under review.";
+	}
+	const file = sessionManager.getSessionFile();
+	const hasConversation = sessionManager.getEntries().some((entry) => entry.type === "message");
+	if (hasConversation && !(file && existsSync(file))) {
+		return "This conversation is not saved, so starting the review here would lose it.";
+	}
+}
+
+/**
+ * Continue in the worktree of a prepared job, in this terminal. The new session carries the marker of the job, so the
+ * extension that Pi loads there starts the review. After a switch, `ctx` belongs to a closed session.
+ *
+ * @returns Why Pi stayed in the current session, or undefined after a switch.
+ */
+export async function switchToJob(ctx: ExtensionCommandContext, job: Job, launch: Launch) {
+	const reason = reasonToStay(ctx);
+	if (reason) return reason;
+	const session = SessionManager.create(job.checkout.root, job.sessionDir);
+	session.appendCustomEntry(marker, job.file);
+	// Pi saves a session only once it has messages, but it can switch only to a saved one.
+	const file = join(job.sessionDir, session.getSessionId() + ".jsonl");
+	const lines = [session.getHeader(), ...session.getEntries()].map((entry) => JSON.stringify(entry) + "\n");
+	await writeFile(file, lines.join(""), { flag: "wx", mode: 0o600 });
+	const { cancelled } = await ctx.switchSession(file, {
+		// Runs after the session_start handlers of the new session. A review that started or failed is not prepared anymore.
+		withSession: async (next) => {
+			if ((await readStatus(job)).phase !== "prepared") return;
+			next.ui.notify(
+				"The review has not started: pi-review is not loaded in " +
+					job.checkout.root +
+					". Install it for your user account, not only for one project. If you did not trust this folder, its settings" +
+					" were not loaded either. Then start the review with:\n" +
+					launchCommand(launch) +
+					"\nTo return to an earlier conversation, use /resume and press Tab to show all folders.",
+				"error",
+			);
+		},
+	});
+	if (!cancelled) return;
+	await rm(file);
+	return "Another extension kept Pi in this conversation.";
+}
+
+/** Whether the job of a saved session still has to start. A job that cannot be read is reported when it reopens. */
+async function isPrepared(file: string) {
+	try {
+		return (await readStatus(await loadJob(file))).phase === "prepared";
+	} catch {
+		return false;
 	}
 }
 
@@ -53,7 +118,8 @@ function scopeNotice({ followUp, reproduce, target }: Job) {
 }
 
 /**
- * Managed sessions start from an authenticated local job, never a slash command pasted as chat.
+ * Managed sessions start from an authenticated local job, never a slash command pasted as chat. The job comes from the
+ * launch flag in a new terminal, or from the session that switchToJob made in this one.
  *
  * @param reproduction - Registers review_reproduce. Tests replace it, because the real one needs Docker.
  */
@@ -114,17 +180,27 @@ export function managedReview(
 	};
 	pi.on("session_start", async (event, ctx) => {
 		const saved = sessionJob(ctx);
-		if (saved) return reopen(ctx, saved);
-		const file = pi.getFlag("review-job");
+		const hasConversation = ctx.sessionManager.getEntries().some((e) => e.type === "message");
+		if (saved && (hasConversation || !(await isPrepared(saved)))) return reopen(ctx, saved);
+		const file = saved ?? pi.getFlag("review-job");
 		// The flag stays set for the whole process. A later /new in this terminal is an ordinary session.
-		if (!file || event.reason !== "startup") return;
+		if (!file || (!saved && event.reason !== "startup")) return;
 		// --continue opens the newest conversation of this folder, which can be such an ordinary session.
-		if (ctx.sessionManager.getEntries().some((e) => e.type === "message")) return;
+		if (hasConversation) return;
 		let starting: Job | undefined;
 		try {
 			if (typeof file !== "string") throw new Error("Missing review job file.");
 			const job = await loadJob(file);
 			const launch = await launchFor(job);
+			if (saved && event.previousSessionFile && existsSync(event.previousSessionFile)) {
+				// Pi replaces an info notice with the next one. A warning stays in the conversation.
+				ctx.ui.notify(
+					"Your earlier conversation is saved. To return, use /resume and press Tab to show all folders." +
+						"\n/resume does not list this review. To reopen it later, run:\n" +
+						launchCommand(launch, ctx.sessionManager.getSessionId()),
+					"warning",
+				);
+			}
 			const status = await readStatus(job);
 			const { sessionId } = status.detail;
 			const session = typeof sessionId === "string" ? sessionId : undefined;
@@ -155,11 +231,12 @@ export function managedReview(
 				throw new Error("Review target changed or freshness cannot be established. Prepare the job again.");
 			}
 			await adopt(ctx, job);
-			pi.appendEntry(marker, job.file);
+			if (!saved) pi.appendEntry(marker, job.file);
 			pending = true;
 			await begin(ctx, job);
 		} catch (error) {
-			blocked = true;
+			// Pi was already open before switchToJob, so it stays open and usable.
+			blocked = !saved;
 			const message = error instanceof Error ? error.message : String(error);
 			ctx.ui.notify("Review blocked: " + message, "error");
 			pending = false;
@@ -173,7 +250,7 @@ export function managedReview(
 					}
 				}
 			} finally {
-				ctx.shutdown();
+				if (!saved) ctx.shutdown();
 			}
 		}
 	});

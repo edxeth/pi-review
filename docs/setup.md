@@ -42,7 +42,7 @@ By default, the reviewer investigates with Pi's normal tools. Use `--reproduce` 
 
 This mode requires the interactive Pi terminal and a local Docker daemon. Use an image with `/bin/sh`, `cp`, and the tools your check needs. An image can contain its own credentials or other sensitive files. Only choose an image you trust.
 
-1. Prepare `/review issue 42 --reproduce` and open the session.
+1. Run `/review issue 42 --reproduce`.
 2. Select a local Docker image you trust. Pi does not pull an image for you.
 3. Check the revision, environment, and proposed command. Approve only the exact run you want. Declining a run does not approve any later attempt.
 4. Compare the observed output with the reported behavior. A missing dependency, a timeout, or an unavailable environment is not proof that the report is wrong.
@@ -51,7 +51,7 @@ Each command starts with a fresh copy of the committed files. The container runs
 
 ## Reopen a review
 
-Run the launch command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session ID`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
+When you quit a review, Pi shows the command that resumes it. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session ID`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
 
 A saved conversation also opens after you change or commit files. Pi then reminds you to recheck the findings.
 
