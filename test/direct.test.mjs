@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import review from "../review.ts";
-import { loadJob, prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
+import { loadJob, prepareJob, readStatus, retryJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { chooseMode } from "../src/extension/selector.ts";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
@@ -76,6 +76,7 @@ function open(
 			getEntries: () => entries,
 			getBranch: () => entries,
 			getLeafId: () => entries.at(-1)?.id ?? null,
+			getLeafEntry: () => entries.at(-1),
 			getSessionId: () => id,
 			getSessionFile: () => file,
 			getSessionDir: () => launch?.argv[launch.argv.indexOf("--session-dir") + 1],
@@ -173,12 +174,13 @@ function open(
 			),
 		appendEntry: (customType, data) => entries.push({ type: "custom", customType, data, id: String(entries.length) }),
 		sendUserMessage: (m) => prompts.push(m),
+		sendMessage: (message, options) => s.messages.push({ message, options }),
 	};
 	const s = {
 		closed: false,
 		editor: "",
 		messages: [],
-		say: (role, text) =>
+		say: (role, text, stopReason = "stop") =>
 			entries.push({
 				type: "message",
 				id: String(entries.length),
@@ -190,7 +192,7 @@ function open(
 							text,
 						},
 					],
-					...(role === "assistant" && { stopReason: "stop" }),
+					...(role === "assistant" && { stopReason }),
 				},
 			}),
 		progress,
@@ -1060,6 +1062,67 @@ test("a report that pi-review could not accept says so in the earlier conversati
 	await s.end();
 	const [{ message }] = s.switched[0].messages;
 	assert.match(message.content, /Warning.*without looking at the code.*incomplete/);
+});
+
+test("a retry in another conversation does not clear the warning of the first review", withGitHub, async (t) => {
+	const { s, job } = await reviewedFromChat(t);
+	await settle(s, { usedTool: false });
+	await retryJob(job);
+	for (const phase of ["launched", "accepted", "active", "completed"]) {
+		await writeStatus(job, phase);
+	}
+	s.choices.push("Return and summarize");
+	await s.end();
+	assert.match(s.switched[0].messages[0].message.content, /Warning.*incomplete/);
+});
+
+test("a warning also stays with a review that ends in its own conversation", withGitHub, async (t) => {
+	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+	s.say("assistant", "[P1] Unverified");
+	await settle(s, { usedTool: false });
+	s.choices.push("Return and summarize");
+	await s.end();
+	assert.match(s.messages[0]?.message.content, /Warning.*without looking at the code/);
+	assert.equal(s.messages[0].options.triggerTurn, false);
+});
+
+test(
+	"an answer that was cut off is handed over as it is, with a warning and without the model",
+	withGitHub,
+	async (t) => {
+		const { s } = await reviewedFromChat(t);
+		s.entries.pop();
+		s.say("assistant", "FIRST PART", "length");
+		s.ctx.modelRegistry.streamSimple = () => assert.fail("the conversation did not go on");
+		s.choices.push("Return and summarize");
+		await s.end();
+		assert.match(s.switched[0]?.messages[0].message.content, /Warning.*cut off[^]*FIRST PART/, s.notices.join("; "));
+	},
+);
+
+test("an answer that was continued after a cut is summarized, because its last part is not the whole report", async (t) => {
+	const s = session(t);
+	await s.run("folder .");
+	s.say("assistant", "FIRST PART", "length");
+	s.say("user", "Continue");
+	s.say("assistant", "SECOND PART");
+	assert.equal(await summarizeLocal(s), undefined);
+	assert.match(s.progress[0], /Summarizing the review/);
+});
+
+test("a local review after a returned report comes back below that report", async (t) => {
+	const s = session(t);
+	s.entries.push(
+		{ type: "message", id: "question", message: { role: "user" } },
+		{ type: "custom_message", id: "report", customType: "review-report", content: "An earlier report" },
+	);
+	s.choices.push("Empty branch");
+	await s.run("folder .");
+	const { originId } = s.entries.findLast((entry) => entry.customType === "review-session").data;
+	// Pi goes back to the place before a custom message, and puts the text of that message in the editor.
+	const origin = s.entries.findIndex((entry) => entry.id === originId);
+	assert.equal(s.entries[origin].type, "custom");
+	assert.equal(s.entries[origin - 1].id, "report");
 });
 
 test("a review that did not start can only return", withGitHub, async (t) => {

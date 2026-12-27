@@ -1,24 +1,28 @@
 /** What a finished review hands over to the conversation that the user returns to. */
 import { generateBranchSummary } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { Job, JobStatus } from "../jobs/jobs.mjs";
+import type { Job } from "../jobs/jobs.mjs";
+
+/** How the review of a prepared job ended. It is kept in the conversation, because a retry replaces the job's status. */
+export type Outcome = { readonly phase: string; readonly code?: string; readonly freshness?: string };
 
 /**
- * The reviewer's final answer, when it still says everything.
+ * The reviewer's final answer, when it says everything that there is. An answer that was cut off is returned as it is.
  *
  * @param entries - The conversation after the review prompt was sent.
- * @returns undefined when there is no finished answer, or when the conversation went on after it.
+ * @returns undefined when there is no answer, or when the conversation went on after one.
  */
-export function finishedReport(entries: ReadonlyArray<SessionEntry>) {
-	let report: string | undefined;
+export function finalReport(entries: ReadonlyArray<SessionEntry>) {
+	let report: { text: string; complete: boolean } | undefined;
 	for (const entry of entries) {
 		const message = entry.type === "message" ? entry.message : undefined;
-		if (message?.role === "assistant" && message.stopReason === "stop") {
-			report = message.content
+		if (message?.role === "assistant" && message.stopReason !== "toolUse") {
+			const text = message.content
 				.filter((part) => part.type === "text")
 				.map((part) => part.text)
 				.join("\n")
 				.trim();
+			report = text ? { text, complete: message.stopReason === "stop" } : undefined;
 		} else if (
 			report &&
 			(message?.role === "user" || entry.type === "custom_message" || entry.type === "branch_summary")
@@ -26,7 +30,7 @@ export function finishedReport(entries: ReadonlyArray<SessionEntry>) {
 			return undefined;
 		}
 	}
-	return report || undefined;
+	return report;
 }
 
 /** Let the current model summarize this conversation without changing it. */
@@ -48,23 +52,36 @@ export async function summarizeConversation(ctx: ExtensionContext, instructions:
 	return summary;
 }
 
-/** Why the report needs care, as Pi said in the review. The conversation that receives it does not show that. */
-export function reportCaveat({ phase, detail }: JobStatus) {
+/**
+ * Why the report needs care. The conversation that receives it does not show what Pi said in the review.
+ *
+ * @param complete - Whether the final answer is finished, or undefined when a new summary replaces it.
+ */
+export function reportCaveat(outcome: Outcome | undefined, complete: boolean | undefined) {
+	const { phase, code, freshness } = outcome ?? {};
 	const notes = [
-		detail.code === "NO_SOURCE_READ" && "The agent answered without looking at the code.",
-		phase !== "completed" && "This review is incomplete (" + phase + ").",
-		detail.freshness !== undefined &&
-			detail.freshness !== "current" &&
-			"Review freshness: " + String(detail.freshness) + ". Verify before acting.",
+		complete === false && "The reviewer's answer was cut off.",
+		code === "NO_SOURCE_READ" && "The agent answered without looking at the code.",
+		phase === "failed" && "This review is incomplete.",
+		// The user can stop a review and then let the agent finish it.
+		phase === "cancelled" && complete !== true && "This review was stopped before it was finished.",
+		freshness !== undefined && freshness !== "current" && "Review freshness: " + freshness + ". Verify before acting.",
 	].filter(Boolean);
 	return notes.length > 0 ? "**Warning:** " + notes.join(" ") : undefined;
 }
 
 /** Name what was reviewed. The conversation that receives the report does not say. */
-export function reportTitle({ target }: Job) {
+export function reportTitle({ target, followUp }: Job) {
 	const at = " at " + target.head.slice(0, 12);
+	const from = followUp?.from.slice(0, 12);
 	if (target.kind === "pr") {
-		return "Review of pull request #" + target.number + at;
+		const name = "eview of pull request #" + target.number + at;
+		if (!from) {
+			return "R" + name;
+		}
+		return followUp?.mode === "since"
+			? "R" + name + ", only the changes since " + from
+			: "Follow-up r" + name + ", from " + from;
 	}
 	if (target.kind === "issue") {
 		return "Investigation of issue #" + target.number + at;

@@ -30,7 +30,7 @@ Use `/end-review` to choose what happens next:
 
 A review of a pull request, commit, or issue has its own conversation. Returning reopens the one in which you ran `/review`. There, **Fix the findings here** replaces **Return and fix findings**: the fixes are made in the review's worktree, and you can use `/end-review` again afterwards to go back. Pi doesn't push them. A review that was first started with a command in another terminal, or from `pi --no-session`, has no earlier conversation. Returning then goes to the start of the review. Before you return from a review that you reopened, close the earlier conversation if it is still open in another terminal: Pi doesn't keep two terminals in step.
 
-The findings are the reviewer's report as written. If you continued the conversation after the report, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete or out of date, the findings start with a warning.
+The findings are the reviewer's report as written. If you continued the conversation after the report, or if there is no report yet, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete, cut off or out of date, Pi adds a warning to the findings.
 
 For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started without `--reproduce`, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision. Pi shows the command that starts it in another terminal.
 

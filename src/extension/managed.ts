@@ -12,11 +12,13 @@ import { dirname, join, resolve } from "node:path";
 import { JobError, readStatus, loadJob, verifyJob, writeStatus, launchFor } from "../jobs/jobs.mjs";
 import type { Job } from "../jobs/jobs.mjs";
 import { checkFreshness } from "../targets/targets.mjs";
+import type { Outcome } from "./report.ts";
 import type { registerReproduction, RunEvidence } from "./reproduction.ts";
 import { currentSelection } from "./settings-ui.ts";
 
 const marker = "pi-review-job";
 const homeMarker = "pi-review-home";
+const outcomeMarker = "pi-review-outcome";
 /** A target that was read from GitHub this recently needs no second look before its review. The result gets one. */
 const RECENT_MS = 60_000;
 /** Runs kept in a result. The total is stored beside them. */
@@ -76,6 +78,10 @@ export function homeOf(ctx: ExtensionContext) {
 	const file = ctx.sessionManager.getSessionFile();
 	const inPrivateFolder = flag >= 0 && file !== undefined && resolve(process.argv[flag + 1] ?? "") === dirname(file);
 	return inPrivateFolder ? undefined : entry?.data;
+}
+
+function isOutcomeEntry(entry: SessionEntry): entry is CustomEntry<Outcome> {
+	return entry.type === "custom" && entry.customType === outcomeMarker;
 }
 
 function isHomeEntry(entry: SessionEntry): entry is CustomEntry<Home> {
@@ -232,6 +238,7 @@ export function managedReview(
 		progress = written.catch(() => {});
 		return written;
 	};
+	let reopened: Pick<Outcome, "freshness"> | undefined;
 	let blocked = false;
 	let reply: { model: string; stopReason: string; text: string } | undefined;
 	pi.registerFlag("review-job", { type: "string", description: "Start a prepared pi-review job by absolute path." });
@@ -258,6 +265,7 @@ export function managedReview(
 			await adopt(ctx, job);
 			ctx.ui.notify("Reopened review " + job.id + " of " + job.target.head, "info");
 			const freshness = await checkFreshness(job.origin.root, job.target);
+			reopened = { freshness };
 			if (freshness !== "current") {
 				ctx.ui.notify("Review freshness: " + freshness + ". Recheck the findings before acting.", "warning");
 			}
@@ -417,6 +425,13 @@ export function managedReview(
 			ctx.ui.notify("Review freshness: " + freshness + ". Verify before acting.", "warning");
 		}
 		const status = await readStatus(job);
+		const conclude = async (
+			ended: "completed" | "cancelled" | "failed",
+			facts: { code: string | null; message?: string },
+		) => {
+			pi.appendEntry(outcomeMarker, { phase: ended, code: facts.code ?? undefined, freshness } satisfies Outcome);
+			await writeStatus(job, ended, { ...detail, ...facts });
+		};
 		const detail = { freshness, replyModel: reply?.model ?? null, stopReason: reply?.stopReason ?? null };
 		if (phase === "completed" && reply) {
 			// Only the visible final answer is shared with the coordinator. A retry gets its own file.
@@ -432,11 +447,7 @@ export function managedReview(
 				answer: reply.text,
 			};
 			if (!reply.text.trim()) {
-				await writeStatus(job, "failed", {
-					...detail,
-					code: "EMPTY_REPLY",
-					message: "The review returned no findings or verdict.",
-				});
+				await conclude("failed", { code: "EMPTY_REPLY", message: "The review returned no findings or verdict." });
 				return;
 			}
 			try {
@@ -445,15 +456,11 @@ export function managedReview(
 					mode: 0o600,
 				});
 			} catch (error) {
-				await writeStatus(job, "failed", {
-					...detail,
-					code: "RESULT_WRITE_FAILED",
-					message: "Could not save the final review.",
-				});
+				await conclude("failed", { code: "RESULT_WRITE_FAILED", message: "Could not save the final review." });
 				throw error;
 			}
 		}
-		await writeStatus(job, phase, { ...detail, code: phase === "failed" && noEvidence ? "NO_SOURCE_READ" : null });
+		await conclude(phase, { code: phase === "failed" && noEvidence ? "NO_SOURCE_READ" : null });
 	});
 	pi.on("session_shutdown", async () => {
 		const interrupted = pending;
@@ -474,5 +481,10 @@ export function managedReview(
 		},
 		/** The job of this session, or undefined outside a managed review. */
 		currentJob: () => current,
+		/** How the review in this conversation ended, with what was found out when it was reopened. */
+		outcome(ctx: ExtensionContext): Outcome | undefined {
+			const ended = ctx.sessionManager.getEntries().filter(isOutcomeEntry).at(-1)?.data;
+			return ended && { ...ended, ...reopened };
+		},
 	};
 }
