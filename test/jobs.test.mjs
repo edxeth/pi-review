@@ -456,7 +456,7 @@ test("a worktree has a short readable path, and a used name is never given to an
 	const { base, repo, feature } = await setup(t);
 	const place = join(base, ".local", "state", "pi-review", "worktrees", "my-repo");
 	const { job } = await prepareJob(repo, feature, options);
-	assert.deepEqual([job.checkout.root, job.checkout.branch], [join(place, "branch-feature"), "pi-review-branch-feature"]);
+	assert.deepEqual([job.checkout.root, job.checkout.branch], [join(place, "branch-feature"), "review-branch-feature"]);
 	// A repeated request reuses the review and must not use up a name.
 	await prepareJob(repo, { ...feature, ref: "refs/heads/feature" }, options);
 	const second = await prepareJob(repo, feature, { ...options, secondOpinion: true });
@@ -464,7 +464,7 @@ test("a worktree has a short readable path, and a used name is never given to an
 
 	git(repo, "worktree", "remove", second.job.checkout.root);
 	git(repo, "branch", "-D", second.job.checkout.branch);
-	git(repo, "branch", "pi-review-branch-feature-3");
+	git(repo, "branch", "review-branch-feature-3");
 	await mkdir(join(place, "branch-feature-4"));
 	const next = await prepareJob(repo, feature, { ...options, extra: "again" });
 	assert.equal(next.job.checkout.root, join(place, "branch-feature-5"));

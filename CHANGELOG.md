@@ -11,7 +11,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Changed
 
-- New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`.
+- New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`. Their branches are named `review-pr-17` instead of `pi-review-pr-17-<hash>`.
 - A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
 
 ### Fixed

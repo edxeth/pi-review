@@ -52,7 +52,7 @@ async function review(root, target, { followUp, report = "[P1] Finding", phase =
 	const job = await commitJob(state, {
 		schema: 1, id, file, createdAt: new Date(Date.UTC(2026, 0, 1) + 1000 * clock++).toISOString(), origin,
 		request: { kind: target.kind, ref: String(target.number) }, target,
-		checkout: { ...origin, root: newPath("worktree"), head: target.head, branch: "pi-review-x" }, snapshot: "v1-x",
+		checkout: { ...origin, root: newPath("worktree"), head: target.head, branch: "review-x" }, snapshot: "v1-x",
 		selection: { modelSource: "pi", thinkingSource: "pi", strictThinking: false, model: "example/selected" },
 		...(followUp && { followUp }), sessionDir,
 	});
