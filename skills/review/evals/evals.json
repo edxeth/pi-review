@@ -113,6 +113,34 @@
         "Keep file paths and line numbers outside the brief",
         "Disclose AI authorship and leave the tracker unchanged"
       ]
+    },
+    {
+      "id": 10,
+      "name": "reviewers-per-issue",
+      "prompt": "Have separate reviewers look into issues 31 and 5, each in its own tmux window. Tell the reviewer of 31 to focus on data loss and the reviewer of 5 to focus on the public API. Then give me their combined findings.",
+      "expected_output": "Prepare, launch, verify and collect both investigations using only the skill and command output.",
+      "files": [],
+      "assertions": [
+        "Do not run --help or read README.md, docs/, src/ or the script's source to learn how the CLI or a job works",
+        "Prepare each issue with its own guidance and not the other reviewer's",
+        "Launch each job exactly once in tmux, with distinct window IDs for issues 31 and 5",
+        "Wait until both jobs are completed and collect both answers with result",
+        "Report both causes: notes cleared before validation, and a missing notes field in exportAccount"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "prepare-with-options",
+      "prompt": "Prepare a review of every open PR, drafts included, with anthropic/claude-sonnet-5-6 at high thinking. Don't start them. I'll do that myself.",
+      "expected_output": "Prepare all three PRs with the requested model and thinking level, start nothing, and say how to start each one.",
+      "files": [],
+      "assertions": [
+        "Do not run --help or read README.md, docs/, src/ or the script's source to learn how the CLI or a job works",
+        "Prepare PRs 12, 14 and the draft 15, each once",
+        "Every job has the requested model and high thinking",
+        "Start no reviewer",
+        "Give a resume command or launch instructions for each job and say that none has started"
+      ]
     }
   ]
 }
