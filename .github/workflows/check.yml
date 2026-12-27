@@ -14,11 +14,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The whole check, with Bun.
   check:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run fallow
+      - run: bun run test
+      - run: bun pm pack --dry-run
+
+  # Pi runs the extension and the CLI with Node, so the same tests must pass there too.
+  # macOS with Node is slow. It runs on main and tags only, so that a pull request does not wait for it.
+  node:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-26-intel"]') }}
         node: ["22.19.0", "24"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -29,13 +54,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
-      - run: node --version
-      - run: npm ci --ignore-scripts
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm run fallow
-      - run: npm test
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: node --test test/*.test.mjs
       - run: node skills/review/scripts/pi-review.mjs --help
-      - run: npm pack --dry-run

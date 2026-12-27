@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	isUntrustedWorktree,
 	launchFor,
@@ -16,81 +13,16 @@ import {
 	verifyJob,
 	writeStatus,
 } from "../src/jobs/jobs.mjs";
-
-// The user's own Git configuration must not change the results.
-for (const name of Object.keys(process.env)) {
-	if (name.startsWith("GIT_")) {
-		delete process.env[name];
-	}
-}
-process.env.GIT_CONFIG_GLOBAL = "/dev/null";
-process.env.GIT_CONFIG_NOSYSTEM = "1";
-
-const worker = fileURLToPath(new URL("./support/jobs-worker.mjs", import.meta.url));
-const selection = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
-const options = { selection };
-
-const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-
-async function makeRepository(root) {
-	await mkdir(root, { recursive: true });
-	git(root, "init", "-q", "-b", "main");
-	git(root, "config", "user.name", "Test");
-	git(root, "config", "user.email", "test@example.invalid");
-	await writeFile(join(root, "a.txt"), "one\n");
-	git(root, "add", ".");
-	git(root, "commit", "-qm", "one");
-	git(root, "switch", "-qc", "feature");
-	await writeFile(join(root, "a.txt"), "two\n");
-	git(root, "commit", "-qam", "two");
-	git(root, "switch", "-q", "main");
-}
-
-/** A repository with a "feature" branch, and an agent directory of its own. Paths have spaces and non-ASCII letters. */
-async function setup(t) {
-	const base = await realpath(await mkdtemp(join(tmpdir(), "pi review jöbs ")));
-	const before = process.env.PI_CODING_AGENT_DIR;
-	const previousHome = process.env.HOME;
-	process.env.HOME = base;
-	const agentDir = join(base, "agent dir");
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	t.after(async () => {
-		if (previousHome === undefined) {
-			delete process.env.HOME;
-		} else {
-			process.env.HOME = previousHome;
-		}
-		if (before === undefined) {
-			delete process.env.PI_CODING_AGENT_DIR;
-		} else {
-			process.env.PI_CODING_AGENT_DIR = before;
-		}
-		await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-	});
-	const repo = join(base, "my repo");
-	await makeRepository(repo);
-	return { base, agentDir, repo, feature: { kind: "branch", ref: "feature", base: "main" } };
-}
-
-/** Everything in the user's checkout that a review must leave alone. */
-const stateOf = (repo) => [
-	git(repo, "status", "--porcelain=v2", "--branch"),
-	git(repo, "diff"),
-	git(repo, "diff", "--cached"),
-];
-
-const linkedWorktrees = (repo) =>
-	Array.from(git(repo, "worktree", "list", "--porcelain").matchAll(/^worktree (.+)/gm), ([, path]) => path).slice(1);
-
-function runWorker(operation, { stop, agentDir = process.env.PI_CODING_AGENT_DIR } = {}) {
-	const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir };
-	return new Promise((resolve) => {
-		const args = [worker, JSON.stringify(operation), ...(stop ? [String(stop)] : [])];
-		execFile(process.execPath, args, { env }, (error, stdout) =>
-			resolve(stdout ? JSON.parse(stdout) : { killed: error?.signal }),
-		);
-	});
-}
+import {
+	git,
+	linkedWorktrees,
+	makeRepository,
+	options,
+	runWorker,
+	selection,
+	setup,
+	stateOf,
+} from "./support/jobs.mjs";
 
 const rejectsWith = (promise, code) => assert.rejects(promise, (error) => assert.equal(error.code, code) ?? true);
 
@@ -230,49 +162,6 @@ test("a batch of different targets can be prepared at the same time", async (t) 
 		jobs.map(({ job }) => git(job.checkout.root, "rev-parse", "HEAD")),
 		commits,
 	);
-});
-
-test("preparation recovers from a crash at every step", async (t) => {
-	const { base, repo: template, feature } = await setup(t);
-	const start = async (name) => {
-		const repo = join(base, name);
-		await cp(template, repo, { recursive: true });
-		return { repo, agentDir: join(base, `agent ${name}`), prepare: [repo, feature, options] };
-	};
-	const { prepare, agentDir } = await start("count");
-	const { steps } = await runWorker({ prepare }, { agentDir });
-	assert.ok(steps > 10);
-
-	const crashAt = async (stop) => {
-		const where = `crash at step ${stop} of ${steps}`;
-		const { repo, agentDir, prepare } = await start(`crash ${stop}`);
-		const before = stateOf(repo);
-		assert.deepEqual(await runWorker({ prepare }, { agentDir, stop }), { killed: "SIGKILL" });
-		const left = linkedWorktrees(repo);
-		const { untrusted } = await runWorker({ untrusted: left }, { agentDir });
-		assert.deepEqual(
-			untrusted,
-			left.map(() => true),
-			where,
-		);
-
-		const next = await runWorker({ prepare }, { agentDir });
-
-		assert.equal(next.phase, "prepared", where);
-		assert.deepEqual(stateOf(repo), before, where);
-		const now = linkedWorktrees(repo);
-		assert.ok(left.every((path) => now.includes(path)) && now.length <= 2, where);
-		const again = await runWorker({ prepare }, { agentDir });
-		assert.deepEqual([again.id, again.reused], [next.id, true], where);
-		// The last step but one is just before the job is marked as prepared: its worktree is complete and must be used.
-		if (stop === steps - 1) {
-			assert.deepEqual([next.reused, now], [true, left], where);
-		}
-	};
-	for (let first = 1; first <= steps; first += 8) {
-		const stops = Array.from({ length: Math.min(8, steps - first + 1) }, (_, i) => first + i);
-		await Promise.all(stops.map(crashAt));
-	}
 });
 
 test("only one of several launchers may start a job, and only one Pi process may accept it", async (t) => {
