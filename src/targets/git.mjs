@@ -335,7 +335,7 @@ export async function mergeBase(cwd, head, base) {
 	if (bases.length > 1) {
 		throw new TargetError(
 			"AMBIGUOUS_MERGE_BASE",
-			`The revisions have ${bases.length} merge bases (${bases.join(", ")}). Choose an explicit base commit.`,
+			`The revisions have ${bases.length} merge bases (${bases.join(", ")}). To preview a branch comparison, run pi-review branch ${head} --base BASE_SHA --dry-run with one of those commits as BASE_SHA.`,
 		);
 	}
 	return bases[0];
