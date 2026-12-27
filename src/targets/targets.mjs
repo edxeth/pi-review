@@ -1,9 +1,27 @@
 import { randomUUID } from "node:crypto";
 import {
-	commitComparison, gitRaw, hasCommit, identify, ignoredPaths, isClean, mergeBase, pinRemoteRefs, remoteRefs, resolvePaths,
-	resolveRevision, snapshot, upstreamDrift,
+	commitComparison,
+	gitRaw,
+	hasCommit,
+	identify,
+	ignoredPaths,
+	isClean,
+	mergeBase,
+	pinRemoteRefs,
+	remoteRefs,
+	resolvePaths,
+	resolveRevision,
+	snapshot,
+	upstreamDrift,
 } from "./git.mjs";
-import { formatRepository, listOpen, parseReference, readIssue, readPullRequest, resolveRepository } from "./github.mjs";
+import {
+	formatRepository,
+	listOpen,
+	parseReference,
+	readIssue,
+	readPullRequest,
+	resolveRepository,
+} from "./github.mjs";
 import { TargetError } from "./process.mjs";
 
 export { assertSafeCheckout, git, identify, isClean, snapshot } from "./git.mjs";
@@ -23,7 +41,9 @@ const FIELDS = {
 
 function checkRequest(request) {
 	const fields = Object.hasOwn(FIELDS, request?.kind) ? FIELDS[request.kind] : undefined;
-	if (!fields) throw new TargetError("INVALID_KIND", "Unknown review target kind.");
+	if (!fields) {
+		throw new TargetError("INVALID_KIND", "Unknown review target kind.");
+	}
 	for (const name of ["ref", "base", "paths", "repo"]) {
 		const present = request[name] !== undefined;
 		if (!present && fields.required.includes(name)) {
@@ -56,13 +76,15 @@ export async function resolveTarget(cwd, request, { jobId, dryRun = false } = {}
 		...fields,
 		commonDir: identity.commonDir,
 		notices: notices.filter(Boolean),
-		...(dryRun ? { dryRun: true, unresolved } : {}),
+		...(dryRun ? { dryRun: true, unresolved } : null),
 	});
 }
 
 const RESOLVERS = {
 	uncommitted: async ({ identity: { root, head } }) => {
-		if (await isClean(root)) throw new TargetError("NO_CHANGES", "This checkout has no uncommitted changes.");
+		if (await isClean(root)) {
+			throw new TargetError("NO_CHANGES", "This checkout has no uncommitted changes.");
+		}
 		return { head, snapshot: await snapshot(root) };
 	},
 
@@ -86,7 +108,9 @@ const RESOLVERS = {
 		const source = await resolveRevision(root, request.ref ?? "HEAD");
 		const base = await resolveRevision(root, request.base);
 		const pinned = await mergeBase(root, source.oid, base.oid);
-		if (pinned === source.oid) throw new TargetError("NO_CHANGES", "The source has no commits that the base lacks.");
+		if (pinned === source.oid) {
+			throw new TargetError("NO_CHANGES", "The source has no commits that the base lacks.");
+		}
 		return {
 			head: source.oid,
 			base: base.oid,
@@ -105,10 +129,15 @@ const RESOLVERS = {
 		const baseRef = `refs/heads/${pr.baseBranch}`;
 		const live = await remoteRefs(root, source, [sourceRef, baseRef]);
 		if (live.get(sourceRef) !== pr.head) {
-			throw new TargetError("REVISION_CHANGED", "GitHub and the remote report different head commits for this pull request. Try again.");
+			throw new TargetError(
+				"REVISION_CHANGED",
+				"GitHub and the remote report different head commits for this pull request. Try again.",
+			);
 		}
 		const liveBase = live.get(baseRef);
-		if (!liveBase) throw new TargetError("BASE_NOT_FOUND", "The base branch of this pull request no longer exists.");
+		if (!liveBase) {
+			throw new TargetError("BASE_NOT_FOUND", "The base branch of this pull request no longer exists.");
+		}
 		if (!context.dryRun) {
 			await pinRemoteRefs(root, source, context.jobId, randomUUID(), {
 				head: { ref: sourceRef, oid: pr.head },
@@ -118,17 +147,36 @@ const RESOLVERS = {
 		// A merged base branch contains the head, so its live tip would hide every change.
 		const merged = pr.state === "merged";
 		const base = merged ? pr.reportedBase : liveBase;
-		if (merged) notices.push("This pull request is merged. It is compared with the base commit that GitHub recorded.");
-		else if (pr.reportedBase !== liveBase) notices.push("GitHub's recorded base commit is older than the base branch. The live branch is used.");
+		if (merged) {
+			notices.push("This pull request is merged. It is compared with the base commit that GitHub recorded.");
+		} else if (pr.reportedBase !== liveBase) {
+			notices.push("GitHub's recorded base commit is older than the base branch. The live branch is used.");
+		}
 		const complete = (await hasCommit(root, pr.head)) && (await hasCommit(root, base));
 		if (!complete && !context.dryRun) {
 			throw new TargetError("MISSING_HISTORY", "The recorded base commit of this pull request is no longer available.");
 		}
 		const pinned = complete ? await mergeBase(root, pr.head, base) : undefined;
-		if (pinned === pr.head) throw new TargetError("NO_CHANGES", "This pull request has no commits that its base lacks.");
+		if (pinned === pr.head) {
+			throw new TargetError("NO_CHANGES", "This pull request has no commits that its base lacks.");
+		}
 		return {
-			head: pr.head, base, mergeBase: pinned, repo: formatRepository(repo), number, title: pr.title, body: pr.body, url: pr.url,
-			state: pr.state, draft: pr.draft, source: pr.source, sourceRef, baseRef, remoteName: remote, remote: true, notices,
+			head: pr.head,
+			base,
+			mergeBase: pinned,
+			repo: formatRepository(repo),
+			number,
+			title: pr.title,
+			body: pr.body,
+			url: pr.url,
+			state: pr.state,
+			draft: pr.draft,
+			source: pr.source,
+			sourceRef,
+			baseRef,
+			remoteName: remote,
+			remote: true,
+			notices,
 			unresolved: complete ? [] : ["mergeBase"],
 		};
 	},
@@ -137,7 +185,11 @@ const RESOLVERS = {
 		const { root, number, repo, source, remote, defaultBranch, notices } = await locate(context);
 		const { notices: issueNotices, ...issue } = await readIssue(root, repo, number);
 		const details = {
-			...issue, repo: formatRepository(repo), number, remoteName: remote, notices: [...notices, ...issueNotices],
+			...issue,
+			repo: formatRepository(repo),
+			number,
+			remoteName: remote,
+			notices: [...notices, ...issueNotices],
 		};
 		if (context.request.base !== undefined) {
 			const baseline = await resolveRevision(root, context.request.base);
@@ -145,7 +197,9 @@ const RESOLVERS = {
 		}
 		const sourceRef = `refs/heads/${defaultBranch}`;
 		const head = (await remoteRefs(root, source, [sourceRef])).get(sourceRef);
-		if (!head) throw new TargetError("BASE_NOT_FOUND", "The default branch of this repository does not exist.");
+		if (!head) {
+			throw new TargetError("BASE_NOT_FOUND", "The default branch of this repository does not exist.");
+		}
 		if (!context.dryRun) {
 			await pinRemoteRefs(root, source, context.jobId, randomUUID(), { head: { ref: sourceRef, oid: head } });
 		}
@@ -163,41 +217,67 @@ async function locate({ identity: { root }, request }) {
 export async function checkFreshness(cwd, resolved) {
 	try {
 		const { root, commonDir } = await identify(cwd);
-		if (commonDir !== resolved.commonDir) return "unknown";
+		if (commonDir !== resolved.commonDir) {
+			return "unknown";
+		}
 		return (await isCurrent(root, resolved)) ? "current" : "stale";
 	} catch (error) {
-		if (error instanceof TargetError) return "unknown";
+		if (error instanceof TargetError) {
+			return "unknown";
+		}
 		throw error;
 	}
 }
 
 async function isCurrent(root, resolved) {
 	const { kind, head, base, sourceRef, baseRef, number } = resolved;
-	if (kind === "uncommitted" || kind === "folder") return (await snapshot(root)) === resolved.snapshot;
-	if (!(await hasCommit(root, head))) throw new TargetError("MISSING_HISTORY", "The reviewed commit is not in this repository.");
-	if (kind === "commit") return true;
-	if (kind === "branch") return (await localRefIs(root, sourceRef, head)) && localRefIs(root, baseRef, base);
+	if (kind === "uncommitted" || kind === "folder") {
+		return (await snapshot(root)) === resolved.snapshot;
+	}
+	if (!(await hasCommit(root, head))) {
+		throw new TargetError("MISSING_HISTORY", "The reviewed commit is not in this repository.");
+	}
+	if (kind === "commit") {
+		return true;
+	}
+	if (kind === "branch") {
+		return (await localRefIs(root, sourceRef, head)) && localRefIs(root, baseRef, base);
+	}
 
 	const [host, owner, name] = resolved.repo.split("/");
 	const repo = { host, owner, name };
 	const source = remoteSource(repo, resolved.remoteName);
 	if (kind === "issue") {
-		if ((await readIssue(root, repo, number)).body !== resolved.body) return false;
-		if (!resolved.remote) return localRefIs(root, sourceRef, head);
+		if ((await readIssue(root, repo, number)).body !== resolved.body) {
+			return false;
+		}
+		if (!resolved.remote) {
+			return localRefIs(root, sourceRef, head);
+		}
 		return (await remoteRefs(root, source, [sourceRef])).get(sourceRef) === head;
 	}
 	const pr = await readPullRequest(root, repo, number);
 	const wasMerged = resolved.state === "merged";
-	if (pr.head !== head || `refs/heads/${pr.baseBranch}` !== baseRef || (pr.state === "merged") !== wasMerged) return false;
+	if (pr.head !== head || `refs/heads/${pr.baseBranch}` !== baseRef || (pr.state === "merged") !== wasMerged) {
+		return false;
+	}
 	const live = await remoteRefs(root, source, [sourceRef, baseRef]);
 	return live.get(sourceRef) === head && (wasMerged || live.get(baseRef) === base);
 }
 
 // Without a ref the revision was a commit ID, which cannot move.
 async function localRefIs(root, ref, oid) {
-	if (!ref) return true;
-	const refs = (await gitRaw(root, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)", ref])).toString("utf8");
-	const [, object, peeled] = refs.split("\n").map((line) => line.split("\0")).find(([name]) => name === ref) ?? [];
+	if (!ref) {
+		return true;
+	}
+	const refs = (
+		await gitRaw(root, ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)", ref])
+	).toString("utf8");
+	const [, object, peeled] =
+		refs
+			.split("\n")
+			.map((line) => line.split("\0"))
+			.find(([name]) => name === ref) ?? [];
 	return (peeled || object) === oid;
 }
 
@@ -211,18 +291,37 @@ export async function listTargets(cwd, kind, { repo, drafts = true, limit = DEFA
 	}
 	if (kind === "branch") {
 		const format = "--format=%(refname)%00%(refname:short)%00%(symref)%00%(objectname)%00%(committerdate:iso-strict)";
-		const output = (await gitRaw(root, ["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"])).toString("utf8");
-		return output.split("\n").filter(Boolean).map((line) => line.split("\0"))
+		const output = (
+			await gitRaw(root, ["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"])
+		).toString("utf8");
+		return output
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => line.split("\0"))
 			.filter(([, , symref]) => !symref)
 			.map(([ref, title, , head, updatedAt]) => ({ ref, title, head, updatedAt }));
 	}
 	if (kind === "commit") {
-		if (!Number.isSafeInteger(limit) || limit < 1) throw new TargetError("INVALID_REQUEST", "The commit limit must be a positive number.");
-		const output = (await gitRaw(root, ["log", "-z", `--max-count=${limit}`, "--format=%H%x1f%s%x1f%cI", "HEAD"])).toString("utf8");
-		return output.split("\0").filter(Boolean).map((record) => {
-			const fields = record.split("\x1f");
-			return { ref: fields[0], title: fields.slice(1, -1).join(" ").replace(/[\0-\x1f\x7f-\x9f]/g, " "), updatedAt: fields.at(-1) };
-		});
+		if (!Number.isSafeInteger(limit) || limit < 1) {
+			throw new TargetError("INVALID_REQUEST", "The commit limit must be a positive number.");
+		}
+		const output = (
+			await gitRaw(root, ["log", "-z", `--max-count=${limit}`, "--format=%H%x1f%s%x1f%cI", "HEAD"])
+		).toString("utf8");
+		return output
+			.split("\0")
+			.filter(Boolean)
+			.map((record) => {
+				const fields = record.split("\u001f");
+				return {
+					ref: fields[0],
+					title: fields
+						.slice(1, -1)
+						.join(" ")
+						.replaceAll(/[\0-\u001f\u007f-\u009f]/g, " "),
+					updatedAt: fields.at(-1),
+				};
+			});
 	}
 	throw new TargetError("INVALID_KIND", "Only pull requests, issues, branches and commits can be listed.");
 }

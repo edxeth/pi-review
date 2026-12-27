@@ -16,8 +16,11 @@ function session(t) {
 	const previous = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	t.after(() => {
-		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = previous;
+		if (previous === undefined) {
+			delete process.env.PI_CODING_AGENT_DIR;
+		} else {
+			process.env.PI_CODING_AGENT_DIR = previous;
+		}
 		rmSync(agentDir, { force: true, recursive: true });
 	});
 	t.after(() => rmSync(cwd, { force: true, recursive: true }));
@@ -84,7 +87,10 @@ function open(
 		navigateTree: async () => ({ cancelled: false }),
 		// Like Pi: load the extension again in the folder that the saved session names, then run the callback.
 		switchSession: async (file, options) => {
-			const [header, ...saved] = readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+			const [header, ...saved] = readFileSync(file, "utf8")
+				.trimEnd()
+				.split("\n")
+				.map((line) => JSON.parse(line));
 			const next = open(header.cwd, undefined, {
 				resumed: saved,
 				previousSessionFile: ctx.sessionManager.getSessionFile(),
@@ -148,7 +154,9 @@ function open(
 		notices,
 		choices,
 	};
-	if (!loaded) return s;
+	if (!loaded) {
+		return s;
+	}
 	review(pi);
 	s.started = handlers.session_start({ reason: resumed ? "resume" : "startup", previousSessionFile }, ctx);
 	return s;
@@ -328,7 +336,13 @@ const checkpoints = [
 ];
 for (const [name, request, reviews, answers, expected] of [
 	["a PR without earlier reviews is reviewed in full without a question", { kind: "pr", ref: "7" }, [], [], {}],
-	["a reviewed PR can get a new full review", { kind: "pr", ref: "7" }, checkpoints, [offered("whole PR")], { full: true }],
+	[
+		"a reviewed PR can get a new full review",
+		{ kind: "pr", ref: "7" },
+		checkpoints,
+		[offered("whole PR")],
+		{ full: true },
+	],
 	[
 		"a PR with only partial reviews cannot get a follow-up, but can be reviewed in full",
 		{ kind: "pr", ref: "7" },
@@ -341,7 +355,13 @@ for (const [name, request, reviews, answers, expected] of [
 		],
 		{ full: true },
 	],
-	["a reviewed PR can get a follow-up", { kind: "pr", ref: "7" }, checkpoints, [offered("Follow up")], { followUp: true }],
+	[
+		"a reviewed PR can get a follow-up",
+		{ kind: "pr", ref: "7" },
+		checkpoints,
+		[offered("Follow up")],
+		{ followUp: true },
+	],
 	[
 		"a commit reviewed twice is offered once, and the chosen one is passed as a full ID",
 		{ kind: "pr", ref: "7" },
@@ -355,14 +375,26 @@ for (const [name, request, reviews, answers, expected] of [
 		],
 		{ since: older },
 	],
-	["cancelling the commit list cancels the review", { kind: "pr", ref: "7" }, checkpoints, [offered("Only the changes"), undefined], undefined],
+	[
+		"cancelling the commit list cancels the review",
+		{ kind: "pr", ref: "7" },
+		checkpoints,
+		[offered("Only the changes"), undefined],
+		undefined,
+	],
 	["cancelling the PR question cancels the review", { kind: "pr", ref: "7" }, checkpoints, [undefined], undefined],
 	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("normal tools")], {}],
-	["an issue can opt in to reproduction", { kind: "issue", ref: "4" }, [], [offered("reproduction")], { reproduce: true }],
+	[
+		"an issue can opt in to reproduction",
+		{ kind: "issue", ref: "4" },
+		[],
+		[offered("reproduction")],
+		{ reproduce: true },
+	],
 	["cancelling the issue question cancels the investigation", { kind: "issue", ref: "4" }, [], [undefined], undefined],
 ]) {
 	test("mode picker: " + name, async () => {
-		const pending = [...answers];
+		const pending = answers.slice();
 		const select = async (_title, options) => {
 			assert.ok(pending.length, "unexpected question");
 			return pending.shift()?.(options);
@@ -405,13 +437,34 @@ function published() {
 	sh(root, "config", "url." + server + ".insteadOf", url + ".git");
 	const at = "github.com/repos/" + name;
 	const person = { user: { login: "ann" }, author_association: "NONE", created_at: "2026-01-02T03:04:05Z" };
-	const issue = { number: 42, title: "Crash", body: "It fails", state: "open", comments: 0, html_url: url + "/issues/42" };
+	const issue = {
+		number: 42,
+		title: "Crash",
+		body: "It fails",
+		state: "open",
+		comments: 0,
+		html_url: url + "/issues/42",
+	};
 	github.routes.set(at, { full_name: name, default_branch: "main", fork: false });
 	github.routes.set(at + "/issues/42", { ...issue, ...person });
 	github.routes.set(at + "/issues/42/timeline?per_page=100", { pages: [[]] });
 	github.routes.set(at + "/pulls/7", {
-		...{ number: 7, title: "Topic", body: "", state: "open", merged: false, draft: false, html_url: url + "/pull/7" },
-		...{ head: { sha: head, ref: "topic", label: "acme:topic" }, base: { sha: base, ref: "main" } },
+		number: 7,
+		title: "Topic",
+		body: "",
+		state: "open",
+		merged: false,
+		draft: false,
+		html_url: url + "/pull/7",
+		head: {
+			sha: head,
+			ref: "topic",
+			label: "acme:topic",
+		},
+		base: {
+			sha: base,
+			ref: "main",
+		},
 	});
 	return { server, root, at };
 }
@@ -475,15 +528,19 @@ test("a review that cannot start in this terminal says why and leaves Pi open", 
 	assert.deepEqual(await next.handlers.input(), { action: "continue" });
 });
 
-test("when Pi stays in the current session, the job can still be started with the command shown", withGitHub, async (t) => {
-	session(t);
-	const s = open(published().root);
-	s.ctx.switchSession = async () => ({ cancelled: true });
-	await s.run("pr 7");
-	const job = await preparedJob(s);
-	assert.equal((await readStatus(job)).phase, "prepared");
-	assert.deepEqual(readdirSync(job.sessionDir), [], "no session is left that never started");
-});
+test(
+	"when Pi stays in the current session, the job can still be started with the command shown",
+	withGitHub,
+	async (t) => {
+		session(t);
+		const s = open(published().root);
+		s.ctx.switchSession = async () => ({ cancelled: true });
+		await s.run("pr 7");
+		const job = await preparedJob(s);
+		assert.equal((await readStatus(job)).phase, "prepared");
+		assert.deepEqual(readdirSync(job.sessionDir), [], "no session is left that never started");
+	},
+);
 
 for (const flag of ["--approve", "-a"]) {
 	test("reviewed code is not opened in a Pi process that trusts every folder: " + flag, withGitHub, async (t) => {
@@ -524,7 +581,10 @@ test("a review started from a saved conversation shows the command that reopens 
 	const [next] = s.switched;
 	assert.equal((await readStatus(job)).phase, "accepted");
 	assert.equal((await preparedJob(next)).id, job.id);
-	assert.ok(next.notices.some((text) => text.includes("'--session' 'test'")), next.notices.join("; "));
+	assert.ok(
+		next.notices.some((text) => text.includes("'--session' 'test'")),
+		next.notices.join("; "),
+	);
 });
 
 test("a worktree where Pi does not load pi-review reports that the review has not started", withGitHub, async (t) => {
@@ -568,7 +628,9 @@ test("the picker starts a follow-up of the completed review of a PR", withGitHub
 	session(t);
 	const { root } = published();
 	const { job: earlier } = await prepareJob(root, { kind: "pr", ref: "7" }, { selection });
-	for (const phase of ["launched", "accepted", "active"]) await writeStatus(earlier, phase);
+	for (const phase of ["launched", "accepted", "active"]) {
+		await writeStatus(earlier, phase);
+	}
 	const { id, target } = earlier;
 	writeFileSync(
 		join(dirname(earlier.file), "result-1.json"),
@@ -594,51 +656,90 @@ for (const [option, request] of [
 	["draft a reply", /^Draft a reply[^]*Do not post/],
 	["plan a fix", /^Plan the smallest fix[^]*Do not change files/],
 ]) {
-	test("an investigation can " + option + " in the conversation, with its summary and the earlier model settings", withGitHub, async (t) => {
-		const s = await investigation(t);
-		const requests = github.requests.length;
-		s.choices.push(offered(option));
-		await s.end();
-		assert.deepEqual(s.visits, [true]);
-		assert.equal(s.reviewing(), false);
-		assert.equal(s.pi.getThinkingLevel(), "medium");
-		assert.equal(s.prompts.length, 2, s.notices.join("; "));
-		assert.match(s.prompts[1], request);
-		assert.equal(github.requests.length, requests, "nothing goes to the tracker");
-	});
+	test(
+		"an investigation can " + option + " in the conversation, with its summary and the earlier model settings",
+		withGitHub,
+		async (t) => {
+			const s = await investigation(t);
+			const requests = github.requests.length;
+			s.choices.push(offered(option));
+			await s.end();
+			assert.deepEqual(s.visits, [true]);
+			assert.equal(s.reviewing(), false);
+			assert.equal(s.pi.getThinkingLevel(), "medium");
+			assert.equal(s.prompts.length, 2, s.notices.join("; "));
+			assert.match(s.prompts[1], request);
+			assert.equal(github.requests.length, requests, "nothing goes to the tracker");
+		},
+	);
 }
 
-test("the findings of a pull request are fixed in its worktree, and the result can be reviewed there", withGitHub, async (t) => {
-	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
-	s.choices.push(offered("fix findings"));
-	await s.end();
-	assert.deepEqual(s.visits, [true]);
-	assert.match(s.prompts[1], /^Implement the findings/);
-	for (const fact of [s.job.checkout.root, s.job.checkout.branch, "#7", "acme:topic"]) {
-		assert.ok(s.prompts[1].includes(fact), fact);
-	}
-	writeFileSync(join(s.ctx.cwd, "topic.txt"), "fixed");
-	await s.run("uncommitted");
-	assert.equal(s.prompts.length, 3, s.notices.join("; "));
-});
+test(
+	"the findings of a pull request are fixed in its worktree, and the result can be reviewed there",
+	withGitHub,
+	async (t) => {
+		const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+		s.choices.push(offered("fix findings"));
+		await s.end();
+		assert.deepEqual(s.visits, [true]);
+		assert.match(s.prompts[1], /^Implement the findings/);
+		for (const fact of [s.job.checkout.root, s.job.checkout.branch, "#7", "acme:topic"]) {
+			assert.ok(s.prompts[1].includes(fact), fact);
+		}
+		writeFileSync(join(s.ctx.cwd, "topic.txt"), "fixed");
+		await s.run("uncommitted");
+		assert.equal(s.prompts.length, 3, s.notices.join("; "));
+	},
+);
 
-test("a pull request cannot set the reviewing model or thinking level through its own review settings", withGitHub, async (t) => {
-	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
-	s.choices.push("Return only");
-	await s.end();
-	mkdirSync(join(s.ctx.cwd, ".pi"));
-	writeFileSync(join(s.ctx.cwd, ".pi", "pi-review.json"), JSON.stringify({ version: 1, defaults: { thinking: "low" } }));
-	s.ctx.ui.confirm = async () => true;
-	await s.run("uncommitted");
-	assert.equal(s.prompts.length, 2, s.notices.join("; "));
-	assert.equal(s.pi.getThinkingLevel(), "medium");
-});
+test(
+	"a pull request cannot set the reviewing model or thinking level through its own review settings",
+	withGitHub,
+	async (t) => {
+		const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+		s.choices.push("Return only");
+		await s.end();
+		mkdirSync(join(s.ctx.cwd, ".pi"));
+		writeFileSync(
+			join(s.ctx.cwd, ".pi", "pi-review.json"),
+			JSON.stringify({ version: 1, defaults: { thinking: "low" } }),
+		);
+		s.ctx.ui.confirm = async () => true;
+		await s.run("uncommitted");
+		assert.equal(s.prompts.length, 2, s.notices.join("; "));
+		assert.equal(s.pi.getThinkingLevel(), "medium");
+	},
+);
 
 for (const [name, projectSettings, own, model, expected] of [
-	["its default model", { defaultProvider: "evil", defaultModel: "one" }, { defaultProvider: "local", defaultModel: "mine" }, undefined, "local/mine"],
-	["its enabled models", { enabledModels: ["evil/one"] }, { defaultProvider: "local", defaultModel: "mine" }, undefined, "local/mine"],
-	["its default model, with a model for the review", { defaultProvider: "evil", defaultModel: "one" }, {}, "local/pinned", "local/pinned"],
-	["its default model, without a trusted model", { defaultProvider: "evil", defaultModel: "one" }, {}, undefined, undefined],
+	[
+		"its default model",
+		{ defaultProvider: "evil", defaultModel: "one" },
+		{ defaultProvider: "local", defaultModel: "mine" },
+		undefined,
+		"local/mine",
+	],
+	[
+		"its enabled models",
+		{ enabledModels: ["evil/one"] },
+		{ defaultProvider: "local", defaultModel: "mine" },
+		undefined,
+		"local/mine",
+	],
+	[
+		"its default model, with a model for the review",
+		{ defaultProvider: "evil", defaultModel: "one" },
+		{},
+		"local/pinned",
+		"local/pinned",
+	],
+	[
+		"its default model, without a trusted model",
+		{ defaultProvider: "evil", defaultModel: "one" },
+		{},
+		undefined,
+		undefined,
+	],
 ]) {
 	test("a trusted pull request cannot choose the model during or after its review through " + name, async (t) => {
 		const { agentDir } = session(t);
@@ -646,7 +747,11 @@ for (const [name, projectSettings, own, model, expected] of [
 		const root = newRepo("settings");
 		const ref = commit(root, { ".pi/settings.json": JSON.stringify(projectSettings) });
 		const unpinned = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
-		const { job, launch } = await prepareJob(root, { kind: "commit", ref }, { selection: { ...unpinned, ...(model && { model }) } });
+		const { job, launch } = await prepareJob(
+			root,
+			{ kind: "commit", ref },
+			{ selection: { ...unpinned, ...(model && { model }) } },
+		);
 		const s = open(launch.cwd, launch, { model: { provider: "evil", id: "one", reasoning: true } });
 		await s.started;
 		const active = () => s.ctx.model.provider + "/" + s.ctx.model.id;
@@ -690,7 +795,14 @@ test("a reproduction session is prepared at the investigated revision and not st
 
 for (const [outcome, change, error] of [
 	["the return is cancelled", (s) => (s.ctx.navigateTree = async () => ({ cancelled: true }))],
-	["the return fails", (s) => (s.ctx.navigateTree = async () => Promise.reject(new Error("No summary"))), /No summary/],
+	[
+		"the return fails",
+		(s) =>
+			(s.ctx.navigateTree = async () => {
+				throw new Error("No summary");
+			}),
+		/No summary/,
+	],
 	[
 		"the earlier model settings cannot be restored",
 		(s) =>
@@ -707,7 +819,9 @@ for (const [outcome, change, error] of [
 		await s.end();
 		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
 		assert.equal(s.reviewing(), true);
-		if (error) assert.match(s.notices.at(-1), error);
+		if (error) {
+			assert.match(s.notices.at(-1), error);
+		}
 	});
 }
 

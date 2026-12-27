@@ -57,13 +57,19 @@ export function parseCommand(argv) {
 	if (!Array.isArray(argv) || argv.length === 0 || argv.some((arg) => typeof arg !== "string")) {
 		refuse("pass the program and its arguments as a list of strings.");
 	}
-	if (argv.length > MAX_ARGUMENTS) refuse("it has more than " + MAX_ARGUMENTS + " arguments.");
+	if (argv.length > MAX_ARGUMENTS) {
+		refuse("it has more than " + MAX_ARGUMENTS + " arguments.");
+	}
 	if (argv.join("").length > MAX_COMMAND_CHARACTERS) {
 		refuse("it is longer than " + MAX_COMMAND_CHARACTERS + " characters.");
 	}
 	// \p{C} also covers bidirectional and zero-width formatting and lone surrogates.
-	if (argv.some((arg) => /\p{C}/u.test(arg))) refuse("line breaks, control and invisible characters are not allowed.");
-	if (!argv[0].trim() || argv[0].startsWith("-")) refuse("the first item must be a program.");
+	if (argv.some((arg) => /\p{C}/u.test(arg))) {
+		refuse("line breaks, control and invisible characters are not allowed.");
+	}
+	if (!argv[0].trim() || argv[0].startsWith("-")) {
+		refuse("the first item must be a program.");
+	}
 	return Object.freeze([...argv]);
 }
 
@@ -90,13 +96,20 @@ export async function locateDocker(places = defaultPlaces()) {
 				real = await realpath(candidate);
 				stats = await stat(real);
 			} catch (error) {
-				if (["ENOENT", "ENOTDIR", "EACCES"].includes(error.code)) continue;
+				if (["ENOENT", "ENOTDIR", "EACCES"].includes(error.code)) {
+					continue;
+				}
 				throw error;
 			}
-			if ((stats.uid === 0 || stats.uid === uid) && accepts(stats)) return real;
+			if ((stats.uid === 0 || stats.uid === uid) && accepts(stats)) {
+				return real;
+			}
 		}
 	};
-	const executable = await find(places.executables, (s) => s.isFile() && (s.mode & 0o111) !== 0 && (s.mode & 0o022) === 0);
+	const executable = await find(
+		places.executables,
+		(s) => s.isFile() && (s.mode & 0o111) !== 0 && (s.mode & 0o022) === 0,
+	);
 	if (!executable) {
 		throw new ReproduceError("DOCKER_NOT_FOUND", "No trusted Docker CLI in " + places.executables.join(", ") + ".");
 	}
@@ -148,7 +161,7 @@ export function listImages(docker) {
 		const format = "{{.ID}}\t{{.Repository}}:{{.Tag}}";
 		const lines = (await command(["image", "ls", "--no-trunc", "--format", format])).toString("utf8").split("\n");
 		return lines.flatMap((line) => {
-			const [, id, name] = /^(sha256:[0-9a-f]{64})\t([\x21-\x7e]{1,300})$/.exec(line) ?? [];
+			const [, id, name] = /^(sha256:[0-9a-f]{64})\t([\u0021-\u007e]{1,300})$/.exec(line) ?? [];
 			return id ? [{ id, name: name === "<none>:<none>" ? "(untagged)" : name }] : [];
 		});
 	});
@@ -172,7 +185,11 @@ function tarEntry(type, name, mode, content = Buffer.alloc(0), link = Buffer.all
 	header.write(type, 156, "latin1");
 	link.copy(header, 157, 0, 100);
 	header.write("ustar  \0", 257, "latin1");
-	octal(header.reduce((sum, byte) => sum + byte, 0), 148, 6);
+	octal(
+		header.reduce((sum, byte) => sum + byte, 0),
+		148,
+		6,
+	);
 	header[154] = 0;
 	return [...long("K", link), ...long("L", name), header, content, Buffer.alloc((512 - (content.length % 512)) % 512)];
 }
@@ -185,16 +202,22 @@ async function exportCommit(root, revision) {
 	const refuse = (message) => {
 		throw new ReproduceError("SOURCE_REFUSED", "The commit cannot be exported: " + message);
 	};
-	if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision)) refuse("its revision is not a full commit ID.");
+	if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision)) {
+		refuse("its revision is not a full commit ID.");
+	}
 	const listing = await gitRaw(root, ["ls-tree", "-r", "-z", "-l", "--full-tree", revision]);
 	// latin1 keeps the bytes of names that are not UTF-8.
 	const entries = splitNul(listing, "latin1").map((record) => {
 		const [, mode, oid, size, name] = /^(\d{6}) \w+ ([0-9a-f]+) +(\d+|-)\t([^]+)$/.exec(record) ?? [];
-		if (!name) refuse("Git returned an unknown tree entry.");
+		if (!name) {
+			refuse("Git returned an unknown tree entry.");
+		}
 		return { mode, oid, size: Number(size), name };
 	});
 	const blobs = entries.filter(({ mode }) => mode !== "160000");
-	if (entries.length > MAX_FILES) refuse("it has more than " + MAX_FILES + " files.");
+	if (entries.length > MAX_FILES) {
+		refuse("it has more than " + MAX_FILES + " files.");
+	}
 	if (blobs.reduce((sum, { size }) => sum + size, 0) > MAX_SOURCE_BYTES) {
 		refuse("its files exceed " + MAX_SOURCE_BYTES / MiB + " MiB.");
 	}
@@ -206,15 +229,23 @@ async function exportCommit(root, revision) {
 	let offset = 0;
 	for (const { mode, oid, size, name } of entries) {
 		const components = name.split("/");
-		if (components.some((part) => ["", ".", "..", ".git"].includes(part.toLowerCase()))) refuse("it has an unsafe path.");
+		if (components.some((part) => ["", ".", "..", ".git"].includes(part.toLowerCase()))) {
+			refuse("it has an unsafe path.");
+		}
 		for (let depth = 1; depth < components.length; depth++) {
 			const directory = components.slice(0, depth).join("/");
-			if (files.has(directory)) refuse("a path is both a file and a directory.");
-			if (directories.has(directory)) continue;
+			if (files.has(directory)) {
+				refuse("a path is both a file and a directory.");
+			}
+			if (directories.has(directory)) {
+				continue;
+			}
 			directories.add(directory);
 			parts.push(...tarEntry("5", Buffer.from(directory + "/", "latin1"), 0o755));
 		}
-		if (files.has(name) || directories.has(name)) refuse("it has the same path twice.");
+		if (files.has(name) || directories.has(name)) {
+			refuse("it has the same path twice.");
+		}
 		files.add(name);
 		const bytes = Buffer.from(name, "latin1");
 		if (mode === "160000") {
@@ -224,11 +255,16 @@ async function exportCommit(root, revision) {
 		}
 		const header = Buffer.from(oid + " blob " + size + "\n");
 		const start = offset + header.length;
-		if (!contents.subarray(offset, start).equals(header)) refuse("a file is missing from this clone.");
+		if (!contents.subarray(offset, start).equals(header)) {
+			refuse("a file is missing from this clone.");
+		}
 		const content = contents.subarray(start, start + size);
 		offset = start + size + 1;
-		if (mode === "120000") parts.push(...tarEntry("2", bytes, 0o777, undefined, content));
-		else parts.push(...tarEntry("0", bytes, mode === "100755" ? 0o755 : 0o644, content));
+		if (mode === "120000") {
+			parts.push(...tarEntry("2", bytes, 0o777, undefined, content));
+		} else {
+			parts.push(...tarEntry("0", bytes, mode === "100755" ? 0o755 : 0o644, content));
+		}
 	}
 	return Buffer.concat([...parts, Buffer.alloc(1024)]);
 }
@@ -236,39 +272,41 @@ async function exportCommit(root, revision) {
 function createArguments(name, image, argv) {
 	const [uid, gid] = USER.split(":");
 	return [
-		"create",
-		...["--name", name],
-		...["--label", "pi-review.reproduction=1"],
-		...["--pull", "never"],
-		...["--network", "none"],
-		"--read-only",
-		...["--user", USER],
-		...["--cap-drop", "ALL"],
-		...["--security-opt", "no-new-privileges"],
-		...["--memory", String(MEMORY)],
-		...["--memory-swap", String(MEMORY)],
-		...["--cpus", String(NANO_CPUS / 1e9)],
-		...["--pids-limit", String(PIDS)],
-		...["--ulimit", "core=0"],
-		...["--log-driver", "none"],
-		"--no-healthcheck",
+		["create"],
+		["--name", name],
+		["--label", "pi-review.reproduction=1"],
+		["--pull", "never"],
+		["--network", "none"],
+		["--read-only"],
+		["--user", USER],
+		["--cap-drop", "ALL"],
+		["--security-opt", "no-new-privileges"],
+		["--memory", String(MEMORY)],
+		["--memory-swap", String(MEMORY)],
+		["--cpus", String(NANO_CPUS / 1e9)],
+		["--pids-limit", String(PIDS)],
+		["--ulimit", "core=0"],
+		["--log-driver", "none"],
+		["--no-healthcheck"],
 		// Root owns the files in this volume and the command runs as nobody, so it can fill only the two tmpfs.
-		...["--mount", "type=volume,dst=/source,volume-nocopy=true"],
-		...["--tmpfs", "/work:rw,exec,nosuid,nodev,size=" + 512 * MiB + ",mode=0755,uid=" + uid + ",gid=" + gid],
-		...["--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=" + 256 * MiB + ",mode=1777"],
-		...["--workdir", "/work"],
-		...["--env", "HOME=/tmp"],
-		...["--entrypoint", "/bin/sh"],
-		image,
-		...["-c", START_SCRIPT, "sh", ...argv],
-	];
+		["--mount", "type=volume,dst=/source,volume-nocopy=true"],
+		["--tmpfs", "/work:rw,exec,nosuid,nodev,size=" + 512 * MiB + ",mode=0755,uid=" + uid + ",gid=" + gid],
+		["--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=" + 256 * MiB + ",mode=1777"],
+		["--workdir", "/work"],
+		["--env", "HOME=/tmp"],
+		["--entrypoint", "/bin/sh"],
+		[image],
+		["-c", START_SCRIPT, "sh", ...argv],
+	].flat();
 }
 
 async function inspect(client, name) {
 	const text = (await client.command(["container", "inspect", name])).toString("utf8");
 	try {
 		const [container] = JSON.parse(text);
-		if (container?.HostConfig && container.Config && container.State && container.Mounts) return container;
+		if (container?.HostConfig && container.Config && container.State && container.Mounts) {
+			return container;
+		}
 	} catch {
 		// Reported below, like JSON of an unknown shape.
 	}
@@ -278,7 +316,10 @@ async function inspect(client, name) {
 /** A daemon drops limits that its kernel does not support, with only a warning. */
 function assertSandboxed({ HostConfig: host, Config: config, Mounts: mounts }) {
 	if (mounts.length !== 1) {
-		throw new ReproduceError("IMAGE_REFUSED", "This image declares its own volumes, which have no size limit. Choose another image.");
+		throw new ReproduceError(
+			"IMAGE_REFUSED",
+			"This image declares its own volumes, which have no size limit. Choose another image.",
+		);
 	}
 	const enforced =
 		mounts[0].Type === "volume" &&
@@ -313,11 +354,15 @@ async function startWatchdog({ executable, env }, name, orphanMs) {
 }
 
 function killGroup(child) {
-	if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+	if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+		return;
+	}
 	try {
 		process.kill(-child.pid, "SIGKILL");
 	} catch (error) {
-		if (error.code !== "ESRCH") throw error;
+		if (error.code !== "ESRCH") {
+			throw error;
+		}
 	}
 }
 
@@ -325,9 +370,11 @@ function killGroup(child) {
 function quote(bytes) {
 	// Node 22.19 and 24.19 can swallow visible text between a color code and a later
 	// bell. Strip the complete CSI sequence first, then handle other terminal controls.
-	const plain = bytes.toString("utf8").replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, "");
-	const text = stripVTControlCharacters(plain).replace(/\r\n/g, "\n").replace(/[^\P{C}\n\t]/gu, "\uFFFD");
-	return text.replace(/\n$/, "").replace(/^/gm, "> ");
+	const plain = bytes.toString("utf8").replaceAll(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, "");
+	const text = stripVTControlCharacters(plain)
+		.replaceAll("\r\n", "\n")
+		.replaceAll(/[^\P{C}\n\t]/gu, "\uFFFD");
+	return text.replace(/\n$/, "").replaceAll(/^/gm, "> ");
 }
 
 /** Start the container and follow it until it ends or a limit or the user stops it. */
@@ -346,7 +393,9 @@ function follow({ executable, env, directory }, name, { runMs, outputBytes }, si
 		let tail = Buffer.alloc(0);
 		// This ends only the client. Removing the container ends the command.
 		const stop = (reason) => {
-			if (outcome !== "finished") return;
+			if (outcome !== "finished") {
+				return;
+			}
 			outcome = reason;
 			killGroup(child);
 		};
@@ -359,14 +408,20 @@ function follow({ executable, env, directory }, name, { runMs, outputBytes }, si
 		const collect = (chunk) => {
 			bytes += chunk.length;
 			const missing = HEAD_BYTES - head.length;
-			if (missing > 0) head = Buffer.concat([head, chunk.subarray(0, missing)]);
+			if (missing > 0) {
+				head = Buffer.concat([head, chunk.subarray(0, missing)]);
+			}
 			tail = Buffer.concat([tail, chunk.subarray(Math.max(0, missing))]).subarray(-TAIL_BYTES);
-			if (bytes > outputBytes) stop("output-limit");
+			if (bytes > outputBytes) {
+				stop("output-limit");
+			}
 		};
 		child.stdout.on("data", collect);
 		child.stderr.on("data", collect);
 		signal.addEventListener("abort", cancel, { once: true });
-		if (signal.aborted) cancel();
+		if (signal.aborted) {
+			cancel();
+		}
 		child.on("error", () => {
 			settle();
 			reject(new ReproduceError("DOCKER_FAILED", "docker start could not be started."));
@@ -392,7 +447,9 @@ async function removeContainer(client, name) {
 			await client.attempt(["rm", "--force", "--volumes", name], { timeoutMs: CLEANUP_TIMEOUT_MS });
 			const args = ["container", "ls", "--all", "--quiet", "--filter", "name=" + name];
 			const left = await client.attempt(args, { timeoutMs: CLEANUP_TIMEOUT_MS });
-			if (left.exitCode === 0 && left.stdout.length === 0) return true;
+			if (left.exitCode === 0 && left.stdout.length === 0) {
+				return true;
+			}
 		} catch {
 			// A client that hangs or cannot start is one failed attempt. The caller reports the container.
 		}
@@ -403,9 +460,13 @@ async function removeContainer(client, name) {
 /** See reproduce.d.mts. */
 export async function runCommand(docker, { root, revision, image, argv, signal, limits = DEFAULT_LIMITS }) {
 	const command = parseCommand(argv);
-	if (!/^sha256:[0-9a-f]{64}$/.test(image)) throw new ReproduceError("IMAGE_REFUSED", "The image is not a full local image ID.");
+	if (!/^sha256:[0-9a-f]{64}$/.test(image)) {
+		throw new ReproduceError("IMAGE_REFUSED", "The image is not a full local image ID.");
+	}
 	const assertWanted = () => {
-		if (signal.aborted) throw new ReproduceError("CANCELLED", "The run was cancelled before the command started.");
+		if (signal.aborted) {
+			throw new ReproduceError("CANCELLED", "The run was cancelled before the command started.");
+		}
 	};
 	const archive = await exportCommit(root, revision);
 	assertWanted();
@@ -421,7 +482,9 @@ export async function runCommand(docker, { root, revision, image, argv, signal, 
 			await client.command(["cp", "-", name + ":/source"], { input: archive });
 			assertWanted();
 			const followed = await follow(client, name, limits, signal);
-			if (followed.outcome !== "finished") return followed;
+			if (followed.outcome !== "finished") {
+				return followed;
+			}
 			const { State: state } = await inspect(client, name);
 			if (state.Running !== false || !Number.isInteger(state.ExitCode)) {
 				throw new ReproduceError("DOCKER_FAILED", "Docker lost the connection to the command before it ended.");
@@ -434,9 +497,15 @@ export async function runCommand(docker, { root, revision, image, argv, signal, 
 		const [settled] = await Promise.allSettled([execute()]);
 		const leftover = (await removeContainer(client, name)) ? undefined : name;
 		// Otherwise the watchdog tries once more later.
-		if (leftover === undefined) stopWatchdog();
-		if (settled.status === "fulfilled") return { ...settled.value, leftover };
-		if (settled.reason instanceof ReproduceError) settled.reason.leftover = leftover;
+		if (leftover === undefined) {
+			stopWatchdog();
+		}
+		if (settled.status === "fulfilled") {
+			return { ...settled.value, leftover };
+		}
+		if (settled.reason instanceof ReproduceError) {
+			settled.reason.leftover = leftover;
+		}
 		throw settled.reason;
 	});
 }

@@ -45,8 +45,12 @@ export class JobError extends Error {
 		super(message, cause === undefined ? undefined : { cause });
 		this.name = "JobError";
 		this.code = code;
-		if (jobId !== undefined) this.jobId = jobId;
-		if (phase !== undefined) this.phase = phase;
+		if (jobId !== undefined) {
+			this.jobId = jobId;
+		}
+		if (phase !== undefined) {
+			this.phase = phase;
+		}
 	}
 }
 
@@ -70,7 +74,9 @@ export async function statOf(path) {
 	try {
 		return await lstat(path);
 	} catch (error) {
-		if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+		if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+			return undefined;
+		}
 		throw error;
 	}
 }
@@ -78,7 +84,9 @@ export async function statOf(path) {
 /** The agent directory that PI_CODING_AGENT_DIR names, or undefined for Pi's default. */
 export function agentDirOverride() {
 	const value = process.env.PI_CODING_AGENT_DIR;
-	if (!value) return undefined;
+	if (!value) {
+		return undefined;
+	}
 	return resolve(value === "~" || value.startsWith("~/") ? join(homedir(), value.slice(1)) : value);
 }
 
@@ -90,14 +98,17 @@ function isPrivate(stats) {
 async function stateRoots() {
 	const configured = agentDirOverride() ?? join(homedir(), ".pi", "agent");
 	const agent = await canonical(configured);
-	return [join(homedir(), ".local", "state", "pi-review", digest(agent).slice(0,20)), join(agent,"pi-review")];
+	return [join(homedir(), ".local", "state", "pi-review", digest(agent).slice(0, 20)), join(agent, "pi-review")];
 }
 
 async function canonical(path) {
-	try { return await realpath(path); }
-	catch (error) {
-		if (error.code !== "ENOENT") throw error;
-		return join(await canonical(dirname(path)),basename(path));
+	try {
+		return await realpath(path);
+	} catch (error) {
+		if (error.code !== "ENOENT") {
+			throw error;
+		}
+		return join(await canonical(dirname(path)), basename(path));
 	}
 }
 
@@ -113,27 +124,35 @@ export function worktreeNames() {
 
 /** Check both registries even if a session running an earlier version writes a new record. */
 export async function registries() {
-	const found=[];
+	const found = [];
 	for (const root of await stateRoots()) {
-		if (await statOf(root)) found.push(await realpath(root));
+		if (await statOf(root)) {
+			found.push(await realpath(root));
+		}
 	}
 	return found;
 }
 
 /** Find a specific job, or the registry in use for new preparations. */
 export async function findState(id) {
-	const [current,legacy] = await stateRoots();
+	const [current, legacy] = await stateRoots();
 	if (id) {
 		for (const state of await registries()) {
-			if (await statOf(pathsOf(state,id).directory)) return state;
+			if (await statOf(pathsOf(state, id).directory)) {
+				return state;
+			}
 		}
 		return undefined;
 	}
-	if (await statOf(current)) return realpath(current);
+	if (await statOf(current)) {
+		return realpath(current);
+	}
 	// Old jobs embed absolute paths. Do not move a live registry or create a new legacy one.
-	for (const key of ["jobs","checkouts"]) {
-		const dir=join(legacy,key);
-		if ((await statOf(dir))?.isDirectory() && (await readdir(dir)).length) return realpath(legacy);
+	for (const key of ["jobs", "checkouts"]) {
+		const dir = join(legacy, key);
+		if ((await statOf(dir))?.isDirectory() && (await readdir(dir)).length) {
+			return realpath(legacy);
+		}
 	}
 	return undefined;
 }
@@ -156,7 +175,9 @@ export async function openState() {
 
 /** Paths of one job. The ID is checked, so the paths stay inside the state directory. */
 export function pathsOf(state, id) {
-	if (typeof id !== "string" || !ID.test(id)) throw new JobError("job-invalid", "The job has no valid ID");
+	if (typeof id !== "string" || !ID.test(id)) {
+		throw new JobError("job-invalid", "The job has no valid ID");
+	}
 	const directory = join(state, "jobs", id);
 	return {
 		directory,
@@ -169,7 +190,9 @@ export function pathsOf(state, id) {
 
 export async function requireState(id) {
 	const state = await findState(id);
-	if (state === undefined) throw new JobError("job-not-found", "There are no prepared review jobs");
+	if (state === undefined) {
+		throw new JobError("job-not-found", "There are no prepared review jobs");
+	}
 	return state;
 }
 
@@ -177,7 +200,9 @@ export async function requireState(id) {
 export async function createJob(state) {
 	const id = randomUUID();
 	const paths = pathsOf(state, id);
-	for (const directory of [paths.directory, paths.sessionDir]) await mkdir(directory, { mode: 0o700 });
+	for (const directory of [paths.directory, paths.sessionDir]) {
+		await mkdir(directory, { mode: 0o700 });
+	}
 	await append(paths.status, 0, entry("reserved", await currentProcess(), 1, {}));
 	return id;
 }
@@ -237,18 +262,34 @@ async function ownerAfter(id, record, phase, writer) {
 			phase: record.phase,
 		});
 	};
-	if (record.phase === "completed") refuse("invalid-transition", ": start a second opinion instead");
+	if (record.phase === "completed") {
+		refuse("invalid-transition", ": start a second opinion instead");
+	}
 	if (record.owner === undefined) {
-		if (!BEFORE_ACCEPTANCE[record.phase]?.has(phase)) refuse("invalid-transition", "");
+		if (!BEFORE_ACCEPTANCE[record.phase]?.has(phase)) {
+			refuse("invalid-transition", "");
+		}
 		return phase === "accepted" ? writer : undefined;
 	}
-	if (!ACCEPTED.has(phase)) refuse("invalid-transition", "");
-	if (phase === "completed" && !MAY_COMPLETE.has(record.phase)) refuse("invalid-transition", ": no review was active");
-	if (isSameProcess(record.owner, writer)) return record.owner;
-	if (!TAKEOVER.has(phase)) refuse("job-active", ": it belongs to another Pi process");
+	if (!ACCEPTED.has(phase)) {
+		refuse("invalid-transition", "");
+	}
+	if (phase === "completed" && !MAY_COMPLETE.has(record.phase)) {
+		refuse("invalid-transition", ": no review was active");
+	}
+	if (isSameProcess(record.owner, writer)) {
+		return record.owner;
+	}
+	if (!TAKEOVER.has(phase)) {
+		refuse("job-active", ": it belongs to another Pi process");
+	}
 	const state = await processState(record.owner);
-	if (state === "alive") refuse("job-active", ": its Pi process still runs");
-	if (state === "unknown") refuse("job-owner-unknown", ": it is not known whether its Pi process still runs");
+	if (state === "alive") {
+		refuse("job-active", ": its Pi process still runs");
+	}
+	if (state === "unknown") {
+		refuse("job-owner-unknown", ": it is not known whether its Pi process still runs");
+	}
 	return phase === "interrupted" ? record.owner : writer;
 }
 
@@ -259,20 +300,35 @@ export async function writeStatus(job, phase, detail = {}) {
 	const writer = await currentProcess();
 	for (;;) {
 		const last = await readLast(status);
-		if (last === undefined) throw new JobError("job-not-found", `There is no job ${job.id}`, { jobId: job.id });
+		if (last === undefined) {
+			throw new JobError("job-not-found", `There is no job ${job.id}`, { jobId: job.id });
+		}
 		const owner = await ownerAfter(job.id, last.record, phase, writer);
 		const merged = mergeDetail(last.record.detail, detail);
-		if (await append(status, last.seq, entry(phase, writer, last.record.attempt, merged, owner))) return;
+		if (await append(status, last.seq, entry(phase, writer, last.record.attempt, merged, owner))) {
+			return;
+		}
 	}
 }
 
 /** See jobs.d.mts. */
 export async function readStatus(job) {
 	const last = await lastStatus(await requireState(job.id), job.id);
-	if (last === undefined) throw new JobError("job-not-found", `There is no job ${job.id}`, { jobId: job.id });
+	if (last === undefined) {
+		throw new JobError("job-not-found", `There is no job ${job.id}`, { jobId: job.id });
+	}
 	const { phase, at, attempt, detail, owner, writer } = last.record;
-	if (RUNNING.has(phase) && await processState(owner ?? writer) === "dead") {
-		return { phase: "interrupted", at, attempt, detail: { ...detail, code: "PROCESS_ENDED", message: "The review process stopped. Retry to start a new attempt." } };
+	if (RUNNING.has(phase) && (await processState(owner ?? writer)) === "dead") {
+		return {
+			phase: "interrupted",
+			at,
+			attempt,
+			detail: {
+				...detail,
+				code: "PROCESS_ENDED",
+				message: "The review process stopped. Retry to start a new attempt.",
+			},
+		};
 	}
 	return { phase, at, attempt, detail };
 }
@@ -301,7 +357,9 @@ function isOptionalProfile(value) {
 
 /** A follow-up names the completed job whose report it checks; a plain range has neither. */
 function isFollowUp(value) {
-	if (!OID.test(value?.from)) return false;
+	if (!OID.test(value?.from)) {
+		return false;
+	}
 	if (value.mode === "follow-up") {
 		return isText(value.previousId) && ID.test(value.previousId) && isText(value.report) && value.report.trim() !== "";
 	}
@@ -316,14 +374,26 @@ function parseJob(value, id, paths) {
 	if (value?.schema !== 1) {
 		throw new JobError("job-version", `Job ${id} was written by an incompatible version of pi-review`, { jobId: id });
 	}
-	if (value.id !== id) throw invalid("ID");
-	for (const name of ["file", "sessionDir"]) {
-		if (value[name] !== paths[name]) throw invalid(name);
+	if (value.id !== id) {
+		throw invalid("ID");
 	}
-	if (!isIdentity(value.origin)) throw invalid("origin");
-	if (!isIdentity(value.checkout) || value.checkout.commonDir !== value.origin.commonDir) throw invalid("checkout");
-	if (!KINDS.has(value.request?.kind) || value.target?.kind !== value.request.kind) throw invalid("target kind");
-	if (value.target.head !== value.checkout.head) throw invalid("target revision");
+	for (const name of ["file", "sessionDir"]) {
+		if (value[name] !== paths[name]) {
+			throw invalid(name);
+		}
+	}
+	if (!isIdentity(value.origin)) {
+		throw invalid("origin");
+	}
+	if (!isIdentity(value.checkout) || value.checkout.commonDir !== value.origin.commonDir) {
+		throw invalid("checkout");
+	}
+	if (!KINDS.has(value.request?.kind) || value.target?.kind !== value.request.kind) {
+		throw invalid("target kind");
+	}
+	if (value.target.head !== value.checkout.head) {
+		throw invalid("target revision");
+	}
 	const { selection } = value;
 	if (
 		!isText(selection?.modelSource) ||
@@ -340,23 +410,33 @@ function parseJob(value, id, paths) {
 		throw invalid("reviewer guidance");
 	}
 	const { kind } = value.target;
-	if (followUp !== undefined && (kind !== "pr" || full || !isFollowUp(followUp))) throw invalid("follow-up");
-	if (!isOptionalFlag(full) || (full && kind !== "pr")) throw invalid("full review mode");
-	if (!isOptionalFlag(reproduce) || (reproduce && kind !== "issue")) throw invalid("reproduction mode");
+	if (followUp !== undefined && (kind !== "pr" || full || !isFollowUp(followUp))) {
+		throw invalid("follow-up");
+	}
+	if (!isOptionalFlag(full) || (full && kind !== "pr")) {
+		throw invalid("full review mode");
+	}
+	if (!isOptionalFlag(reproduce) || (reproduce && kind !== "issue")) {
+		throw invalid("reproduction mode");
+	}
 	return value;
 }
 
 async function readPrivateJson(path, id) {
 	const stats = await statOf(path);
-	if (stats === undefined) throw new JobError("job-not-found", `There is no prepared job ${id}`, { jobId: id });
+	if (stats === undefined) {
+		throw new JobError("job-not-found", `There is no prepared job ${id}`, { jobId: id });
+	}
 	if (!stats.isFile() || !isPrivate(stats)) {
 		throw new JobError("job-invalid", `${path} must be a regular file that only you can write`, { jobId: id });
 	}
 	try {
 		return JSON.parse(await readFile(path, "utf8"));
-	} catch (cause) {
-		if (!(cause instanceof SyntaxError)) throw cause;
-		throw new JobError("job-invalid", `${path} is not valid JSON`, { jobId: id, cause });
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) {
+			throw error;
+		}
+		throw new JobError("job-invalid", `${path} is not valid JSON`, { jobId: id, cause: error });
 	}
 }
 
@@ -364,7 +444,9 @@ async function readPrivateJson(path, id) {
 export async function readJob(state, id) {
 	const paths = pathsOf(state, id);
 	const job = parseJob(await readPrivateJson(paths.file, id), id, paths);
-	if (!isText(job.snapshot)) throw new JobError("job-invalid", `Job ${id} has no snapshot`, { jobId: id });
+	if (!isText(job.snapshot)) {
+		throw new JobError("job-invalid", `Job ${id} has no snapshot`, { jobId: id });
+	}
 	return job;
 }
 
@@ -388,13 +470,17 @@ export async function commitJob(state, job) {
 
 /** See jobs.d.mts. */
 export async function loadJob(file) {
-	if (!isText(file) || !isAbsolute(file)) throw new JobError("job-invalid", "A job file needs an absolute path");
+	if (!isText(file) || !isAbsolute(file)) {
+		throw new JobError("job-invalid", "A job file needs an absolute path");
+	}
 	const id = basename(dirname(file));
 	const state = await requireState(id);
 	const { file: expected } = pathsOf(state, id);
 	// The directory may be reached through a symlink (for example a linked ~/.pi), the file itself may not be one.
 	const directory = (await statOf(file)) && (await realpath(dirname(file)));
-	if (directory === undefined) throw new JobError("job-not-found", `There is no prepared job ${id}`, { jobId: id });
+	if (directory === undefined) {
+		throw new JobError("job-not-found", `There is no prepared job ${id}`, { jobId: id });
+	}
 	if (join(directory, basename(file)) !== expected) {
 		throw new JobError("job-invalid", "The job file is outside pi-review's private state directory");
 	}

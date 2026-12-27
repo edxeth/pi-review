@@ -8,7 +8,7 @@ import { newPath, newRepo, commit, fakeGitHub, write, sandbox, sh } from "./supp
 import { managedReview } from "../src/extension/managed.ts";
 
 process.env.PI_CODING_AGENT_DIR = join(sandbox, "agent");
-process.env.XDG_STATE_HOME = join(sandbox,"state");
+process.env.XDG_STATE_HOME = join(sandbox, "state");
 const selection = {
 	model: "fixture/test",
 	thinking: "high",
@@ -41,18 +41,31 @@ function published(name) {
 	const head = { sha: base, ref: "topic", label: "acme:topic" };
 	github.routes.set(at, { full_name: name, default_branch: "main", fork: false });
 	github.routes.set(`${at}/issues/42`, {
-		number: 42, title: "Crash", body: "It fails", state: "open", comments: 0, html_url: `https://github.com/${name}/issues/42`, ...person,
+		number: 42,
+		title: "Crash",
+		body: "It fails",
+		state: "open",
+		comments: 0,
+		html_url: `https://github.com/${name}/issues/42`,
+		...person,
 	});
 	github.routes.set(`${at}/issues/42/timeline?per_page=100`, { pages: [[]] });
 	github.routes.set(`${at}/issues/7`, { number: 7, pull_request: {} });
 	github.routes.set(`${at}/pulls/7`, {
-		number: 7, title: "Add topic", body: "Why", state: "open", merged: false, draft: false,
-		html_url: `https://github.com/${name}/pull/7`, head, base: { sha: base, ref: "main" },
+		number: 7,
+		title: "Add topic",
+		body: "Why",
+		state: "open",
+		merged: false,
+		draft: false,
+		html_url: `https://github.com/${name}/pull/7`,
+		head,
+		base: { sha: base, ref: "main" },
 	});
 	sh(server, "checkout", "-q", "-b", "topic");
 	return {
 		root,
-		push(files) {
+		push: (files) => {
 			head.sha = commit(server, files);
 			sh(server, "update-ref", "refs/pull/7/head", head.sha);
 			return head.sha;
@@ -64,7 +77,13 @@ async function finish(s, text = "The verdict", { durationMs } = { durationMs: 1 
 	await s.events.agent_start();
 	s.events.tool_execution_end({ toolName: "bash", isError: true, durationMs });
 	await s.events.message_end({
-		message: { role: "assistant", provider: "fixture", model: "test", stopReason: "stop", content: [{ type: "text", text }] },
+		message: {
+			role: "assistant",
+			provider: "fixture",
+			model: "test",
+			stopReason: "stop",
+			content: [{ type: "text", text }],
+		},
 	});
 	await s.events.agent_settled({ aborted: false }, s.ctx);
 }
@@ -108,10 +127,14 @@ async function fixture({ repo, request, options, reproduction } = {}) {
 			},
 		};
 		let calls = 0;
-		const lifecycle = managedReview(pi, async (ctx, job) => {
-			await lifecycle.accept(ctx, job);
-			calls++;
-		}, reproduction);
+		const lifecycle = managedReview(
+			pi,
+			async (ctx, job) => {
+				await lifecycle.accept(ctx, job);
+				calls++;
+			},
+			reproduction,
+		);
 		return {
 			events,
 			ctx,
@@ -254,8 +277,16 @@ test("a review does not start outside its worktree", async () => {
 });
 for (const [name, change, notice] of [
 	["edits", (root) => write(root, { code: "preserve me" }), /changed after/],
-	["a commit on another branch", (root) => (sh(root, "switch", "-qc", "fix"), commit(root, { code: "fixed" })), /another revision or branch/],
-	["the job record was removed", (_root, job) => rmSync(dirname(job.file), { recursive: true }), /no prepared review jobs/i],
+	[
+		"a commit on another branch",
+		(root) => (sh(root, "switch", "-qc", "fix"), commit(root, { code: "fixed" })),
+		/another revision or branch/,
+	],
+	[
+		"the job record was removed",
+		(_root, job) => rmSync(dirname(job.file), { recursive: true }),
+		/no prepared review jobs/i,
+	],
 ]) {
 	test("a saved conversation opens without launch options after " + name, async () => {
 		const { job, open, notices } = await fixture();
@@ -267,7 +298,10 @@ for (const [name, change, notice] of [
 		await saved.start();
 		assert.deepEqual([saved.closed(), saved.calls()], [false, 0]);
 		assert.deepEqual(await saved.events.input(), { action: "continue" });
-		assert.ok(notices.some((text) => notice.test(text)), notices.join("; "));
+		assert.ok(
+			notices.some((text) => notice.test(text)),
+			notices.join("; "),
+		);
 	});
 }
 test("late startup after a failed launch does not replace the original diagnostic", async () => {
@@ -300,39 +334,51 @@ test("the result of a follow-up names the earlier review and keeps guidance priv
 	assert.ok(notices.some((n) => n.includes(from.slice(0, 12)) && n.includes(head.slice(0, 12))));
 	await finish(s);
 	const result = resultOf(job);
-	assert.deepEqual([result.mode, result.from, result.previousId, result.head], ["follow-up", from, earlier.job.id, head]);
+	assert.deepEqual(
+		[result.mode, result.from, result.previousId, result.head],
+		["follow-up", from, earlier.job.id, head],
+	);
 	assert.deepEqual(result.profile, { id: "sec", name: "Security" });
 	assert.doesNotMatch(JSON.stringify(result), /private/);
 });
 
-test("only an issue job that asked for reproduction gets the tool, also after a resume, and its result keeps the runs", needsGh, async () => {
-	const { root } = published("acme/reproduce");
-	const request = { kind: "issue", ref: "42" };
-	const evidence = { outcome: "declined" };
-	const reproduction = (pi, job, onRun) =>
-		pi.registerTool({ name: "review_reproduce", execute: async () => onRun(evidence) });
-	const plain = await fixture({ repo: root, request, reproduction });
-	const without = plain.open();
-	await without.start();
-	assert.equal(without.tools.review_reproduce, undefined);
-	await finish(without);
-	assert.equal("runs" in resultOf(plain.job), false);
+test(
+	"only an issue job that asked for reproduction gets the tool, also after a resume, and its result keeps the runs",
+	needsGh,
+	async () => {
+		const { root } = published("acme/reproduce");
+		const request = { kind: "issue", ref: "42" };
+		const evidence = { outcome: "declined" };
+		const reproduction = (pi, job, onRun) =>
+			pi.registerTool({ name: "review_reproduce", execute: async () => onRun(evidence) });
+		const plain = await fixture({ repo: root, request, reproduction });
+		const without = plain.open();
+		await without.start();
+		assert.equal(without.tools.review_reproduce, undefined);
+		await finish(without);
+		assert.equal("runs" in resultOf(plain.job), false);
 
-	const { job, open } = await fixture({ repo: root, request, options: { reproduce: true }, reproduction });
-	const s = open();
-	await s.start();
-	for (let i = 0; i < 51; i++) await s.tools.review_reproduce.execute();
-	await finish(s);
-	const result = resultOf(job);
-	assert.equal(result.mode, "reproduce");
-	assert.equal(result.runCount, 51);
-	assert.deepEqual(result.runs, Array(50).fill(evidence));
+		const { job, open } = await fixture({ repo: root, request, options: { reproduce: true }, reproduction });
+		const s = open();
+		await s.start();
+		for (let i = 0; i < 51; i++) {
+			await s.tools.review_reproduce.execute();
+		}
+		await finish(s);
+		const result = resultOf(job);
+		assert.equal(result.mode, "reproduce");
+		assert.equal(result.runCount, 51);
+		assert.deepEqual(
+			result.runs,
+			Array.from({ length: 50 }, () => evidence),
+		);
 
-	const resumed = open();
-	await resumed.start();
-	assert.equal(resumed.calls(), 0);
-	assert.ok(resumed.tools.review_reproduce);
-});
+		const resumed = open();
+		await resumed.start();
+		assert.equal(resumed.calls(), 0);
+		assert.ok(resumed.tools.review_reproduce);
+	},
+);
 
 test("prompt events that Pi does not wait for never overwrite the final phase", async () => {
 	const { job, open } = await fixture();
@@ -341,7 +387,9 @@ test("prompt events that Pi does not wait for never overwrite the final phase", 
 	await s.events.agent_start();
 	const prompts = [];
 	// Enough writes to still be under way when the review settles.
-	for (let i = 0; i < 100; i++) prompts.push(s.events.ui_prompt_start(), s.events.ui_prompt_end());
+	for (let i = 0; i < 100; i++) {
+		prompts.push(s.events.ui_prompt_start(), s.events.ui_prompt_end());
+	}
 	await s.events.agent_settled({ aborted: true }, s.ctx);
 	await Promise.all(prompts);
 	assert.equal((await readStatus(job)).phase, "cancelled");

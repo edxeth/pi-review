@@ -6,7 +6,13 @@ import { afterEach, beforeEach, test } from "node:test";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
 import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../src/settings.mjs";
-import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "../src/extension/settings-ui.ts";
+import {
+	applySelection,
+	chooseProfile,
+	configureSettings,
+	currentSelection,
+	restoreSelection,
+} from "../src/extension/settings-ui.ts";
 
 const MODELS = [
 	{ provider: "acme", id: "deep", name: "Deep", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max" } },
@@ -16,7 +22,7 @@ const MODELS = [
 	{ provider: "locked", id: "model", name: "No credentials", reasoning: true },
 ];
 const ENTER = "\r";
-const ESCAPE = "\x1b";
+const ESCAPE = "\u001b";
 
 /**
  * Follows AgentSession in Pi 1.12.0: setModel resets thinking to Pi's default, thinking levels are clamped to the
@@ -26,10 +32,19 @@ function fakePi({ model = "acme/deep", thinking = "max", defaultThinking = "medi
 	const find = (provider, id) => MODELS.find((candidate) => candidate.provider === provider && candidate.id === id);
 	const byRef = (ref) => MODELS.find((candidate) => candidate.provider + "/" + candidate.id === ref);
 	const isConfigured = (candidate) => candidate.provider !== "locked";
-	const session = { model: model && byRef(model), thinking, notices: [], screens: [], answers: [], failSetModel: undefined };
+	const session = {
+		model: model && byRef(model),
+		thinking,
+		notices: [],
+		screens: [],
+		answers: [],
+		failSetModel: undefined,
+	};
 	const pi = {
 		async setModel(next) {
-			if (!isConfigured(next)) return false;
+			if (!isConfigured(next)) {
+				return false;
+			}
 			session.model = next;
 			pi.setThinkingLevel(defaultThinking);
 			session.failSetModel?.(next);
@@ -72,8 +87,12 @@ function fakePi({ model = "acme/deep", thinking = "max", defaultThinking = "medi
 					const component = factory({ requestRender() {} }, theme, getKeybindings(), resolve);
 					try {
 						const answer = nextAnswer(component.render(100).join("\n"));
-						for (const key of answer === ESCAPE ? [ESCAPE] : [...answer, ENTER]) component.handleInput(key);
-						for (const line of component.render(20)) assert.ok(visibleWidth(line) <= 20, "line too wide: " + line);
+						for (const key of answer === ESCAPE ? [ESCAPE] : [...answer, ENTER]) {
+							component.handleInput(key);
+						}
+						for (const line of component.render(20)) {
+							assert.ok(visibleWidth(line) <= 20, "line too wide: " + line);
+						}
 					} catch (error) {
 						reject(error);
 					}
@@ -92,8 +111,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	if (previousAgentDir === undefined) {
+		delete process.env.PI_CODING_AGENT_DIR;
+	} else {
+		process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	}
 	rmSync(agentDir, { recursive: true, force: true });
 });
 
@@ -151,16 +173,22 @@ test("a switch that fails halfway or is overridden restores the original selecti
 	]) {
 		const { pi, ctx, session, active } = fakePi();
 		session.failSetModel = (next) => {
-			if (next.id === "basic") interfere(session);
+			if (next.id === "basic") {
+				interfere(session);
+			}
 		};
-		await assert.rejects(applySelection(pi, ctx, select({ model: "acme/basic", thinking: "low" })), { code: "selection-not-applied" });
+		await assert.rejects(applySelection(pi, ctx, select({ model: "acme/basic", thinking: "low" })), {
+			code: "selection-not-applied",
+		});
 		assert.deepEqual(active(), { model: "acme/deep", thinking: "max" });
 	}
 });
 
 test("a failed restore is reported", async () => {
 	const { pi, ctx } = fakePi();
-	await assert.rejects(restoreSelection(pi, ctx, { model: "locked/model", thinking: "low" }), { code: "restore-failed" });
+	await assert.rejects(restoreSelection(pi, ctx, { model: "locked/model", thinking: "low" }), {
+		code: "restore-failed",
+	});
 	await assert.rejects(restoreSelection(pi, ctx, { model: "acme/basic", thinking: "max" }), { code: "restore-failed" });
 });
 
@@ -168,8 +196,17 @@ test("settings are edited by searching and written only on save", async () => {
 	const { pi, ctx, session, active } = fakePi();
 	const original = active();
 	session.answers = [
-		"Pull request", "Model", "vendor", "Thinking", "high", ESCAPE,
-		"Add profile", "quick", "Model", "basic", ESCAPE,
+		"Pull request",
+		"Model",
+		"vendor",
+		"Thinking",
+		"high",
+		ESCAPE,
+		"Add profile",
+		"quick",
+		"Model",
+		"basic",
+		ESCAPE,
 		"Save",
 	];
 	await configureSettings(pi, ctx);
@@ -182,12 +219,15 @@ test("settings are edited by searching and written only on save", async () => {
 });
 
 test("values can be unset, reset and deleted", async () => {
-	await updateSettings({ version: 1 }, {
-		version: 1,
-		defaults: { model: "acme/deep", thinking: "low" },
-		targets: { issue: { model: "acme/basic" } },
-		profiles: { gone: {}, kept: {} },
-	});
+	await updateSettings(
+		{ version: 1 },
+		{
+			version: 1,
+			defaults: { model: "acme/deep", thinking: "low" },
+			targets: { issue: { model: "acme/basic" } },
+			profiles: { gone: {}, kept: {} },
+		},
+	);
 	const { pi, ctx, session } = fakePi();
 	session.answers = ["All reviews", "Model", "Not set", ESCAPE, "Issue", "Reset", "Profile gone", "Delete", "Save"];
 	await configureSettings(pi, ctx);
@@ -200,16 +240,45 @@ test("values can be unset, reset and deleted", async () => {
 
 test("a profile's name, description and instructions are edited without losing its other fields", async () => {
 	const { pi, ctx, session } = fakePi();
-	const quick = { model: "acme/deep", thinking: "low", name: "Quick pass", description: "Obvious defects only", instructions: "Check tests.\nSkip style." };
+	const quick = {
+		model: "acme/deep",
+		thinking: "low",
+		name: "Quick pass",
+		description: "Obvious defects only",
+		instructions: "Check tests.\nSkip style.",
+	};
 	session.answers = [
-		"Add profile", "quick", "Instructions", " Check tests.\nSkip style.\n", "Name", "Quick pass", "Description", "Obvious defects\nonly ",
-		"Model", "deep", "Thinking", "low", ESCAPE,
+		"Add profile",
+		"quick",
+		"Instructions",
+		" Check tests.\nSkip style.\n",
+		"Name",
+		"Quick pass",
+		"Description",
+		"Obvious defects\nonly ",
+		"Model",
+		"deep",
+		"Thinking",
+		"low",
+		ESCAPE,
 		"Save",
 	];
 	await configureSettings(pi, ctx);
 	assert.deepEqual(readSettings().profiles, { quick });
 
-	session.answers = ["Quick pass", "Name", "", "Description", undefined, "Instructions", (text) => text + "\nBe brief.", "Model", "Not set", ESCAPE, "Save"];
+	session.answers = [
+		"Quick pass",
+		"Name",
+		"",
+		"Description",
+		undefined,
+		"Instructions",
+		(text) => text + "\nBe brief.",
+		"Model",
+		"Not set",
+		ESCAPE,
+		"Save",
+	];
 	await configureSettings(pi, ctx);
 	const { name: _name, model: _model, ...kept } = quick;
 	assert.deepEqual(readSettings().profiles, { quick: { ...kept, instructions: quick.instructions + "\nBe brief." } });
@@ -226,7 +295,10 @@ test("a review profile is found by name, ID or description and returned as its I
 	};
 	for (const mode of ["tui", "rpc"]) {
 		const { ctx, session } = fakePi({ mode });
-		const answers = mode === "tui" ? ["boundaries", "api", "plain", "No profile", ESCAPE] : ["Security (sec)", "Security (api)", "plain", "No profile", ESCAPE];
+		const answers =
+			mode === "tui"
+				? ["boundaries", "api", "plain", "No profile", ESCAPE]
+				: ["Security (sec)", "Security (api)", "plain", "No profile", ESCAPE];
 		for (const [index, expected] of ["sec", "api", "plain", null, undefined].entries()) {
 			session.answers = [answers[index]];
 			assert.equal(await chooseProfile(ctx, settings), expected);
@@ -269,7 +341,9 @@ test("a conflicting save keeps the other session's value and can reload", async 
 	const custom = ctx.ui.custom;
 	session.answers = ["All reviews", "Thinking", "low", ESCAPE, "Save", true, ESCAPE];
 	ctx.ui.custom = async (...args) => {
-		if (session.answers[0] === "Save") await updateSettings({ version: 1 }, { version: 1, defaults: { thinking: "high" } });
+		if (session.answers[0] === "Save") {
+			await updateSettings({ version: 1 }, { version: 1, defaults: { thinking: "high" } });
+		}
 		return custom(...args);
 	};
 	await configureSettings(pi, ctx);

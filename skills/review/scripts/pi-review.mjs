@@ -51,7 +51,20 @@ function invalid(message) {
 }
 
 function options() {
-	const strings = ["cwd", "repo", "worktree-root", "model", "thinking", "profile", "instructions", "extra", "since", "base", "limit", "offset"];
+	const strings = [
+		"cwd",
+		"repo",
+		"worktree-root",
+		"model",
+		"thinking",
+		"profile",
+		"instructions",
+		"extra",
+		"since",
+		"base",
+		"limit",
+		"offset",
+	];
 	const switches = [
 		"follow-up",
 		"full",
@@ -77,25 +90,33 @@ function options() {
 			...switches.map((k) => [k, { type: "boolean" }]),
 		]),
 	});
-	if (values.help) return { help: true };
+	if (values.help) {
+		return { help: true };
+	}
 	if (values.compact || (!values.json && !process.stdout.isTTY)) {
 		values.compact = true;
 		values.json = true;
 	}
 	for (const key of ["offset", "limit"]) {
 		const value = values[key];
-		if (value === undefined) continue;
+		if (value === undefined) {
+			continue;
+		}
 		if (
 			kind !== "list" ||
 			!/^\d+$/.test(value) ||
 			!Number.isSafeInteger(Number(value)) ||
 			(key === "limit" && Number(value) < 1)
-		)
+		) {
 			invalid("Invalid --" + key + " for " + kind + ".");
+		}
 	}
-	if (values["project-settings"] && ["status", "result", "resume", "list", "history"].includes(kind))
+	if (values["project-settings"] && ["status", "result", "resume", "list", "history"].includes(kind)) {
 		invalid("Project settings apply to new reviews or settings only.");
-	if (!kind) invalid(usage);
+	}
+	if (!kind) {
+		invalid(usage);
+	}
 	const cwd = resolve(values.cwd ?? process.cwd());
 	const settings = { model: values.model, thinking: values.thinking, profile: values.profile };
 	if (
@@ -113,54 +134,97 @@ function options() {
 			"folder",
 			"uncommitted",
 		].includes(kind)
-	)
+	) {
 		invalid("Unknown command: " + kind);
-	if (["list", "status", "result", "resume"].includes(kind) && refs.length !== 1)
+	}
+	if (["list", "status", "result", "resume"].includes(kind) && refs.length !== 1) {
 		invalid("Expected exactly one argument for " + kind);
-	if (kind === "history" && (refs.length !== 2 || refs[0] !== "pr"))
+	}
+	if (kind === "history" && (refs.length !== 2 || refs[0] !== "pr")) {
 		invalid("Use history pr NUMBER_OR_URL to list earlier reviews of one pull request.");
-	if (["settings", "uncommitted"].includes(kind) && refs.length) invalid("Unexpected argument for " + kind);
-	if (values.all && (refs.length || !["pr", "issue"].includes(kind)))
+	}
+	if (["settings", "uncommitted"].includes(kind) && refs.length) {
+		invalid("Unexpected argument for " + kind);
+	}
+	if (values.all && (refs.length || !["pr", "issue"].includes(kind))) {
 		invalid("--all requires pr or issue without individual references.");
-	if (kind === "branch" && !values.base) invalid("Specify the comparison branch with --base.");
-	if (kind !== "branch" && values.base) invalid("--base requires a branch source.");
-	if (kind === "list" && !["pr", "issue", "branch", "commit"].includes(refs[0]))
+	}
+	if (kind === "branch" && !values.base) {
+		invalid("Specify the comparison branch with --base.");
+	}
+	if (kind !== "branch" && values.base) {
+		invalid("--base requires a branch source.");
+	}
+	if (kind === "list" && !["pr", "issue", "branch", "commit"].includes(refs[0])) {
 		invalid("Expected a kind: pr, issue, branch or commit.");
+	}
 	checkScope(kind, refs, values);
-	if (values.retry && values["second-opinion"]) invalid("Choose either --retry or --second-opinion.");
-	if (values["dry-run"] && kind === "resume") invalid("Use status to inspect a job.");
-	if (values.json && !values.prepare && !values["dry-run"] && !["settings", "list", "history", "status", "result"].includes(kind))
+	if (values.retry && values["second-opinion"]) {
+		invalid("Choose either --retry or --second-opinion.");
+	}
+	if (values["dry-run"] && kind === "resume") {
+		invalid("Use status to inspect a job.");
+	}
+	if (
+		values.json &&
+		!values.prepare &&
+		!values["dry-run"] &&
+		!["settings", "list", "history", "status", "result"].includes(kind)
+	) {
 		invalid("Use --prepare with --json to keep Pi interactive.");
+	}
 	return { kind, refs, cwd, settings, values };
 }
 
 /** Refuse options that would otherwise be ignored: the review would then cover something else than requested. */
 function checkScope(kind, refs, values) {
-	if (values.instructions !== undefined && values.extra !== undefined)
+	if (values.instructions !== undefined && values.extra !== undefined) {
 		invalid("Choose either --instructions or --extra. They are two names for the same option.");
-	if (values.instructions !== undefined && ["settings", "list", "history", "status", "result", "resume"].includes(kind))
+	}
+	if (
+		values.instructions !== undefined &&
+		["settings", "list", "history", "status", "result", "resume"].includes(kind)
+	) {
 		invalid("--instructions applies to new reviews only.");
+	}
 	const modes = ["follow-up", "since", "full"].filter((name) => values[name] !== undefined);
-	if (modes.length > 1) invalid("Choose only one of --follow-up, --since and --full.");
-	if (modes.length && kind !== "pr") invalid("--" + modes[0] + " applies to new pull request reviews only.");
-	if (values.reproduce && kind !== "issue") invalid("--reproduce applies to new issue investigations only.");
-	if (values.since === undefined) return;
-	if (!/^[0-9a-f]{7,64}$/i.test(values.since))
+	if (modes.length > 1) {
+		invalid("Choose only one of --follow-up, --since and --full.");
+	}
+	if (modes.length && kind !== "pr") {
+		invalid("--" + modes[0] + " applies to new pull request reviews only.");
+	}
+	if (values.reproduce && kind !== "issue") {
+		invalid("--reproduce applies to new issue investigations only.");
+	}
+	if (values.since === undefined) {
+		return;
+	}
+	if (!/^[0-9a-f]{7,64}$/i.test(values.since)) {
 		invalid("--since needs a commit SHA of the pull request, at least 7 characters.");
-	if (values.all || refs.length > 1) invalid("--since applies to one pull request at a time.");
+	}
+	if (values.all || refs.length > 1) {
+		invalid("--since applies to one pull request at a time.");
+	}
 }
 
 /** What a review covers, for output. The report of the previous review and all guidance stay private. */
 function scopeOf({ followUp, full, reproduce }) {
-	if (followUp) return { mode: followUp.mode, from: followUp.from, previousId: followUp.previousId };
-	if (full) return { mode: "full" };
+	if (followUp) {
+		return { mode: followUp.mode, from: followUp.from, previousId: followUp.previousId };
+	}
+	if (full) {
+		return { mode: "full" };
+	}
 	return reproduce ? { mode: "reproduce" } : {};
 }
 
 /** The scope that a preparation would get. A dry run fetches nothing, so the checkpoint may stay unchecked. */
 async function plannedScope(cwd, target, values) {
 	const { "follow-up": followUp, since, full, reproduce } = values;
-	if (!followUp && since === undefined) return scopeOf({ full, reproduce });
+	if (!followUp && since === undefined) {
+		return scopeOf({ full, reproduce });
+	}
 	if (target.unresolved.length) {
 		return {
 			mode: followUp ? "follow-up" : "since",
@@ -182,14 +246,17 @@ function publicSelection({ profile, ...selection }) {
 }
 
 function withoutInstructions(settings) {
-	if (!settings.profiles) return settings;
+	if (!settings.profiles) {
+		return settings;
+	}
 	const profiles = Object.entries(settings.profiles).map(([id, { instructions, ...profile }]) => [id, profile]);
 	return { ...settings, profiles: Object.fromEntries(profiles) };
 }
 
 async function start(job, launch) {
-	if (!process.stdin.isTTY || !process.stdout.isTTY)
+	if (!process.stdin.isTTY || !process.stdout.isTTY) {
 		invalid("An interactive terminal is required. Use --prepare to get a launch description.");
+	}
 	await verifyJob(job);
 	await writeStatus(job, "launched");
 	const child = spawn(launch.executable, launch.argv, { cwd: launch.cwd, stdio: "inherit", shell: false });
@@ -208,52 +275,77 @@ async function start(job, launch) {
 				accepted = true;
 				break;
 			}
-			if (["failed", "cancelled", "interrupted"].includes(phase)) break;
-			if (await Promise.race([exit.then(() => true), delay(200, false)])) break;
+			if (["failed", "cancelled", "interrupted"].includes(phase)) {
+				break;
+			}
+			if (await Promise.race([exit.then(() => true), delay(200, false)])) {
+				break;
+			}
 		}
 		if (!accepted) {
-			if (child.pid && child.exitCode === null) child.kill();
+			if (child.pid && child.exitCode === null) {
+				child.kill();
+			}
 			const outcome = await exit;
-			if (outcome.error) throw outcome.error;
+			if (outcome.error) {
+				throw outcome.error;
+			}
 			const { detail } = await readStatus(job);
 			throw new Error(detail.message ?? "No review acknowledgement. Inspect job " + job.id + " before retrying.");
 		}
 		const { code } = await exit;
 		const state = await readStatus(job);
-		if (code !== 0 || state.phase !== "completed")
+		if (code !== 0 || state.phase !== "completed") {
 			throw new Error("Pi exited without completing the review: " + state.phase);
+		}
 	} catch (error) {
-		if (!accepted && (await readStatus(job)).phase === "launched")
+		if (!accepted && (await readStatus(job)).phase === "launched") {
 			await writeStatus(job, "failed", { code: "LAUNCH_FAILED", message: String(error.message).slice(0, 512) });
+		}
 		throw error;
 	}
 }
 
 function display(result, json) {
-	if (json) console.log(JSON.stringify({ schema: 1, ...result }));
-	else if (result.items) {
+	if (json) {
+		console.log(JSON.stringify({ schema: 1, ...result }));
+	} else if (result.items) {
 		for (const item of result.items) {
-			if (item.error)
+			if (item.error) {
 				console.error(item.target + ": " + item.error.message + (item.jobFile ? " (" + item.jobFile + ")" : ""));
-			else if (item.launch) console.log(item.phase, item.jobFile, JSON.stringify(item.launch));
-			else console.log(JSON.stringify(item));
+			} else if (item.launch) {
+				console.log(item.phase, item.jobFile, JSON.stringify(item.launch));
+			} else {
+				console.log(JSON.stringify(item));
+			}
 		}
 		console.log(result.items.length + " item(s)");
-		if (result.omittedDrafts) console.log(result.omittedDrafts + " draft(s) omitted. Use --drafts to include them.");
-		if (result.truncated) console.log("Continue with --offset " + result.nextOffset + ".");
-	} else console.log(JSON.stringify(result, null, 2));
+		if (result.omittedDrafts) {
+			console.log(result.omittedDrafts + " draft(s) omitted. Use --drafts to include them.");
+		}
+		if (result.truncated) {
+			console.log("Continue with --offset " + result.nextOffset + ".");
+		}
+	} else {
+		console.log(JSON.stringify(result, null, 2));
+	}
 }
 
 async function configuration(cwd, project) {
-	if (!project) return readSettings();
-	if (await isUntrustedWorktree(cwd))
+	if (!project) {
+		return readSettings();
+	}
+	if (await isUntrustedWorktree(cwd)) {
 		invalid("Run --project-settings from your own checkout. A review worktree cannot choose the reviewing model.");
+	}
 	return readSettings((await identify(cwd)).root);
 }
 
 async function main() {
 	const { help, kind, refs, cwd, settings, values } = options();
-	if (help) return console.log(usage);
+	if (help) {
+		return console.log(usage);
+	}
 	if (kind === "settings") {
 		const config = await configuration(cwd, values["project-settings"]);
 		return display({ settings: values.compact ? withoutInstructions(config) : config }, values.json);
@@ -266,7 +358,9 @@ async function main() {
 		const offset = Number(values.offset ?? 0);
 		const limit = values.limit === undefined ? (refs[0] === "commit" ? 200 : undefined) : Number(values.limit);
 		const end = limit === undefined ? undefined : offset + limit;
-		if (end !== undefined && !Number.isSafeInteger(end + 1)) invalid("The requested page is too large.");
+		if (end !== undefined && !Number.isSafeInteger(end + 1)) {
+			invalid("The requested page is too large.");
+		}
 		const all = await listTargets(cwd, refs[0], { repo: values.repo, limit: end === undefined ? undefined : end + 1 });
 		const visible = refs[0] === "pr" && !values.drafts ? all.filter((item) => !item.draft) : all;
 		const page = visible.slice(offset, end);
@@ -296,9 +390,13 @@ async function main() {
 	if (kind === "status" || kind === "result" || kind === "resume") {
 		const job = await loadJob(resolve(refs[0]));
 		let status = await readStatus(job);
-		if (kind === "status") return display({ id: job.id, head: job.target.head, status }, values.json);
+		if (kind === "status") {
+			return display({ id: job.id, head: job.target.head, status }, values.json);
+		}
 		if (kind === "result") {
-			if (status.phase !== "completed") invalid("Review is " + status.phase + ". No verified result.");
+			if (status.phase !== "completed") {
+				invalid("Review is " + status.phase + ". No verified result.");
+			}
 			const result = JSON.parse(await readFile(join(dirname(job.file), "result-" + status.attempt + ".json"), "utf8"));
 			if (
 				result.schema !== 1 ||
@@ -315,16 +413,20 @@ async function main() {
 			await retryJob(job);
 			status = await readStatus(job);
 		}
-		if (["launched", "accepted", "active", "waiting"].includes(status.phase))
+		if (["launched", "accepted", "active", "waiting"].includes(status.phase)) {
 			invalid("A review is already active. Return to its terminal.");
-		if (status.phase !== "prepared")
+		}
+		if (status.phase !== "prepared") {
 			invalid(
 				"This review is " +
 					status.phase +
 					". Use --retry for unfinished work or --second-opinion for a separate review.",
 			);
+		}
 		const launch = await launchFor(job);
-		if (!values.prepare) await start(job, launch);
+		if (!values.prepare) {
+			await start(job, launch);
+		}
 		return display({ id: job.id, launch }, values.json);
 	}
 	const targets = values.all
@@ -336,9 +438,12 @@ async function main() {
 			: kind === "folder" && refs.length
 				? [{ kind, paths: refs }]
 				: targets.map((ref) => ({ kind, ref: String(ref), base: values.base, repo: values.repo }));
-	if (!requests.length && !values.all) invalid("Missing review target for " + kind);
-	if (!values.prepare && !values["dry-run"] && (!process.stdin.isTTY || !process.stdout.isTTY))
+	if (!requests.length && !values.all) {
+		invalid("Missing review target for " + kind);
+	}
+	if (!values.prepare && !values["dry-run"] && (!process.stdin.isTTY || !process.stdout.isTTY)) {
 		invalid("Use --prepare outside an interactive terminal.");
+	}
 	const config = await configuration(cwd, values["project-settings"]);
 	const items = [];
 	for (const request of requests) {
@@ -379,7 +484,9 @@ async function main() {
 					code: state.detail.code ?? "JOB_UNFINISHED",
 				});
 			}
-			if (!values.prepare && state.phase === "prepared") await start(job, launch);
+			if (!values.prepare && state.phase === "prepared") {
+				await start(job, launch);
+			}
 			items.push({
 				target: request,
 				decision: reused ? "existing" : "new",
@@ -408,12 +515,18 @@ async function main() {
 	if (values.compact) {
 		for (const item of items) {
 			delete item.launch;
-			if (item.notices?.length === 0) delete item.notices;
-			if (item.unresolved?.length === 0) delete item.unresolved;
+			if (item.notices?.length === 0) {
+				delete item.notices;
+			}
+			if (item.unresolved?.length === 0) {
+				delete item.unresolved;
+			}
 			if (item.selection) {
 				const { model, thinking } = item.selection;
 				delete item.selection;
-				if (model || thinking) item.selection = { model, thinking };
+				if (model || thinking) {
+					item.selection = { model, thinking };
+				}
 			}
 		}
 	}
@@ -422,8 +535,10 @@ async function main() {
 
 main().catch((error) => {
 	const diagnostic = { code: error.code ?? "REVIEW_FAILED", message: error.message };
-	if (!process.stdout.isTTY || process.argv.includes("--compact") || process.argv.includes("--json"))
+	if (!process.stdout.isTTY || process.argv.includes("--compact") || process.argv.includes("--json")) {
 		console.log(JSON.stringify({ schema: 1, error: diagnostic }));
-	else console.error(error.message);
+	} else {
+		console.error(error.message);
+	}
 	process.exitCode = error.code === "USAGE" || error.code?.startsWith("ERR_PARSE_ARGS_") ? 2 : 1;
 });

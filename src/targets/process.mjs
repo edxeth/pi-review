@@ -26,7 +26,9 @@ function killGroup(pid, signal) {
 	try {
 		process.kill(-pid, signal);
 	} catch (error) {
-		if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
+		if (error.code !== "ESRCH" && error.code !== "EPERM") {
+			throw error;
+		}
 	}
 }
 
@@ -37,7 +39,10 @@ function killGroup(pid, signal) {
  * @returns {string} The absolute entries.
  */
 function absolutePath(value) {
-	return (value ?? "").split(path.delimiter).filter((entry) => path.isAbsolute(entry)).join(path.delimiter);
+	return (value ?? "")
+		.split(path.delimiter)
+		.filter((entry) => path.isAbsolute(entry))
+		.join(path.delimiter);
 }
 
 /**
@@ -50,7 +55,9 @@ function absolutePath(value) {
  */
 export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 	const cwdStats = await stat(cwd).catch(() => null);
-	if (!cwdStats?.isDirectory()) throw new TargetError("INVALID_CWD", "The working directory does not exist.");
+	if (!cwdStats?.isDirectory()) {
+		throw new TargetError("INVALID_CWD", "The working directory does not exist.");
+	}
 
 	return new Promise((resolve, reject) => {
 		// detached starts a new session. Without /dev/tty, ssh and credential helpers cannot prompt,
@@ -77,13 +84,17 @@ export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 			if (!exitCleanupInstalled) {
 				exitCleanupInstalled = true;
 				process.once("exit", () => {
-					for (const pid of runningGroups) killGroup(pid, "SIGTERM");
+					for (const pid of runningGroups) {
+						killGroup(pid, "SIGTERM");
+					}
 				});
 			}
 		}
 
 		const stop = (error) => {
-			if (failure || child.pid === undefined) return;
+			if (failure || child.pid === undefined) {
+				return;
+			}
 			failure = error;
 			const { pid } = child;
 			killGroup(pid, "SIGTERM");
@@ -95,13 +106,18 @@ export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 		);
 		const collect = (chunks) => (chunk) => {
 			bytes += chunk.length;
-			if (bytes > MAX_OUTPUT_BYTES) stop(new TargetError("OUTPUT_TOO_LARGE", `${label} returned too much output.`));
-			else chunks.push(chunk);
+			if (bytes > MAX_OUTPUT_BYTES) {
+				stop(new TargetError("OUTPUT_TOO_LARGE", `${label} returned too much output.`));
+			} else {
+				chunks.push(chunk);
+			}
 		};
 		const settle = () => {
 			clearTimeout(timer);
 			clearTimeout(forceKill);
-			if (child.pid !== undefined) runningGroups.delete(child.pid);
+			if (child.pid !== undefined) {
+				runningGroups.delete(child.pid);
+			}
 		};
 
 		child.stdout.on("data", collect(stdout));
@@ -120,9 +136,13 @@ export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 		});
 		child.on("close", (code, signal) => {
 			settle();
-			if (failure) reject(failure);
-			else if (code === null) reject(new TargetError("KILLED", `${label} was stopped by ${signal}.`));
-			else resolve({ exitCode: code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr).toString("utf8") });
+			if (failure) {
+				reject(failure);
+			} else if (code === null) {
+				reject(new TargetError("KILLED", `${label} was stopped by ${signal}.`));
+			} else {
+				resolve({ exitCode: code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr).toString("utf8") });
+			}
 		});
 	});
 }

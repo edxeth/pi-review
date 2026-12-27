@@ -1,5 +1,5 @@
 name: Check one Node version
-description: Install, typecheck, test, and verify the CLI and package.
+description: Install, typecheck, lint, test, and verify the CLI and package.
 inputs:
   node:
     description: Node.js version
@@ -16,6 +16,9 @@ runs:
         node --version
         npm ci --ignore-scripts
         npm run typecheck
+        npm run lint
+        npm run format:check
+        npm run fallow
         npm test
         node skills/review/scripts/pi-review.mjs --help
         npm pack --dry-run

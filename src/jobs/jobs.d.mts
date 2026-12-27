@@ -37,7 +37,7 @@ export type Job = {
 /** How to start Pi for a job. Pass `argv` as separate arguments, never through a shell. */
 export type Launch = {
 	readonly executable: string;
-	readonly argv: string[];
+	readonly argv: Array<string>;
 	/** The checkout to review. */
 	readonly cwd: string;
 	/** Display title without control characters or remote text. */
@@ -124,11 +124,7 @@ export type JobErrorCode =
 
 /** Failure of this module. Failures of targets.mjs pass through with their own codes. */
 export class JobError extends Error {
-	constructor(
-		code: JobErrorCode,
-		message: string,
-		context?: { jobId?: string; phase?: string; cause?: unknown },
-	);
+	constructor(code: JobErrorCode, message: string, context?: { jobId?: string; phase?: string; cause?: unknown });
 	readonly code: JobErrorCode;
 	readonly jobId?: string;
 	/** The phase that refused the operation. */
@@ -174,7 +170,7 @@ export function loadJob(file: string): Promise<Job>;
  *
  * @throws JobError, or an error of follow-up.mjs.
  */
-export function verifyJob(job: Job, options?: {resume?:boolean}): Promise<void>;
+export function verifyJob(job: Job, options?: { resume?: boolean }): Promise<void>;
 
 /**
  * Record progress of a job.

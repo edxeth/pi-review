@@ -1,5 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	fsyncSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,8 +38,12 @@ export class SettingsError extends Error {
 }
 
 export function settingsPath(projectRoot) {
-	if (projectRoot === undefined) return path.join(agentDir(), "pi-review.json");
-	if (!path.isAbsolute(projectRoot)) throw new TypeError("The project root must be an absolute path, got " + show(projectRoot) + ".");
+	if (projectRoot === undefined) {
+		return path.join(agentDir(), "pi-review.json");
+	}
+	if (!path.isAbsolute(projectRoot)) {
+		throw new TypeError("The project root must be an absolute path, got " + show(projectRoot) + ".");
+	}
 	return path.join(projectRoot, ".pi", "pi-review.json");
 }
 
@@ -48,7 +63,9 @@ export function readProjectSettings(projectRoot) {
 
 export function mergeSettings(base, overrides) {
 	const entries = toEntries(base);
-	for (const [key, choice] of toEntries(overrides)) entries.set(key, { ...entries.get(key), ...choice });
+	for (const [key, choice] of toEntries(overrides)) {
+		entries.set(key, { ...entries.get(key), ...choice });
+	}
 	return fromEntries(entries);
 }
 
@@ -61,7 +78,9 @@ export async function updateSettings(before, after, projectRoot) {
 		const legacy = stored || projectRoot !== undefined ? undefined : readFrom(legacySettingsPath());
 		const current = stored ?? legacy ?? { version: 1 };
 		const entries = mergeEdits(toEntries(current), toEntries(before), toEntries(edited));
-		if (!entries && !legacy) return current;
+		if (!entries && !legacy) {
+			return current;
+		}
 		const merged = entries ? fromEntries(entries) : current;
 		// A project file is shared through Git, so it gets the user's normal permissions.
 		replaceFile(file, JSON.stringify(merged, null, 2) + "\n", projectRoot === undefined ? 0o600 : 0o666);
@@ -73,7 +92,10 @@ export async function updateSettings(before, after, projectRoot) {
 
 export function resolveSettings(settings, kind, overrides = {}, inherited = {}) {
 	if (!TARGET_KINDS.includes(kind)) {
-		throw new SettingsError("invalid-selection", "Cannot resolve review settings: unknown target kind " + show(kind) + ".");
+		throw new SettingsError(
+			"invalid-selection",
+			"Cannot resolve review settings: unknown target kind " + show(kind) + ".",
+		);
 	}
 	const { profile: id, ...flags } = overrides;
 	const profile = id === undefined ? undefined : findProfile(settings, id);
@@ -110,19 +132,29 @@ function legacySettingsPath() {
 /** Mirrors Pi's own handling of PI_CODING_AGENT_DIR. Read on every call: pi --agent-dir sets it after loading. */
 function agentDir() {
 	const configured = process.env.PI_CODING_AGENT_DIR;
-	if (!configured) return path.join(homedir(), ".pi", "agent");
-	if (configured === "~") return homedir();
-	if (configured.startsWith("~/")) return path.join(homedir(), configured.slice(2));
+	if (!configured) {
+		return path.join(homedir(), ".pi", "agent");
+	}
+	if (configured === "~") {
+		return homedir();
+	}
+	if (configured.startsWith("~/")) {
+		return path.join(homedir(), configured.slice(2));
+	}
 	return path.resolve(configured.startsWith("file://") ? fileURLToPath(configured) : configured);
 }
 
 function findProfile(settings, id) {
 	const profiles = settings.profiles ?? {};
-	if (Object.hasOwn(profiles, id)) return profiles[id];
+	if (Object.hasOwn(profiles, id)) {
+		return profiles[id];
+	}
 	const known = Object.keys(profiles);
 	throw new SettingsError(
 		"unknown-profile",
-		"Unknown review profile " + show(id) + ". " +
+		"Unknown review profile " +
+			show(id) +
+			". " +
 			(known.length > 0 ? "Configured profiles: " + known.join(", ") + "." : "No profiles are configured."),
 	);
 }
@@ -132,15 +164,17 @@ function readFrom(file) {
 	let text;
 	try {
 		text = readFileSync(file, "utf8");
-	} catch (cause) {
-		if (cause.code === "ENOENT") return undefined;
-		throw fileError("settings-unreadable", "read", file, cause);
+	} catch (error) {
+		if (error.code === "ENOENT") {
+			return undefined;
+		}
+		throw fileError("settings-unreadable", "read", file, error);
 	}
 	let value;
 	try {
 		value = JSON.parse(text);
-	} catch (cause) {
-		throw new SettingsError("settings-invalid", "Review settings " + file + " are not valid JSON.", { cause });
+	} catch (error) {
+		throw new SettingsError("settings-invalid", "Review settings " + file + " are not valid JSON.", { cause: error });
 	}
 	return parseSettings(value, file);
 }
@@ -162,7 +196,10 @@ function parseSettings(value, where) {
 		if (!isProfileName(id)) {
 			throw new SettingsError(
 				"settings-invalid",
-				label + ": invalid profile ID " + show(id) + ". Use up to 64 letters, digits, dots, dashes or underscores, starting with a letter or digit.",
+				label +
+					": invalid profile ID " +
+					show(id) +
+					". Use up to 64 letters, digits, dots, dashes or underscores, starting with a letter or digit.",
 			);
 		}
 		entries.set("profiles." + id, parseProfile(profile, label + ": profiles." + id));
@@ -175,11 +212,18 @@ function parseProfile(value, label) {
 	const { name, description, instructions, ...choice } = value;
 	for (const [field, text] of Object.entries({ name, description })) {
 		if (text !== undefined && !isTextWithout(LINE_CONTROLS, text)) {
-			throw new SettingsError("settings-invalid", label + ": " + field + " must be one line of text that is not blank and has no control characters.");
+			throw new SettingsError(
+				"settings-invalid",
+				label + ": " + field + " must be one line of text that is not blank and has no control characters.",
+			);
 		}
 	}
 	if (instructions !== undefined && !isTextWithout(TEXT_CONTROLS, instructions)) {
-		throw new SettingsError("settings-invalid", label + ": instructions must be text that is not blank and has no control characters except tabs and line breaks.");
+		throw new SettingsError(
+			"settings-invalid",
+			label +
+				": instructions must be text that is not blank and has no control characters except tabs and line breaks.",
+		);
 	}
 	return { ...parseChoice(choice, label), ...textsOf(value) };
 }
@@ -191,14 +235,18 @@ function isTextWithout(controls, value) {
 
 /** What a profile tells people and the reviewer, without its model and thinking level. */
 function textsOf(profile) {
-	return Object.fromEntries(PROFILE_TEXT_FIELDS.filter((field) => profile[field] !== undefined).map((field) => [field, profile[field]]));
+	return Object.fromEntries(
+		PROFILE_TEXT_FIELDS.values()
+			.filter((field) => profile[field] !== undefined)
+			.map((field) => [field, profile[field]]),
+	);
 }
 
 function parseChoice(value, label, code = "settings-invalid") {
 	expectObject(value, label, CHOICE_FIELDS, code);
 	const { model, thinking } = value;
 	if (model !== undefined && !isModelRef(model)) {
-		throw new SettingsError(code, label + ": model must be \"provider/model\", got " + show(model) + ".");
+		throw new SettingsError(code, label + ': model must be "provider/model", got ' + show(model) + ".");
 	}
 	if (thinking !== undefined && !THINKING_LEVELS.includes(thinking)) {
 		throw new SettingsError(
@@ -240,8 +288,12 @@ function show(value) {
  */
 function toEntries(settings) {
 	const entries = new Map([["defaults", settings.defaults ?? {}]]);
-	for (const kind of TARGET_KINDS) entries.set("targets." + kind, settings.targets?.[kind] ?? {});
-	for (const [name, choice] of Object.entries(settings.profiles ?? {})) entries.set("profiles." + name, choice);
+	for (const kind of TARGET_KINDS) {
+		entries.set("targets." + kind, settings.targets?.[kind] ?? {});
+	}
+	for (const [name, choice] of Object.entries(settings.profiles ?? {})) {
+		entries.set("profiles." + name, choice);
+	}
 	return entries;
 }
 
@@ -249,7 +301,9 @@ function fromEntries(entries) {
 	const settings = { version: 1 };
 	const isSet = (choice) => choice !== undefined && Object.keys(choice).length > 0;
 	const defaults = entries.get("defaults");
-	if (isSet(defaults)) settings.defaults = defaults;
+	if (isSet(defaults)) {
+		settings.defaults = defaults;
+	}
 	const targets = TARGET_KINDS.filter((kind) => isSet(entries.get("targets." + kind)));
 	if (targets.length > 0) {
 		settings.targets = Object.fromEntries(targets.map((kind) => [kind, entries.get("targets." + kind)]));
@@ -264,17 +318,25 @@ function fromEntries(entries) {
 /** Applies the edits between before and after to current. Returns undefined when current already has them. */
 function mergeEdits(current, before, after) {
 	const fields = [...CHOICE_FIELDS, ...PROFILE_TEXT_FIELDS];
-	const same = (a, b) => a === b || (a !== undefined && b !== undefined && fields.every((field) => a[field] === b[field]));
+	const same = (a, b) =>
+		a === b || (a !== undefined && b !== undefined && fields.every((field) => a[field] === b[field]));
 	const merged = new Map(current);
 	const conflicts = [];
 	let changed = false;
 	for (const key of new Set([...before.keys(), ...after.keys()])) {
 		const wanted = after.get(key);
-		if (same(before.get(key), wanted) || same(current.get(key), wanted)) continue;
-		if (!same(current.get(key), before.get(key))) conflicts.push(key);
+		if (same(before.get(key), wanted) || same(current.get(key), wanted)) {
+			continue;
+		}
+		if (!same(current.get(key), before.get(key))) {
+			conflicts.push(key);
+		}
 		changed = true;
-		if (wanted === undefined) merged.delete(key);
-		else merged.set(key, wanted);
+		if (wanted === undefined) {
+			merged.delete(key);
+		} else {
+			merged.set(key, wanted);
+		}
 	}
 	if (conflicts.length > 0) {
 		throw new SettingsError(
@@ -287,13 +349,15 @@ function mergeEdits(current, before, after) {
 
 /** Follows a symlinked settings file, so that a save updates its target instead of replacing the link. */
 function writableFile(projectRoot) {
-	if (projectRoot !== undefined) return projectFile(projectRoot, "settings-unwritable", "write");
+	if (projectRoot !== undefined) {
+		return projectFile(projectRoot, "settings-unwritable", "write");
+	}
 	const file = settingsPath();
 	try {
 		mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 		return realPath(file) ?? file;
-	} catch (cause) {
-		throw fileError("settings-unwritable", "write", file, cause);
+	} catch (error) {
+		throw fileError("settings-unwritable", "write", file, error);
 	}
 }
 
@@ -309,16 +373,23 @@ function projectFile(projectRoot, code, operation) {
 	try {
 		root = realpathSync(projectRoot);
 		// Never creates anything behind a symlink: mkdir fails on a dangling one.
-		if (operation === "write") mkdirSync(directory, { recursive: true });
+		if (operation === "write") {
+			mkdirSync(directory, { recursive: true });
+		}
 		const realDirectory = realPath(directory);
-		if (realDirectory === undefined) return file;
+		if (realDirectory === undefined) {
+			return file;
+		}
 		real = realPath(file) ?? path.join(realDirectory, path.basename(file));
-	} catch (cause) {
-		throw fileError(code, operation, file, cause);
+	} catch (error) {
+		throw fileError(code, operation, file, error);
 	}
 	const relative = path.relative(root, real);
 	if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
-		throw new SettingsError(code, "Cannot " + operation + " review settings " + file + ": a symlink leads outside the project " + root + ".");
+		throw new SettingsError(
+			code,
+			"Cannot " + operation + " review settings " + file + ": a symlink leads outside the project " + root + ".",
+		);
 	}
 	return real;
 }
@@ -327,9 +398,11 @@ function projectFile(projectRoot, code, operation) {
 function realPath(file) {
 	try {
 		return realpathSync(file);
-	} catch (cause) {
-		if (cause.code === "ENOENT") return undefined;
-		throw cause;
+	} catch (error) {
+		if (error.code === "ENOENT") {
+			return undefined;
+		}
+		throw error;
 	}
 }
 
@@ -341,12 +414,16 @@ async function lock(file) {
 		try {
 			closeSync(openSync(lockFile, "wx", 0o600));
 			return () => rmSync(lockFile, { force: true });
-		} catch (cause) {
-			if (cause.code !== "EEXIST") throw fileError("settings-unwritable", "lock", file, cause);
+		} catch (error) {
+			if (error.code !== "EEXIST") {
+				throw fileError("settings-unwritable", "lock", file, error);
+			}
 			if (Date.now() >= deadline) {
 				throw new SettingsError(
 					"settings-locked",
-					"Review settings not saved: " + lockFile + " exists. If no other Pi session is saving review settings, delete that file and save again.",
+					"Review settings not saved: " +
+						lockFile +
+						" exists. If no other Pi session is saving review settings, delete that file and save again.",
 				);
 			}
 		}
@@ -366,12 +443,16 @@ function replaceFile(file, text, newFileMode) {
 			closeSync(descriptor);
 		}
 		renameSync(temporary, file);
-	} catch (cause) {
+	} catch (error) {
 		rmSync(temporary, { force: true });
-		throw fileError("settings-unwritable", "write", file, cause);
+		throw fileError("settings-unwritable", "write", file, error);
 	}
 }
 
 function fileError(code, operation, file, cause) {
-	return new SettingsError(code, "Cannot " + operation + " review settings " + file + " (" + (cause.code ?? "unknown error") + ").", { cause });
+	return new SettingsError(
+		code,
+		"Cannot " + operation + " review settings " + file + " (" + (cause.code ?? "unknown error") + ").",
+		{ cause },
+	);
 }

@@ -18,7 +18,11 @@ import {
 } from "../src/jobs/jobs.mjs";
 
 // The user's own Git configuration must not change the results.
-for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
+for (const name of Object.keys(process.env)) {
+	if (name.startsWith("GIT_")) {
+		delete process.env[name];
+	}
+}
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 
@@ -51,10 +55,16 @@ async function setup(t) {
 	const agentDir = join(base, "agent dir");
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	t.after(async () => {
-		if (previousHome === undefined) delete process.env.HOME;
-		else process.env.HOME = previousHome;
-		if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = before;
+		if (previousHome === undefined) {
+			delete process.env.HOME;
+		} else {
+			process.env.HOME = previousHome;
+		}
+		if (before === undefined) {
+			delete process.env.PI_CODING_AGENT_DIR;
+		} else {
+			process.env.PI_CODING_AGENT_DIR = before;
+		}
 		await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	});
 	const repo = join(base, "my repo");
@@ -63,7 +73,11 @@ async function setup(t) {
 }
 
 /** Everything in the user's checkout that a review must leave alone. */
-const stateOf = (repo) => [git(repo, "status", "--porcelain=v2", "--branch"), git(repo, "diff"), git(repo, "diff", "--cached")];
+const stateOf = (repo) => [
+	git(repo, "status", "--porcelain=v2", "--branch"),
+	git(repo, "diff"),
+	git(repo, "diff", "--cached"),
+];
 
 const linkedWorktrees = (repo) =>
 	Array.from(git(repo, "worktree", "list", "--porcelain").matchAll(/^worktree (.+)/gm), ([, path]) => path).slice(1);
@@ -96,51 +110,54 @@ test("a branch review gets its own worktree at the pinned revision and leaves th
 	assert.equal(git(job.checkout.root, "branch", "--show-current"), job.checkout.branch);
 	assert.equal(git(job.checkout.root, "status", "--porcelain"), "");
 	assert.ok(job.file.startsWith(join(process.env.HOME, ".local", "state", "pi-review") + "/"));
-	assert.equal(existsSync(join(agentDir,"pi-review")),false);
+	assert.equal(existsSync(join(agentDir, "pi-review")), false);
 	assert.deepEqual(await loadJob(job.file), job);
 	assert.equal((await readStatus(job)).phase, "prepared");
 	await verifyJob(job);
 });
 
 test("an existing legacy registry continues to protect the worktrees it records", async (t) => {
-	const {repo, agentDir, feature} = await setup(t);
-	const legacy = join(agentDir,"pi-review");
-	await mkdir(join(legacy,"jobs","prior-job"),{recursive:true});
-	const {job} = await prepareJob(repo,feature,options);
-	assert.ok(job.file.startsWith(join(legacy,"jobs") + "/"));
-	assert.equal(await isUntrustedWorktree(job.checkout.root),true);
-	assert.deepEqual(await loadJob(job.file),job);
+	const { repo, agentDir, feature } = await setup(t);
+	const legacy = join(agentDir, "pi-review");
+	await mkdir(join(legacy, "jobs", "prior-job"), { recursive: true });
+	const { job } = await prepareJob(repo, feature, options);
+	assert.ok(job.file.startsWith(join(legacy, "jobs") + "/"));
+	assert.equal(await isUntrustedWorktree(job.checkout.root), true);
+	assert.deepEqual(await loadJob(job.file), job);
 });
 
 test("a symlinked legacy registry still guards its checkout and permits opening a stored job", async (t) => {
-	const {repo, base, agentDir, feature} = await setup(t);
+	const { repo, base, agentDir, feature } = await setup(t);
 	const legacy = join(base, "private registry");
-	await mkdir(join(legacy,"jobs","prior-job"),{recursive:true});
+	await mkdir(join(legacy, "jobs", "prior-job"), { recursive: true });
 	await mkdir(agentDir);
-	await symlink(legacy, join(agentDir,"pi-review"));
-	const {job} = await prepareJob(repo,feature,options);
-	assert.equal(await isUntrustedWorktree(job.checkout.root),true);
-	assert.deepEqual(await loadJob(job.file),job);
+	await symlink(legacy, join(agentDir, "pi-review"));
+	const { job } = await prepareJob(repo, feature, options);
+	assert.equal(await isUntrustedWorktree(job.checkout.root), true);
+	assert.deepEqual(await loadJob(job.file), job);
 });
 
 test("a fresh launcher finds the same job and trust state across directory aliases and state overrides", async (t) => {
-	const {repo, base, agentDir, feature}=await setup(t);
+	const { repo, base, agentDir, feature } = await setup(t);
 	await mkdir(agentDir);
-	const alias=join(base,"alias");
-	await symlink(agentDir,alias);
-	const {job}=await prepareJob(repo,feature,options);
-	const originalState=process.env.XDG_STATE_HOME;
+	const alias = join(base, "alias");
+	await symlink(agentDir, alias);
+	const { job } = await prepareJob(repo, feature, options);
+	const originalState = process.env.XDG_STATE_HOME;
 	try {
-		process.env.PI_CODING_AGENT_DIR=alias;
-		process.env.XDG_STATE_HOME=join(base,"not inherited");
-		assert.equal(await isUntrustedWorktree(job.checkout.root),true);
-		assert.deepEqual(await loadJob(job.file),job);
-		await mkdir(join(agentDir,"pi-review","jobs","legacy"),{recursive:true});
-		assert.equal(await isUntrustedWorktree(job.checkout.root),true);
-		assert.deepEqual(await loadJob(job.file),job);
+		process.env.PI_CODING_AGENT_DIR = alias;
+		process.env.XDG_STATE_HOME = join(base, "not inherited");
+		assert.equal(await isUntrustedWorktree(job.checkout.root), true);
+		assert.deepEqual(await loadJob(job.file), job);
+		await mkdir(join(agentDir, "pi-review", "jobs", "legacy"), { recursive: true });
+		assert.equal(await isUntrustedWorktree(job.checkout.root), true);
+		assert.deepEqual(await loadJob(job.file), job);
 	} finally {
-		if (originalState===undefined) delete process.env.XDG_STATE_HOME;
-		else process.env.XDG_STATE_HOME=originalState;
+		if (originalState === undefined) {
+			delete process.env.XDG_STATE_HOME;
+		} else {
+			process.env.XDG_STATE_HOME = originalState;
+		}
 	}
 });
 
@@ -192,8 +209,11 @@ test("simultaneous requests for one target prepare it once", async (t) => {
 	const created = results.filter((result) => result.reused === false);
 	assert.equal(created.length, 1);
 	for (const result of results) {
-		if (result.id) assert.equal(result.id, created[0].id);
-		else assert.equal(result.code, "job-preparing");
+		if (result.id) {
+			assert.equal(result.id, created[0].id);
+		} else {
+			assert.equal(result.code, "job-preparing");
+		}
 	}
 	assert.equal(linkedWorktrees(repo).length, 1);
 });
@@ -206,7 +226,10 @@ test("a batch of different targets can be prepared at the same time", async (t) 
 		commits.push(git(repo, "rev-parse", "HEAD"));
 	}
 	const jobs = await Promise.all(commits.map((ref) => prepareJob(repo, { kind: "commit", ref }, options)));
-	assert.deepEqual(jobs.map(({ job }) => git(job.checkout.root, "rev-parse", "HEAD")), commits);
+	assert.deepEqual(
+		jobs.map(({ job }) => git(job.checkout.root, "rev-parse", "HEAD")),
+		commits,
+	);
 });
 
 test("preparation recovers from a crash at every step", async (t) => {
@@ -227,7 +250,11 @@ test("preparation recovers from a crash at every step", async (t) => {
 		assert.deepEqual(await runWorker({ prepare }, { agentDir, stop }), { killed: "SIGKILL" });
 		const left = linkedWorktrees(repo);
 		const { untrusted } = await runWorker({ untrusted: left }, { agentDir });
-		assert.deepEqual(untrusted, left.map(() => true), where);
+		assert.deepEqual(
+			untrusted,
+			left.map(() => true),
+			where,
+		);
 
 		const next = await runWorker({ prepare }, { agentDir });
 
@@ -238,7 +265,9 @@ test("preparation recovers from a crash at every step", async (t) => {
 		const again = await runWorker({ prepare }, { agentDir });
 		assert.deepEqual([again.id, again.reused], [next.id, true], where);
 		// The last step but one is just before the job is marked as prepared: its worktree is complete and must be used.
-		if (stop === steps - 1) assert.deepEqual([next.reused, now], [true, left], where);
+		if (stop === steps - 1) {
+			assert.deepEqual([next.reused, now], [true, left], where);
+		}
 	};
 	for (let first = 1; first <= steps; first += 8) {
 		const stops = Array.from({ length: Math.min(8, steps - first + 1) }, (_, i) => first + i);
@@ -308,7 +337,10 @@ test("a retry of a review that left files behind gets a new worktree and keeps t
 	assert.notEqual(next.job.checkout.root, job.checkout.root);
 	assert.equal(next.job.target.head, job.target.head);
 	await verifyJob(next.job);
-	assert.deepEqual([await readFile(edited, "utf8"), await readFile(report, "utf8")], ["unfinished work\n", "coverage\n"]);
+	assert.deepEqual(
+		[await readFile(edited, "utf8"), await readFile(report, "utf8")],
+		["unfinished work\n", "coverage\n"],
+	);
 	assert.equal((await readStatus(job)).phase, "failed");
 	const again = await prepareJob(repo, feature, { ...options, retry: true });
 	assert.deepEqual([again.job.id, again.reused], [next.job.id, true]);
@@ -317,10 +349,12 @@ test("a retry of a review that left files behind gets a new worktree and keeps t
 test("a retry never resets a completed review", async (t) => {
 	const { repo, feature } = await setup(t);
 	const { job } = await prepareJob(repo, feature, options);
-	for (const phase of ["accepted", "active", "completed"]) await writeStatus(job, phase);
+	for (const phase of ["accepted", "active", "completed"]) {
+		await writeStatus(job, phase);
+	}
 	const { reused } = await prepareJob(repo, feature, { ...options, retry: true });
 	assert.deepEqual([reused, (await readStatus(job)).phase], [true, "completed"]);
-	for (const phase of ["accepted","active","failed","interrupted"]) {
+	for (const phase of ["accepted", "active", "failed", "interrupted"]) {
 		await rejectsWith(writeStatus(job, phase), "invalid-transition");
 	}
 });
@@ -453,7 +487,10 @@ test("worktrees stay inside the chosen root and never in the user's checkout", a
 	await rejectsWith(prepareJob(repo, feature, { ...options, worktreeRoot: "trees" }), "invalid-options");
 	await rejectsWith(prepareJob(repo, feature, { ...options, worktreeRoot: join(repo, "trees") }), "unsafe-location");
 	await symlink(repo, join(base, "sneaky"));
-	await rejectsWith(prepareJob(repo, feature, { ...options, worktreeRoot: join(base, "sneaky", "trees") }), "unsafe-location");
+	await rejectsWith(
+		prepareJob(repo, feature, { ...options, worktreeRoot: join(base, "sneaky", "trees") }),
+		"unsafe-location",
+	);
 	assert.equal(existsSync(join(repo, "trees")), false);
 
 	const worktreeRoot = join(base, "trees");
@@ -461,11 +498,19 @@ test("worktrees stay inside the chosen root and never in the user's checkout", a
 	await makeRepository(other);
 	const roots = [];
 	for (const ref of ["feature", "x/../../y".replaceAll("..", "-"), "ünï/código", "-".padEnd(180, "long")]) {
-		if (ref !== "feature") git(repo, "update-ref", `refs/heads/${ref}`, "feature");
-		roots.push((await prepareJob(repo, { ...feature, ref: `refs/heads/${ref}` }, { ...options, worktreeRoot, extra: ref })).job.checkout.root);
+		if (ref !== "feature") {
+			git(repo, "update-ref", `refs/heads/${ref}`, "feature");
+		}
+		roots.push(
+			(await prepareJob(repo, { ...feature, ref: `refs/heads/${ref}` }, { ...options, worktreeRoot, extra: ref })).job
+				.checkout.root,
+		);
 	}
 	roots.push((await prepareJob(other, feature, { ...options, worktreeRoot })).job.checkout.root);
-	assert.deepEqual(roots.map(dirname), roots.map(() => join(worktreeRoot, "my-repo")));
+	assert.deepEqual(
+		roots.map(dirname),
+		roots.map(() => join(worktreeRoot, "my-repo")),
+	);
 	assert.equal(new Set(roots).size, roots.length);
 });
 

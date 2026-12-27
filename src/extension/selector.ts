@@ -3,12 +3,16 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import type { Request } from "../targets/targets.mjs";
 import type { Checkpoint } from "../jobs/follow-up.mjs";
-import { type ReviewMode, words } from "./arguments.ts";
-import { Container, fuzzyFilter, Input, type SelectItem, SelectList, Spacer, Text } from "@earendil-works/pi-tui";
+import { words } from "./arguments.ts";
+import type { ReviewMode } from "./arguments.ts";
+import { Container, fuzzyFilter, Input, SelectList, Spacer, Text } from "@earendil-works/pi-tui";
+import type { SelectItem } from "@earendil-works/pi-tui";
 
-async function getLocalBranches(pi: ExtensionAPI): Promise<string[]> {
+async function getLocalBranches(pi: ExtensionAPI): Promise<Array<string>> {
 	const { stdout, code } = await pi.exec("git", ["branch", "--format=%(refname:short)"]);
-	if (code !== 0) return [];
+	if (code !== 0) {
+		return [];
+	}
 	return stdout
 		.trim()
 		.split("\n")
@@ -20,7 +24,9 @@ async function getLocalBranches(pi: ExtensionAPI): Promise<string[]> {
  */
 async function getRecentCommits(pi: ExtensionAPI, limit: number = 10): Promise<Array<{ sha: string; title: string }>> {
 	const { stdout, code } = await pi.exec("git", ["log", `--oneline`, `-n`, `${limit}`]);
-	if (code !== 0) return [];
+	if (code !== 0) {
+		return [];
+	}
 
 	return stdout
 		.trim()
@@ -60,8 +66,12 @@ async function getDefaultBranch(pi: ExtensionAPI): Promise<string> {
 
 	// Fall back to checking if main or master exists
 	const branches = await getLocalBranches(pi);
-	if (branches.includes("main")) return "main";
-	if (branches.includes("master")) return "master";
+	if (branches.includes("main")) {
+		return "main";
+	}
+	if (branches.includes("master")) {
+		return "master";
+	}
 
 	return "main"; // Default fallback
 }
@@ -79,6 +89,18 @@ const REVIEW_PRESETS = [
 const TOGGLE_CUSTOM_INSTRUCTIONS_VALUE = "toggleCustomInstructions" as const;
 type ReviewPresetValue = (typeof REVIEW_PRESETS)[number]["value"] | typeof TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
 
+/** The list hands back a plain string; every item in it comes from the presets or the toggle. */
+function presetValueOf(item: SelectItem): ReviewPresetValue {
+	if (item.value === TOGGLE_CUSTOM_INSTRUCTIONS_VALUE) {
+		return TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
+	}
+	const preset = REVIEW_PRESETS.find(({ value }) => value === item.value);
+	if (!preset) {
+		throw new Error("Unknown review preset: " + item.value);
+	}
+	return preset.value;
+}
+
 /**
  * Ask how to review a chosen target. Asks nothing when there is only one way.
  *
@@ -88,15 +110,19 @@ type ReviewPresetValue = (typeof REVIEW_PRESETS)[number]["value"] | typeof TOGGL
 export async function chooseMode(
 	ctx: ExtensionContext,
 	request: Request,
-	checkpoints: readonly Checkpoint[],
+	checkpoints: ReadonlyArray<Checkpoint>,
 ): Promise<ReviewMode | undefined> {
 	if (request.kind === "issue") {
 		const reproduce = "Also propose reproduction runs in Docker (you approve each one)";
 		const choice = await ctx.ui.select("How should Pi investigate this issue?", ["Use Pi's normal tools", reproduce]);
-		if (choice === undefined) return undefined;
+		if (choice === undefined) {
+			return undefined;
+		}
 		return choice === reproduce ? { reproduce: true } : {};
 	}
-	if (request.kind !== "pr" || checkpoints.length === 0) return {};
+	if (request.kind !== "pr" || checkpoints.length === 0) {
+		return {};
+	}
 
 	const full = "The whole PR, in a new review";
 	const followUp = "Follow up: check earlier findings and new changes";
@@ -108,15 +134,21 @@ export async function chooseMode(
 		...(checkpoints.every(isPartial) ? [] : [followUp]),
 		since,
 	]);
-	if (choice === undefined) return undefined;
-	if (choice === full) return { full: true };
-	if (choice === followUp) return { followUp: true };
+	if (choice === undefined) {
+		return undefined;
+	}
+	if (choice === full) {
+		return { full: true };
+	}
+	if (choice === followUp) {
+		return { followUp: true };
+	}
 
 	const commits = [...new Set(checkpoints.map(({ head }) => head))].map((head) => {
 		const reviews = checkpoints.filter((checkpoint) => checkpoint.head === head);
 		const [{ at, model }] = reviews;
 		const facts = [head.slice(0, 12), "reviewed " + at.slice(0, 10), model, reviews.every(isPartial) && "changes only"];
-		return { head, label: facts.filter(Boolean).join(" · ").replace(/\p{C}/gu, " ") };
+		return { head, label: facts.filter(Boolean).join(" · ").replaceAll(/\p{C}/gu, " ") };
 	});
 	const label = await ctx.ui.select(
 		"Review the changes since:",
@@ -164,7 +196,7 @@ export async function selectTarget(
 	async function showReviewSelector(ctx: ExtensionContext): Promise<Request | null> {
 		// Determine smart default (but keep the list order stable)
 		const smartDefault = await getSmartDefault();
-		const presetItems: SelectItem[] = REVIEW_PRESETS.map((preset) => ({
+		const presetItems: Array<SelectItem> = REVIEW_PRESETS.map((preset) => ({
 			value: preset.value,
 			label: preset.label,
 			description: preset.description,
@@ -178,7 +210,7 @@ export async function selectTarget(
 			const customInstructionsDescription = reviewCustomInstructions
 				? "(currently set)"
 				: "(applies to all review modes)";
-			const items: SelectItem[] = [
+			const items: Array<SelectItem> = [
 				...presetItems,
 				{
 					value: TOGGLE_CUSTOM_INSTRUCTIONS_VALUE,
@@ -205,7 +237,7 @@ export async function selectTarget(
 					selectList.setSelectedIndex(smartDefaultIndex);
 				}
 
-				selectList.onSelect = (item) => done(item.value as ReviewPresetValue);
+				selectList.onSelect = (item) => done(presetValueOf(item));
 				selectList.onCancel = () => done(null);
 
 				container.addChild(selectList);
@@ -226,7 +258,9 @@ export async function selectTarget(
 				};
 			});
 
-			if (!result) return null;
+			if (!result) {
+				return null;
+			}
 
 			if (result === TOGGLE_CUSTOM_INSTRUCTIONS_VALUE) {
 				if (reviewCustomInstructions) {
@@ -257,19 +291,25 @@ export async function selectTarget(
 
 				case "baseBranch": {
 					const target = await showBranchSelector(ctx);
-					if (target) return target;
+					if (target) {
+						return target;
+					}
 					break;
 				}
 
 				case "commit": {
 					const target = await showCommitSelector(ctx);
-					if (target) return target;
+					if (target) {
+						return target;
+					}
 					break;
 				}
 
 				case "folder": {
 					const target = await showFolderInput(ctx);
-					if (target) return target;
+					if (target) {
+						return target;
+					}
 					break;
 				}
 
@@ -277,7 +317,9 @@ export async function selectTarget(
 				case "pullRequest": {
 					const kind = result === "issue" ? "issue" : "pr";
 					const ref = await ctx.ui.input(kind === "issue" ? "GitHub issue number or URL" : "GitHub PR number or URL");
-					if (ref?.trim()) return { kind, ref: ref.trim() };
+					if (ref?.trim()) {
+						return { kind, ref: ref.trim() };
+					}
 					break;
 				}
 
@@ -308,12 +350,16 @@ export async function selectTarget(
 
 		// Sort branches with default branch first
 		const sortedBranches = candidateBranches.sort((a, b) => {
-			if (a === defaultBranch) return -1;
-			if (b === defaultBranch) return 1;
+			if (a === defaultBranch) {
+				return -1;
+			}
+			if (b === defaultBranch) {
+				return 1;
+			}
 			return a.localeCompare(b);
 		});
 
-		const items: SelectItem[] = sortedBranches.map((branch) => ({
+		const items: Array<SelectItem> = sortedBranches.map((branch) => ({
 			value: branch,
 			label: branch,
 			description: branch === defaultBranch ? "(default)" : "",
@@ -397,7 +443,9 @@ export async function selectTarget(
 			};
 		});
 
-		if (!result) return null;
+		if (!result) {
+			return null;
+		}
 		return { kind: "branch", ref: "HEAD", base: result };
 	}
 
@@ -412,7 +460,7 @@ export async function selectTarget(
 			return null;
 		}
 
-		const items: SelectItem[] = commits.map((commit) => ({
+		const items: Array<SelectItem> = commits.map((commit) => ({
 			value: commit.sha,
 			label: `${commit.sha.slice(0, 7)} ${commit.title}`,
 			description: "",
@@ -503,7 +551,9 @@ export async function selectTarget(
 			};
 		});
 
-		if (!result) return null;
+		if (!result) {
+			return null;
+		}
 		return { kind: "commit", ref: result.sha };
 	}
 

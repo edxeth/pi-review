@@ -70,10 +70,15 @@ export async function fakeDocker(t, control = {}) {
 	chmodSync(executable, 0o755);
 	const socket = path.join(home, "s");
 	const server = net.createServer();
-	await new Promise((resolve) => server.listen(socket, () => resolve(undefined)));
+	await new Promise((resolve) => {
+		server.listen(socket, () => resolve(undefined));
+	});
 	t.after(() => server.close());
 	const set = (value) =>
-		writeFileSync(path.join(home, "control.json"), JSON.stringify({ images: [{ id: imageId, name: "fixture:1" }], ...value }));
+		writeFileSync(
+			path.join(home, "control.json"),
+			JSON.stringify({ images: [{ id: imageId, name: "fixture:1" }], ...value }),
+		);
 	set(control);
 	const log = path.join(home, "calls.jsonl");
 	return {
@@ -82,7 +87,10 @@ export async function fakeDocker(t, control = {}) {
 		// A test can read while a call is being written: only a line with its line break is complete.
 		calls: () =>
 			existsSync(log)
-				? readFileSync(log, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line))
+				? readFileSync(log, "utf8")
+						.split("\n")
+						.slice(0, -1)
+						.map((line) => JSON.parse(line))
 				: [],
 		containers: () => readdirSync(path.join(home, "containers")),
 	};

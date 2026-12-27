@@ -1,7 +1,16 @@
 import { mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createExclusive } from "./journal.mjs";
-import { defaultWorktreeRoot, digest, findState, registries, isLocalKind, JobError, statOf, worktreeNames } from "./state.mjs";
+import {
+	defaultWorktreeRoot,
+	digest,
+	findState,
+	registries,
+	isLocalKind,
+	JobError,
+	statOf,
+	worktreeNames,
+} from "./state.mjs";
 import { assertSafeCheckout, git, identify, isClean, snapshot } from "../targets/targets.mjs";
 
 /** Canonical path, also for a path whose last parts do not exist yet. */
@@ -9,7 +18,9 @@ async function canonical(path) {
 	try {
 		return await realpath(path);
 	} catch (error) {
-		if (error.code !== "ENOENT") throw error;
+		if (error.code !== "ENOENT") {
+			throw error;
+		}
 		return join(await canonical(dirname(path)), basename(path));
 	}
 }
@@ -21,14 +32,16 @@ function isInside(parent, path) {
 
 /** Refuse a directory whose files would show up as changes in the user's checkout. */
 export async function assertOutside(origin, directory, what) {
-	if (!isInside(origin.root, directory)) return;
+	if (!isInside(origin.root, directory)) {
+		return;
+	}
 	try {
 		await git(origin.root, ["check-ignore", "-q", "--", `${directory}/`]);
-	} catch (cause) {
+	} catch (error) {
 		throw new JobError(
 			"unsafe-location",
 			`The ${what} ${directory} is inside the repository ${origin.root}; choose one outside it or ignore it in Git`,
-			{ cause },
+			{ cause: error },
 		);
 	}
 }
@@ -37,9 +50,9 @@ function slug(text, length) {
 	return (
 		text
 			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "-")
+			.replaceAll(/[^a-z0-9]+/g, "-")
 			.slice(0, length)
-			.replace(/^-|-$/g, "") || "x"
+			.replaceAll(/^-|-$/g, "") || "x"
 	);
 }
 
@@ -47,6 +60,15 @@ function slug(text, length) {
 export function repositoryName(commonDir) {
 	const name = basename(commonDir);
 	return name === ".git" ? basename(dirname(commonDir)) : name.replace(/\.git$/, "");
+}
+
+/** Whether neither a file nor a branch has this name yet. */
+async function isUnused(origin, root, branch) {
+	if ((await statOf(root)) !== undefined) {
+		return false;
+	}
+	// Also matches branches below this name, which Git cannot keep beside it.
+	return !(await git(origin.root, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${branch}`]));
 }
 
 /**
@@ -63,7 +85,9 @@ export async function planWorktree(state, origin, target, id, worktreeRoot) {
 	const directory = await canonical(join(worktreeRoot ?? defaultWorktreeRoot(), repository));
 	await assertOutside(origin, directory, "worktree directory");
 	await assertSafeCheckout(origin.root, target.head);
-	for (const path of [directory, worktreeNames()]) await mkdir(path, { recursive: true, mode: 0o700 });
+	for (const path of [directory, worktreeNames()]) {
+		await mkdir(path, { recursive: true, mode: 0o700 });
+	}
 
 	const what = target.number ?? (target.kind === "commit" ? target.head.slice(0, 12) : (target.source ?? ""));
 	const base = slug(`${target.kind}-${what}`, 40);
@@ -71,10 +95,12 @@ export async function planWorktree(state, origin, target, id, worktreeRoot) {
 		const name = count === 1 ? base : `${base}-${count}`;
 		const root = join(directory, name);
 		const branch = `review-${name}`;
-		if ((await statOf(root)) !== undefined) continue;
-		// Also matches branches below this name, which Git cannot keep beside it.
-		if (await git(origin.root, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${branch}`])) continue;
-		if (!(await createExclusive(worktreeNames(), `${digest(root)}.json`, { jobId: id, path: root }))) continue;
+		if (!(await isUnused(origin, root, branch))) {
+			continue;
+		}
+		if (!(await createExclusive(worktreeNames(), `${digest(root)}.json`, { jobId: id, path: root }))) {
+			continue;
+		}
 		await register(state, id, root);
 		return { root, commonDir: origin.commonDir, head: target.head, branch };
 	}
@@ -101,14 +127,20 @@ async function register(state, jobId, path) {
 
 /** Drop the refs that `resolveTarget` pinned for a job that is not going to exist. */
 export async function releasePins(origin, jobId) {
-	const refs = await git(origin.root, ["for-each-ref", "--format=%(refname) %(objectname)", `refs/pi-review/${jobId}/`]);
+	const refs = await git(origin.root, [
+		"for-each-ref",
+		"--format=%(refname) %(objectname)",
+		`refs/pi-review/${jobId}/`,
+	]);
 	for (const line of refs.split("\n").filter(Boolean)) {
 		const [ref, oid] = line.split(" ");
 		try {
 			await git(origin.root, ["update-ref", "-d", ref, oid]);
 		} catch (error) {
 			// A leftover private ref does no harm, and another Git process may hold the lock for it now.
-			if (error.code !== "GIT_FAILED") throw error;
+			if (error.code !== "GIT_FAILED") {
+				throw error;
+			}
 		}
 	}
 }
@@ -116,7 +148,9 @@ export async function releasePins(origin, jobId) {
 /** Git's private directory of a linked worktree. It keeps its name when the worktree is moved or copied. */
 async function linkedGitDir(directory) {
 	const file = join(directory, ".git");
-	if (!(await statOf(file))?.isFile()) return undefined;
+	if (!(await statOf(file))?.isFile()) {
+		return undefined;
+	}
 	const [, target] = (await readFile(file, "utf8")).match(/^gitdir: (.+)/) ?? [];
 	return target && canonical(resolve(directory, target));
 }
@@ -128,8 +162,8 @@ export async function createWorktree(job) {
 		// Quiet: when this process is killed, Git can still finish. Its message would fail on the closed pipe, and Git
 		// would then remove the worktree again, perhaps after another process has found it complete.
 		await git(job.origin.root, ["worktree", "add", "--quiet", "--no-track", "-b", branch, "--", root, head]);
-	} catch (cause) {
-		throw new JobError("worktree-failed", `Git could not create the worktree ${root}`, { jobId: job.id, cause });
+	} catch (error) {
+		throw new JobError("worktree-failed", `Git could not create the worktree ${root}`, { jobId: job.id, cause: error });
 	}
 }
 
@@ -141,17 +175,27 @@ export async function registerGitDir(state, job) {
 /** See jobs.d.mts. */
 export async function isUntrustedWorktree(cwd) {
 	const states = await registries();
-	if (!states.length) return false;
+	if (!states.length) {
+		return false;
+	}
 	const isRegistered = async (path) => {
-		if (!path) return false;
+		if (!path) {
+			return false;
+		}
 		for (const state of states) {
-			if (await statOf(registration(state, path))) return true;
+			if (await statOf(registration(state, path))) {
+				return true;
+			}
 		}
 		return false;
 	};
 	for (let directory = await canonical(resolve(cwd)); ; directory = dirname(directory)) {
-		if ((await isRegistered(directory)) || (await isRegistered(await linkedGitDir(directory)))) return true;
-		if (directory === dirname(directory)) return false;
+		if ((await isRegistered(directory)) || (await isRegistered(await linkedGitDir(directory)))) {
+			return true;
+		}
+		if (directory === dirname(directory)) {
+			return false;
+		}
 	}
 }
 
@@ -161,7 +205,9 @@ export async function verifyPlacement(job, { resume = false } = {}) {
 	const fail = (code, message) => {
 		throw new JobError(code, message, { jobId: job.id });
 	};
-	if (!(await statOf(root))?.isDirectory()) fail("checkout-missing", `The checkout ${root} is gone`);
+	if (!(await statOf(root))?.isDirectory()) {
+		fail("checkout-missing", `The checkout ${root} is gone`);
+	}
 	if (hasOwnWorktree(job)) {
 		// Line format: "worktree <path>". A path with a line break never matches, which refuses it.
 		const worktrees = (await git(job.origin.commonDir, ["worktree", "list", "--porcelain"])).split("\n");
@@ -187,7 +233,9 @@ export async function assertPristine(job) {
 
 /** See jobs.d.mts. */
 export async function verifyJob(job, options) {
-	if ((await findState(job.id)) === undefined) throw new JobError("job-not-found", "There are no prepared review jobs");
+	if ((await findState(job.id)) === undefined) {
+		throw new JobError("job-not-found", "There are no prepared review jobs");
+	}
 	await verifyPlacement(job, options);
 	if ((await snapshot(job.checkout.root)) !== job.snapshot) {
 		throw new JobError("checkout-changed", `Files in ${job.checkout.root} changed after the review was prepared`, {

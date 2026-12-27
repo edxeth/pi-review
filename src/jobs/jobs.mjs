@@ -53,7 +53,9 @@ export async function verifyJob(job, options) {
 	} catch (error) {
 		// An open conversation already has the earlier report, so losing the original does not close it. A launch or retry
 		// still needs it, and every check of the checkout below still applies.
-		if (!options?.resume || error?.code !== "follow-up-unavailable") throw error;
+		if (!options?.resume || error?.code !== "follow-up-unavailable") {
+			throw error;
+		}
 	}
 	await verifyCheckout(job, options);
 }
@@ -64,18 +66,32 @@ function checkOptions(kind, { instructions, extra, followUp, since, full, reprod
 		throw new JobError("invalid-options", message);
 	};
 	for (const [name, value] of Object.entries({ instructions, extra, since })) {
-		if (value !== undefined && typeof value !== "string") refuse(`The option ${name} must be text`);
+		if (value !== undefined && typeof value !== "string") {
+			refuse(`The option ${name} must be text`);
+		}
 	}
 	for (const [name, value] of Object.entries({ followUp, full, reproduce })) {
-		if (value !== undefined && typeof value !== "boolean") refuse(`The option ${name} must be true or false`);
+		if (value !== undefined && typeof value !== "boolean") {
+			refuse(`The option ${name} must be true or false`);
+		}
 	}
-	if (instructions !== undefined && extra !== undefined) refuse("Give either instructions or its older name extra, not both");
+	if (instructions !== undefined && extra !== undefined) {
+		refuse("Give either instructions or its older name extra, not both");
+	}
 	// An empty revision must not turn into a review of the whole pull request.
-	if (since === "") refuse("The option since needs a commit");
+	if (since === "") {
+		refuse("The option since needs a commit");
+	}
 	const scopes = [followUp, since !== undefined, full].filter(Boolean).length;
-	if (scopes > 1) refuse("Choose only one of followUp, since and full");
-	if (scopes > 0 && kind !== "pr") refuse("followUp, since and full apply to pull requests only");
-	if (reproduce && kind !== "issue") refuse("reproduce applies to issues only");
+	if (scopes > 1) {
+		refuse("Choose only one of followUp, since and full");
+	}
+	if (scopes > 0 && kind !== "pr") {
+		refuse("followUp, since and full apply to pull requests only");
+	}
+	if (reproduce && kind !== "issue") {
+		refuse("reproduce applies to issues only");
+	}
 }
 
 /** Refuse to go on beside a process that prepares, or may still prepare, the same review. */
@@ -100,8 +116,12 @@ async function reserve(state, key) {
 		for (;;) {
 			const bound = await readLast(key);
 			const last = bound && (await lastStatus(state, bound.record.jobId));
-			if (last && PREPARING.has(last.record.phase)) await assertPreparerGone(bound.record.jobId, last.record);
-			if (await append(key, bound?.seq ?? 0, { jobId: id })) return id;
+			if (last && PREPARING.has(last.record.phase)) {
+				await assertPreparerGone(bound.record.jobId, last.record);
+			}
+			if (await append(key, bound?.seq ?? 0, { jobId: id })) {
+				return id;
+			}
 		}
 	} catch (error) {
 		await discardJob(state, id);
@@ -115,13 +135,19 @@ async function finish(state, draft) {
 	const seen = await snapshot(draft.checkout.root);
 	await assertPristine(draft);
 	if (!hasOwnWorktree(draft) && seen !== draft.target.snapshot) {
-		throw new JobError("checkout-changed", `Files in ${draft.checkout.root} changed during preparation`, { jobId: draft.id });
+		throw new JobError("checkout-changed", `Files in ${draft.checkout.root} changed during preparation`, {
+			jobId: draft.id,
+		});
 	}
-	if (hasOwnWorktree(draft)) await registerGitDir(state, draft);
+	if (hasOwnWorktree(draft)) {
+		await registerGitDir(state, draft);
+	}
 	const job = await commitJob(state, { ...draft, snapshot: seen });
 	const last = await lastStatus(state, job.id);
 	// Two recovering processes can both get here; the job is prepared once.
-	if (last.record.phase === "fetched") await advance(state, job.id, last, "prepared");
+	if (last.record.phase === "fetched") {
+		await advance(state, job.id, last, "prepared");
+	}
 	return job;
 }
 
@@ -144,29 +170,40 @@ async function reopen(state, job, last) {
 	};
 	if (RUNNING.has(phase)) {
 		const process = await processState(owner ?? writer);
-		if (process === "alive") refuse("job-active", "its process still runs");
-		if (process === "unknown") refuse("job-owner-unknown", "its process cannot be checked from here");
+		if (process === "alive") {
+			refuse("job-active", "its process still runs");
+		}
+		if (process === "unknown") {
+			refuse("job-owner-unknown", "its process cannot be checked from here");
+		}
 	}
 	await verifyJob(job);
-	if (!(await advance(state, job.id, last, "prepared"))) refuse("job-active", "another process has just changed it");
+	if (!(await advance(state, job.id, last, "prepared"))) {
+		refuse("job-active", "another process has just changed it");
+	}
 }
 
 /** Retry a specific unfinished job without resolving against a different checkout or branch. */
 export async function retryJob(job) {
 	const state = await requireState(job.id);
 	const last = await lastStatus(state, job.id);
-	if (!last || !["launched", "accepted", "active", "waiting", "failed", "cancelled", "interrupted"].includes(last.record.phase)) {
-		throw new JobError("invalid-transition", "Only an unfinished attempt can be retried", {jobId: job.id});
+	if (
+		!last ||
+		!["launched", "accepted", "active", "waiting", "failed", "cancelled", "interrupted"].includes(last.record.phase)
+	) {
+		throw new JobError("invalid-transition", "Only an unfinished attempt can be retried", { jobId: job.id });
 	}
 	try {
 		await reopen(state, job, last);
-	} catch (cause) {
+	} catch (error) {
 		// This job is bound to its checkout, so only a new job can start over beside the files that were left there.
-		if (cause?.code !== "checkout-changed") throw cause;
+		if (error?.code !== "checkout-changed") {
+			throw error;
+		}
 		throw new JobError(
 			"checkout-changed",
-			`${cause.message}. Review the same target again with --retry instead of resuming this job: that keeps these files and starts over`,
-			{ jobId: job.id, cause },
+			`${error.message}. Review the same target again with --retry instead of resuming this job: that keeps these files and starts over`,
+			{ jobId: job.id, cause: error },
 		);
 	}
 }
@@ -174,23 +211,33 @@ export async function retryJob(job) {
 /** The job to hand out again instead of a new one, or undefined when a new one is due. */
 async function reuse(state, id, { retry, another }) {
 	const last = await lastStatus(state, id);
-	if (last === undefined) return undefined;
+	if (last === undefined) {
+		return undefined;
+	}
 	const { phase } = last.record;
 	if (PREPARING.has(phase)) {
 		await assertPreparerGone(id, last.record);
 		return recover(state, id, last);
 	}
 	// It failed or was given up before it had a checkout to continue with.
-	if ((await statOf(pathsOf(state, id).file)) === undefined) return undefined;
+	if ((await statOf(pathsOf(state, id).file)) === undefined) {
+		return undefined;
+	}
 	const job = await readJob(state, id);
 	const wantsAnother = another && !retry;
-	if (wantsAnother && phase !== "prepared") return undefined;
-	if (!RUNNING.has(phase) && (await statOf(job.checkout.root)) === undefined) return undefined;
+	if (wantsAnother && phase !== "prepared") {
+		return undefined;
+	}
+	if (!RUNNING.has(phase) && (await statOf(job.checkout.root)) === undefined) {
+		return undefined;
+	}
 	if (phase === "prepared") {
 		try {
 			await verifyJob(job);
 		} catch (error) {
-			if (wantsAnother && error instanceof JobError) return undefined;
+			if (wantsAnother && error instanceof JobError) {
+				return undefined;
+			}
 			throw error;
 		}
 	} else if (retry && phase !== "completed") {
@@ -198,7 +245,9 @@ async function reuse(state, id, { retry, another }) {
 			await reopen(state, job, last);
 		} catch (error) {
 			// A review may run tests, which can leave files. They stay in the old worktree; the retry gets a new one.
-			if (error?.code !== "checkout-changed" || !hasOwnWorktree(job)) throw error;
+			if (error?.code !== "checkout-changed" || !hasOwnWorktree(job)) {
+				throw error;
+			}
 			return undefined;
 		}
 	}
@@ -248,7 +297,9 @@ function targetKeyOf(origin, target, variant, followUp) {
 export async function prepareJob(cwd, request, options) {
 	const { selection, instructions, extra, worktreeRoot, secondOpinion = false, retry = false } = options;
 	const { followUp: wantsFollowUp, since, full, reproduce } = options;
-	if (!isKind(request?.kind)) throw new JobError("invalid-request", "The review request has no known target kind");
+	if (!isKind(request?.kind)) {
+		throw new JobError("invalid-request", "The review request has no known target kind");
+	}
 	checkOptions(request.kind, options);
 	const variant = variantOf(options);
 	const state = await openState();
@@ -277,10 +328,14 @@ export async function prepareJob(cwd, request, options) {
 		const followUp =
 			request.kind === "pr" ? await resolveFollowUp(cwd, target, { followUp: wantsFollowUp, since, full }) : undefined;
 		if ((wantsFollowUp || since !== undefined) && followUp === undefined) {
-			throw new JobError("invalid-options", "The requested changes could not be determined; use a full review", { jobId: id });
+			throw new JobError("invalid-options", "The requested changes could not be determined; use a full review", {
+				jobId: id,
+			});
 		}
 		const { file, sessionDir } = pathsOf(state, id);
-		if (!local) planned = await planWorktree(state, origin, target, id, worktreeRoot);
+		if (!local) {
+			planned = await planWorktree(state, origin, target, id, worktreeRoot);
+		}
 		const checkout = planned ?? origin;
 		const draft = {
 			schema: 1,
@@ -308,23 +363,33 @@ export async function prepareJob(cwd, request, options) {
 		for (;;) {
 			const bound = await readLast(targetKey);
 			const existing = bound && (await reuse(state, bound.record.jobId, { retry, another }));
-			if (existing) return { job: existing, launch: await launchFor(existing), reused: true };
+			if (existing) {
+				return { job: existing, launch: await launchFor(existing), reused: true };
+			}
 			claimed = await append(targetKey, bound?.seq ?? 0, { jobId: id });
-			if (claimed) break;
+			if (claimed) {
+				break;
+			}
 		}
 
-		if (!local) await createWorktree(draft);
+		if (!local) {
+			await createWorktree(draft);
+		}
 		const job = await finish(state, draft);
 		return { job, launch: await launchFor(job), reused: false };
 	} catch (error) {
 		const last = claimed && (await lastStatus(state, id));
-		if (last && PREPARING.has(last.record.phase)) await advance(state, id, last, "failed", { code: codeOf(error) });
+		if (last && PREPARING.has(last.record.phase)) {
+			await advance(state, id, last, "failed", { code: codeOf(error) });
+		}
 		throw error;
 	} finally {
 		// Without the claim this job has no checkout and nobody was told about it: another job is used, or none.
 		if (!claimed) {
 			await discardJob(state, id);
-			if (planned) await releaseWorktree(state, planned);
+			if (planned) {
+				await releaseWorktree(state, planned);
+			}
 			await releasePins(origin, id);
 		}
 	}
@@ -340,7 +405,7 @@ function titleOf({ origin, target }) {
 		folder: () => `Folder ${(target.paths ?? []).join(", ")}`,
 	};
 	// Terminals show this text: no control or invisible formatting characters.
-	const title = `${names[target.kind]()} · ${repositoryName(origin.commonDir)}`.replace(/\p{C}/gu, "");
+	const title = `${names[target.kind]()} · ${repositoryName(origin.commonDir)}`.replaceAll(/\p{C}/gu, "");
 	return Array.from(title).slice(0, 80).join("");
 }
 

@@ -27,8 +27,15 @@ async function tracker() {
 		sh(server, "checkout", "-q", "main");
 		sh(server, "update-ref", "refs/pull/7/head", head);
 		github.routes.set(api + "/pulls/7", {
-			number: 7, title: "Add topic", body: "Why", state: "open", merged: false, draft: false, html_url: url + "/pull/7",
-			head: { sha: head, ref: "topic", label: "acme:topic" }, base: { sha: base, ref: "main" },
+			number: 7,
+			title: "Add topic",
+			body: "Why",
+			state: "open",
+			merged: false,
+			draft: false,
+			html_url: url + "/pull/7",
+			head: { sha: head, ref: "topic", label: "acme:topic" },
+			base: { sha: base, ref: "main" },
 		});
 		return head;
 	};
@@ -36,8 +43,15 @@ async function tracker() {
 	github.routes.set(api, { full_name: "acme/scoped", default_branch: "main", fork: false });
 	github.routes.set(api + "/issues/7", { number: 7, pull_request: {} });
 	github.routes.set(api + "/issues/42", {
-		number: 42, title: "Crash", body: "It fails", state: "open", comments: 0, html_url: url + "/issues/42",
-		user: { login: "ann" }, author_association: "NONE", created_at: "2026-01-02T03:04:05Z",
+		number: 42,
+		title: "Crash",
+		body: "It fails",
+		state: "open",
+		comments: 0,
+		html_url: url + "/issues/42",
+		user: { login: "ann" },
+		author_association: "NONE",
+		created_at: "2026-01-02T03:04:05Z",
 	});
 	github.routes.set(api + "/issues/42/timeline?per_page=100", { pages: [[]] });
 	const cwd = newPath("clone");
@@ -247,7 +261,9 @@ test(
 		);
 		const compact = await run("settings", "--compact");
 		assert.equal(compact.settings.profiles.strict.description, "Errors first");
-		for (const text of [...seen, history.stdout, compact.stdout]) assert.doesNotMatch(text, /SECRET/);
+		for (const text of [...seen, history.stdout, compact.stdout]) {
+			assert.doesNotMatch(text, /SECRET/);
+		}
 		assert.match((await run("settings", "--json")).stdout, /SECRET focus/, "full settings stay complete");
 	},
 );

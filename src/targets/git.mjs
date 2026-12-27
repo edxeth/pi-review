@@ -14,9 +14,28 @@ const DROPPED_ENV =
 
 // Commands that run no hook as they are used here. All others get every configured hook disabled.
 const HOOK_FREE = new Set([
-	"cat-file", "check-attr", "check-ignore", "check-ref-format", "config", "diff", "diff-files", "diff-index", "diff-tree",
-	"for-each-ref", "hash-object", "log", "ls-files", "ls-remote", "ls-tree", "merge-base", "remote", "rev-list",
-	"rev-parse", "show", "show-ref", "status",
+	"cat-file",
+	"check-attr",
+	"check-ignore",
+	"check-ref-format",
+	"config",
+	"diff",
+	"diff-files",
+	"diff-index",
+	"diff-tree",
+	"for-each-ref",
+	"hash-object",
+	"log",
+	"ls-files",
+	"ls-remote",
+	"ls-tree",
+	"merge-base",
+	"remote",
+	"rev-list",
+	"rev-parse",
+	"show",
+	"show-ref",
+	"status",
 ]);
 const DIFF_COMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "log", "show"]);
 
@@ -24,7 +43,11 @@ const DIFF_COMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", 
 function gitEnv(overrides, { lazyFetch }) {
 	/** @type {NodeJS.ProcessEnv} */
 	const env = {};
-	for (const [key, value] of Object.entries(process.env)) if (!DROPPED_ENV.test(key)) env[key] = value;
+	for (const [key, value] of Object.entries(process.env)) {
+		if (!DROPPED_ENV.test(key)) {
+			env[key] = value;
+		}
+	}
 	const inherited = Number(env.GIT_CONFIG_COUNT ?? 0);
 	if (!Number.isSafeInteger(inherited) || inherited < 0) {
 		throw new TargetError("INVALID_ENVIRONMENT", "GIT_CONFIG_COUNT is not a number.");
@@ -46,7 +69,7 @@ function gitEnv(overrides, { lazyFetch }) {
 		GIT_NO_REPLACE_OBJECTS: "1",
 		GIT_PAGER: "cat",
 		LC_ALL: "C",
-		...(lazyFetch ? {} : { GIT_NO_LAZY_FETCH: "1" }),
+		...(lazyFetch ? null : { GIT_NO_LAZY_FETCH: "1" }),
 	};
 }
 
@@ -66,16 +89,20 @@ const SAFE_CONFIG = [
 /** Git 2.54 and newer also run hooks defined as hook.<name>.command, which core.hooksPath does not stop. */
 async function configuredHookOverrides(cwd) {
 	const names = new Set();
-	for (const key of await configKeys(cwd, "^hook\\.")) {
+	for (const key of await configKeys(cwd, String.raw`^hook\.`)) {
 		const name = key.slice("hook.".length, key.lastIndexOf("."));
-		if (key.lastIndexOf(".") > "hook.".length) names.add(name);
+		if (key.lastIndexOf(".") > "hook.".length) {
+			names.add(name);
+		}
 	}
 	return [...names].map((name) => /** @type {const} */ ([`hook.${name}.enabled`, "false"]));
 }
 
 async function configKeys(cwd, pattern) {
 	const result = await tryGit(cwd, ["config", "-z", "--name-only", "--get-regexp", pattern]);
-	if (result.exitCode > 1) throw gitFailure(["config"], result);
+	if (result.exitCode > 1) {
+		throw gitFailure(["config"], result);
+	}
 	return splitNul(result.stdout);
 }
 
@@ -137,7 +164,9 @@ function gitFailure(args, { exitCode, stderr }) {
 /** Run Git, require success, and return raw standard output. */
 export async function gitRaw(cwd, args, options) {
 	const result = await tryGit(cwd, args, options);
-	if (result.exitCode !== 0) throw gitFailure(args, result);
+	if (result.exitCode !== 0) {
+		throw gitFailure(args, result);
+	}
 	return result.stdout;
 }
 
@@ -147,21 +176,27 @@ const gitLine = async (cwd, args, options) => withoutFinalNewline(await gitRaw(c
 /** Implements the exported `git`; see targets.d.mts. */
 export async function git(cwd, args) {
 	const result = await tryGit(cwd, args, { lazyFetch: true });
-	if (result.exitCode !== 0) throw gitFailure(args,result);
+	if (result.exitCode !== 0) {
+		throw gitFailure(args, result);
+	}
 	return result.stdout.toString("utf8").replace(/[\r\n]+$/, "");
 }
 
 /** Split NUL-terminated output. Decode with "latin1" to keep path bytes intact. */
 export function splitNul(buffer, encoding = "utf8") {
 	const records = buffer.toString(encoding).split("\0");
-	if (records.at(-1) === "") records.pop();
+	if (records.at(-1) === "") {
+		records.pop();
+	}
 	return records;
 }
 
 async function toplevel(cwd) {
 	const root = await gitLine(cwd, ["rev-parse", "--show-toplevel"]).catch((error) => {
 		// Also the answer in a bare repository or inside .git, where there is no checkout to review.
-		if (error.code !== "GIT_FAILED") throw error;
+		if (error.code !== "GIT_FAILED") {
+			throw error;
+		}
 		throw new TargetError("NOT_A_CHECKOUT", "This directory is not inside a Git working tree.");
 	});
 	return realpath(root);
@@ -173,7 +208,9 @@ async function commonDirectory(cwd) {
 
 async function currentRef(cwd) {
 	const result = await tryGit(cwd, ["symbolic-ref", "--quiet", "HEAD"]);
-	if (result.exitCode > 1) throw gitFailure(["symbolic-ref"], result);
+	if (result.exitCode > 1) {
+		throw gitFailure(["symbolic-ref"], result);
+	}
 	return result.exitCode === 0 ? withoutFinalNewline(result.stdout) : null;
 }
 
@@ -189,7 +226,9 @@ export const hasCommit = async (cwd, oid) => (await commitId(cwd, oid)) !== null
 export async function identify(cwd) {
 	const root = await toplevel(cwd);
 	const [commonDir, head, ref] = await Promise.all([commonDirectory(root), commitId(root, "HEAD"), currentRef(root)]);
-	if (!head) throw new TargetError("NO_COMMITS", "This repository has no commit yet.");
+	if (!head) {
+		throw new TargetError("NO_COMMITS", "This repository has no commit yet.");
+	}
 	return { root, commonDir, head, branch: ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null };
 }
 
@@ -201,13 +240,13 @@ export async function identify(cwd) {
  * @returns {Promise<{oid: string, ref?: string}>} The commit, and the full ref name when the name denotes a ref.
  */
 export async function resolveRevision(cwd, name) {
-	if (typeof name !== "string" || !name || /^[-^:]|[\0-\x1f\x7f]|\.\./.test(name)) {
+	if (typeof name !== "string" || !name || /^[-^:]|[\0-\u001f\u007f]|\.\./.test(name)) {
 		throw new TargetError("INVALID_REF", "Enter one branch, tag or commit.");
 	}
 	if (name === "HEAD" || name === "@") {
 		const { head } = await identify(cwd);
 		const ref = await currentRef(cwd);
-		return { oid: head, ...(ref ? { ref } : {}) };
+		return { oid: head, ...(ref ? { ref } : null) };
 	}
 
 	const candidates = name.startsWith("refs/")
@@ -217,12 +256,18 @@ export async function resolveRevision(cwd, name) {
 	const matches = [];
 	for (const ref of candidates.filter((candidate) => existing.has(candidate))) {
 		const oid = await commitId(cwd, ref);
-		if (oid) matches.push({ oid, ref });
+		if (oid) {
+			matches.push({ oid, ref });
+		}
 	}
 	const meanings = new Set(matches.map(({ oid }) => oid));
 	if (matches.length > 0 && /^[0-9a-f]{4,64}$/i.test(name)) {
 		const objects = (await gitLine(cwd, ["rev-parse", `--disambiguate=${name}`])).split("\n").filter(Boolean);
-		for (const object of objects) if ((await commitId(cwd, object)) === object) meanings.add(object);
+		for (const object of objects) {
+			if ((await commitId(cwd, object)) === object) {
+				meanings.add(object);
+			}
+		}
 	}
 	if (meanings.size > 1) {
 		throw new TargetError(
@@ -230,7 +275,9 @@ export async function resolveRevision(cwd, name) {
 			`"${name}" names more than one revision (${matches.map(({ ref }) => ref).join(", ")}). Use a full ref name or commit ID.`,
 		);
 	}
-	if (matches[0]) return matches[0];
+	if (matches[0]) {
+		return matches[0];
+	}
 
 	const oid = await commitId(cwd, name);
 	if (!oid) {
@@ -241,14 +288,24 @@ export async function resolveRevision(cwd, name) {
 	// Without --verify, rev-parse would print --end-of-options. The name cannot start with "-" here.
 	const symbolic = await tryGit(cwd, ["rev-parse", "--symbolic-full-name", name]);
 	const ref = withoutFinalNewline(symbolic.stdout);
-	return { oid, ...(symbolic.exitCode === 0 && existing.has(ref) ? { ref } : {}) };
+	return { oid, ...(symbolic.exitCode === 0 && existing.has(ref) ? { ref } : null) };
 }
 
 /** Describe how a local branch differs from its upstream as last fetched, or return undefined. */
 export async function upstreamDrift(cwd, ref) {
-	if (!ref?.startsWith("refs/heads/")) return undefined;
-	const lines = await gitLine(cwd, ["for-each-ref", "--format=%(refname)%00%(upstream)%00%(upstream:track,nobracket)", ref]);
-	const [, upstream, track] = lines.split("\n").map((line) => line.split("\0")).find(([name]) => name === ref) ?? [];
+	if (!ref?.startsWith("refs/heads/")) {
+		return undefined;
+	}
+	const lines = await gitLine(cwd, [
+		"for-each-ref",
+		"--format=%(refname)%00%(upstream)%00%(upstream:track,nobracket)",
+		ref,
+	]);
+	const [, upstream, track] =
+		lines
+			.split("\n")
+			.map((line) => line.split("\0"))
+			.find(([name]) => name === ref) ?? [];
 	return track ? `${ref} is ${track} compared with ${upstream}, as last fetched. The local branch is used.` : undefined;
 }
 
@@ -262,7 +319,9 @@ export async function upstreamDrift(cwd, ref) {
  */
 export async function mergeBase(cwd, head, base) {
 	const result = await tryGit(cwd, ["merge-base", "--all", head, base]);
-	if (result.exitCode > 1) throw gitFailure(["merge-base"], result);
+	if (result.exitCode > 1) {
+		throw gitFailure(["merge-base"], result);
+	}
 	const bases = result.stdout.toString("utf8").split("\n").filter(Boolean);
 	const shallow = (await gitLine(cwd, ["rev-parse", "--is-shallow-repository"])) === "true";
 	if (shallow && (await reachesMissingHistory(cwd, [head, base], bases))) {
@@ -271,7 +330,9 @@ export async function mergeBase(cwd, head, base) {
 			"This shallow clone lacks the history needed to find the merge base. Run git fetch --unshallow first.",
 		);
 	}
-	if (bases.length === 0) throw new TargetError("NO_MERGE_BASE", "The two revisions have no common history.");
+	if (bases.length === 0) {
+		throw new TargetError("NO_MERGE_BASE", "The two revisions have no common history.");
+	}
 	if (bases.length > 1) {
 		throw new TargetError(
 			"AMBIGUOUS_MERGE_BASE",
@@ -283,8 +344,12 @@ export async function mergeBase(cwd, head, base) {
 
 // A commit whose recorded parent is absent hides history, so a better merge base could exist behind it.
 async function reachesMissingHistory(cwd, tips, bases) {
-	const walked = (await gitLine(cwd, ["rev-list", ...tips, ...bases.map((oid) => `^${oid}`)])).split("\n").filter(Boolean);
-	if (walked.length === 0) return false;
+	const walked = (await gitLine(cwd, ["rev-list", ...tips, ...bases.map((oid) => `^${oid}`)]))
+		.split("\n")
+		.filter(Boolean);
+	if (walked.length === 0) {
+		return false;
+	}
 	const shallowFile = await gitLine(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "shallow"]);
 	const boundary = new Set((await readFile(shallowFile, "utf8")).split("\n"));
 	return walked.some((oid) => boundary.has(oid));
@@ -306,7 +371,10 @@ export async function commitComparison(cwd, oid) {
 		return { base: await gitLine(cwd, ["hash-object", "-t", "tree", "--stdin"], { input: "" }), parents, title };
 	}
 	if (!(await hasCommit(cwd, parents[0]))) {
-		throw new TargetError("MISSING_HISTORY", "The parent of this commit is not in this clone. Fetch more history first.");
+		throw new TargetError(
+			"MISSING_HISTORY",
+			"The parent of this commit is not in this clone. Fetch more history first.",
+		);
 	}
 	return { base: parents[0], parents, title };
 }
@@ -322,7 +390,8 @@ export async function commitComparison(cwd, oid) {
  */
 export async function resolvePaths(cwd, root, commonDir, paths) {
 	const start = await realpath(cwd);
-	const inside = (parent, child) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+	const inside = (parent, child) =>
+		child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 	const resolved = new Set();
 	for (const input of paths) {
 		if (typeof input !== "string" || !input || input.includes("\0")) {
@@ -349,35 +418,55 @@ export async function resolvePaths(cwd, root, commonDir, paths) {
 /** Return those of the given root-relative paths that Git ignores. */
 export async function ignoredPaths(root, paths) {
 	const candidates = paths.filter((item) => item !== ".");
-	if (candidates.length === 0) return [];
-	const result = await tryGit(root, ["check-ignore", "-z", "--stdin"], { input: candidates.map((item) => `${item}\0`).join("") });
-	if (result.exitCode > 1) throw gitFailure(["check-ignore"], result);
+	if (candidates.length === 0) {
+		return [];
+	}
+	const result = await tryGit(root, ["check-ignore", "-z", "--stdin"], {
+		input: candidates.map((item) => `${item}\0`).join(""),
+	});
+	if (result.exitCode > 1) {
+		throw gitFailure(["check-ignore"], result);
+	}
 	return splitNul(result.stdout);
 }
 
 /** Paths are latin1 strings, one character per byte, so that names in any encoding survive. */
 async function changedEntries(root) {
 	const output = await gitRaw(root, [
-		"status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none", "--no-renames", "--no-show-stash",
+		"status",
+		"--porcelain=v2",
+		"-z",
+		"--untracked-files=all",
+		"--ignore-submodules=none",
+		"--no-renames",
+		"--no-show-stash",
 	]);
-	return splitNul(output, "latin1").filter((record) => !record.startsWith("#")).map((record) => {
-		const fieldsBeforePath = { 1: 8, u: 10, "?": 1 }[record[0]];
-		if (!fieldsBeforePath) throw new TargetError("GIT_FAILED", "git status returned an unknown record.");
-		const fields = record.split(" ");
-		return { record, file: fields.slice(fieldsBeforePath).join(" "), untracked: record[0] === "?" };
-	});
+	return splitNul(output, "latin1")
+		.filter((record) => !record.startsWith("#"))
+		.map((record) => {
+			const fieldsBeforePath = { 1: 8, u: 10, "?": 1 }[record[0]];
+			if (!fieldsBeforePath) {
+				throw new TargetError("GIT_FAILED", "git status returned an unknown record.");
+			}
+			const fields = record.split(" ");
+			return { record, file: fields.slice(fieldsBeforePath).join(" "), untracked: record[0] === "?" };
+		});
 }
 
 // Git reports no change for assume-unchanged (lowercase tag) and skip-worktree (S) entries.
 function unwatchedFiles(index) {
-	return splitNul(index, "latin1").filter((entry) => /^[a-zS]/.test(entry)).map((entry) => entry.slice(entry.indexOf("\t") + 1));
+	return splitNul(index, "latin1")
+		.filter((entry) => /^[a-zS]/.test(entry))
+		.map((entry) => entry.slice(entry.indexOf("\t") + 1));
 }
 
 const bytePath = (root, file) => Buffer.concat([Buffer.from(root + path.sep), Buffer.from(file, "latin1")]);
 
 async function lstatOrNull(file) {
 	return lstat(file).catch((error) => {
-		if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+		if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+			return null;
+		}
 		throw new TargetError("UNREADABLE_PATH", "A changed file could not be read.");
 	});
 }
@@ -387,8 +476,14 @@ const listIndex = (root) => gitRaw(root, ["ls-files", "-z", "-v", "--stage"]);
 /** Implements the exported `isClean`; see targets.d.mts. */
 export async function isClean(cwd) {
 	const root = await toplevel(cwd);
-	if ((await changedEntries(root)).length > 0) return false;
-	for (const file of unwatchedFiles(await listIndex(root))) if (await lstatOrNull(bytePath(root, file))) return false;
+	if ((await changedEntries(root)).length > 0) {
+		return false;
+	}
+	for (const file of unwatchedFiles(await listIndex(root))) {
+		if (await lstatOrNull(bytePath(root, file))) {
+			return false;
+		}
+	}
 	return true;
 }
 
@@ -412,33 +507,47 @@ async function fingerprint(root) {
 		const target = bytePath(root, file.replace(/\/$/, ""));
 		const nested = untracked && file.endsWith("/") ? await nestedRoot(target) : null;
 		// Another checkout of this repository, such as a prepared review worktree, is not part of this one.
-		if (nested && (await commonDirectory(nested)) === commonDir) continue;
+		if (nested && (await commonDirectory(nested)) === commonDir) {
+			continue;
+		}
 		add(record);
 		add(await contentDigest(target));
 	}
-	for (const file of unwatchedFiles(index)) add(await contentDigest(bytePath(root, file)));
+	for (const file of unwatchedFiles(index)) {
+		add(await contentDigest(bytePath(root, file)));
+	}
 	return hash.digest("hex");
 }
 
 async function nestedRoot(directory) {
 	const real = await realpath(directory.toString("utf8")).catch(() => null);
-	if (!real) return null;
+	if (!real) {
+		return null;
+	}
 	const root = await toplevel(real).catch(() => null);
 	return root === real ? real : null;
 }
 
 async function contentDigest(file) {
 	const stats = await lstatOrNull(file);
-	if (!stats) return "missing";
-	if (stats.isSymbolicLink()) return `symlink:${(await readlink(file, "buffer")).toString("latin1")}`;
+	if (!stats) {
+		return "missing";
+	}
+	if (stats.isSymbolicLink()) {
+		return `symlink:${(await readlink(file, "buffer")).toString("latin1")}`;
+	}
 	if (stats.isDirectory()) {
 		const nested = await nestedRoot(file);
 		return nested ? `repository:${await fingerprint(nested)}` : "directory";
 	}
-	if (!stats.isFile()) return "special";
+	if (!stats.isFile()) {
+		return "special";
+	}
 	const hash = createHash("sha256");
 	try {
-		for await (const chunk of createReadStream(file)) hash.update(chunk);
+		for await (const chunk of createReadStream(file)) {
+			hash.update(chunk);
+		}
 	} catch {
 		throw new TargetError("UNREADABLE_PATH", "A changed file could not be read.");
 	}
@@ -448,10 +557,12 @@ async function contentDigest(file) {
 /** Implements the exported `assertSafeCheckout`; see targets.d.mts. */
 export async function assertSafeCheckout(cwd, revision) {
 	const drivers = new Set();
-	for (const key of await configKeys(cwd, "^filter\\..*\\.(clean|smudge|process)$")) {
+	for (const key of await configKeys(cwd, String.raw`^filter\..*\.(clean|smudge|process)$`)) {
 		drivers.add(key.slice("filter.".length, key.lastIndexOf(".")));
 	}
-	if (drivers.size === 0) return;
+	if (drivers.size === 0) {
+		return;
+	}
 	if (revision === undefined) {
 		throw new TargetError(
 			"UNSAFE_CHECKOUT",
@@ -460,7 +571,9 @@ export async function assertSafeCheckout(cwd, revision) {
 	}
 	const root = await toplevel(cwd);
 	const oid = await commitId(root, revision);
-	if (!oid) throw new TargetError("REF_NOT_FOUND", "The revision to check out is not in this repository.");
+	if (!oid) {
+		throw new TargetError("REF_NOT_FOUND", "The revision to check out is not in this repository.");
+	}
 	const files = await gitRaw(root, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", oid]);
 	const attributes = await tryGit(root, ["check-attr", "--source", oid, "--stdin", "-z", "filter"], { input: files });
 	if (attributes.exitCode !== 0) {
@@ -468,7 +581,11 @@ export async function assertSafeCheckout(cwd, revision) {
 	}
 	const fields = splitNul(attributes.stdout);
 	const applied = new Set();
-	for (let index = 2; index < fields.length; index += 3) if (drivers.has(fields[index])) applied.add(fields[index]);
+	for (let index = 2; index < fields.length; index += 3) {
+		if (drivers.has(fields[index])) {
+			applied.add(fields[index]);
+		}
+	}
 	if (applied.size > 0) {
 		throw new TargetError(
 			"UNSAFE_CHECKOUT",
@@ -480,16 +597,18 @@ export async function assertSafeCheckout(cwd, revision) {
 /** List remotes with the URL that Git contacts and the URL as configured. */
 export async function listRemotes(cwd) {
 	const names = (await gitLine(cwd, ["remote"])).split("\n").filter(Boolean);
-	return Promise.all(names.map(async (name) => {
-		const effective = await tryGit(cwd, ["remote", "get-url", name]);
-		const configured = await tryGit(cwd, ["config", "-z", "--get-all", `remote.${name}.url`]);
-		const selected = await tryGit(cwd, ["config", "--get", `remote.${name}.gh-resolved`]);
-		return {
-			name,
-			urls: [withoutFinalNewline(effective.stdout), splitNul(configured.stdout)[0] ?? ""],
-			ghResolved: withoutFinalNewline(selected.stdout) || undefined,
-		};
-	}));
+	return Promise.all(
+		names.map(async (name) => {
+			const effective = await tryGit(cwd, ["remote", "get-url", name]);
+			const configured = await tryGit(cwd, ["config", "-z", "--get-all", `remote.${name}.url`]);
+			const selected = await tryGit(cwd, ["config", "--get", `remote.${name}.gh-resolved`]);
+			return {
+				name,
+				urls: [withoutFinalNewline(effective.stdout), splitNul(configured.stdout)[0] ?? ""],
+				ghResolved: withoutFinalNewline(selected.stdout) || undefined,
+			};
+		}),
+	);
 }
 
 /** Require a full ref name that Git accepts, so that remote data cannot form another refspec. */
@@ -508,10 +627,20 @@ async function assertRefName(cwd, ref) {
  * @returns {Promise<Map<string, string>>} IDs by ref name; a missing ref has no entry.
  */
 export async function remoteRefs(cwd, source, refs) {
-	for (const ref of refs) await assertRefName(cwd, ref);
-	const result = await tryGit(cwd, ["ls-remote", "--quiet", "--end-of-options", source, ...refs], { timeoutMs: PROBE_TIMEOUT_MS });
-	if (result.exitCode !== 0) throw new TargetError("REMOTE_UNAVAILABLE", "Git could not read the remote repository.");
-	const found = result.stdout.toString("utf8").split("\n").filter(Boolean).map((line) => line.split("\t"));
+	for (const ref of refs) {
+		await assertRefName(cwd, ref);
+	}
+	const result = await tryGit(cwd, ["ls-remote", "--quiet", "--end-of-options", source, ...refs], {
+		timeoutMs: PROBE_TIMEOUT_MS,
+	});
+	if (result.exitCode !== 0) {
+		throw new TargetError("REMOTE_UNAVAILABLE", "Git could not read the remote repository.");
+	}
+	const found = result.stdout
+		.toString("utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => line.split("\t"));
 	return new Map(found.filter(([, ref]) => refs.includes(ref)).map(([oid, ref]) => [ref, oid]));
 }
 
@@ -527,16 +656,38 @@ export async function remoteRefs(cwd, source, refs) {
 export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
 	const prefix = `refs/pi-review/${jobId}`;
 	const pins = Object.entries(wanted).map(([name, { ref, oid }]) => ({
-		ref, oid, final: `${prefix}/${name}`, incoming: `${prefix}/incoming-${nonce}/${name}`,
+		ref,
+		oid,
+		final: `${prefix}/${name}`,
+		incoming: `${prefix}/incoming-${nonce}/${name}`,
 	}));
-	for (const { ref } of pins) await assertRefName(cwd, ref);
+	for (const { ref } of pins) {
+		await assertRefName(cwd, ref);
+	}
 	try {
-		const fetched = await tryGit(cwd, [
-			"fetch", "--quiet", "--atomic", "--no-tags", "--no-prune", "--no-prune-tags", "--no-write-fetch-head",
-			"--no-recurse-submodules", "--no-auto-maintenance", "--no-write-commit-graph", "--refmap=", "--end-of-options",
-			source, ...pins.map(({ ref, incoming }) => `${ref}:${incoming}`),
-		], { lazyFetch: true });
-		if (fetched.exitCode !== 0) throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
+		const fetched = await tryGit(
+			cwd,
+			[
+				"fetch",
+				"--quiet",
+				"--atomic",
+				"--no-tags",
+				"--no-prune",
+				"--no-prune-tags",
+				"--no-write-fetch-head",
+				"--no-recurse-submodules",
+				"--no-auto-maintenance",
+				"--no-write-commit-graph",
+				"--refmap=",
+				"--end-of-options",
+				source,
+				...pins.map(({ ref, incoming }) => `${ref}:${incoming}`),
+			],
+			{ lazyFetch: true },
+		);
+		if (fetched.exitCode !== 0) {
+			throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
+		}
 		let transaction = "";
 		for (const { oid, final, incoming } of pins) {
 			if ((await commitId(cwd, incoming)) !== oid) {
@@ -553,8 +704,12 @@ export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
 		const deletions = [];
 		for (const { incoming } of pins) {
 			const oid = await commitId(cwd, incoming);
-			if (oid) deletions.push(`delete ${incoming} ${oid}\n`);
+			if (oid) {
+				deletions.push(`delete ${incoming} ${oid}\n`);
+			}
 		}
-		if (deletions.length > 0) await gitRaw(cwd, ["update-ref", "--stdin"], { input: deletions.join("") });
+		if (deletions.length > 0) {
+			await gitRaw(cwd, ["update-ref", "--stdin"], { input: deletions.join("") });
+		}
 	}
 }

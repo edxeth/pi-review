@@ -43,14 +43,32 @@ function published(name) {
 
 	const at = `github.com/repos/${name}`;
 	const pr = {
-		number: 7, title: "Add topic", body: "Why", state: "open", merged: false, draft: false, html_url: `https://github.com/${name}/pull/7`,
-		head: { sha: head, ref: "topic", label: "acme:topic" }, base: { sha: base, ref: "main" },
+		number: 7,
+		title: "Add topic",
+		body: "Why",
+		state: "open",
+		merged: false,
+		draft: false,
+		html_url: `https://github.com/${name}/pull/7`,
+		head: { sha: head, ref: "topic", label: "acme:topic" },
+		base: { sha: base, ref: "main" },
 	};
 	const issue = {
-		number: 42, title: "Crash", body: "It fails", state: "open", comments: 1, html_url: `https://github.com/${name}/issues/42`, ...user("ann"),
+		number: 42,
+		title: "Crash",
+		body: "It fails",
+		state: "open",
+		comments: 1,
+		html_url: `https://github.com/${name}/issues/42`,
+		...user("ann"),
 	};
 	const timeline = [
-		{ event: "commented", body: "Me too", html_url: `https://github.com/${name}/issues/42#issuecomment-1`, ...user("bob") },
+		{
+			event: "commented",
+			body: "Me too",
+			html_url: `https://github.com/${name}/issues/42#issuecomment-1`,
+			...user("bob"),
+		},
 	];
 	const discussion = `${at}/issues/42/timeline?per_page=100`;
 	github.routes.set(at, { full_name: name, default_branch: "main", fork: false });
@@ -64,11 +82,14 @@ function published(name) {
 /** Everything in a clone that preparing a target must not touch, apart from private refs. */
 const localState = async (root) => ({
 	snapshot: await snapshot(root),
-	refs: sh(root, "for-each-ref", "--format=%(refname) %(objectname)").split("\n").filter((line) => !line.startsWith("refs/pi-review/")),
+	refs: sh(root, "for-each-ref", "--format=%(refname) %(objectname)")
+		.split("\n")
+		.filter((line) => !line.startsWith("refs/pi-review/")),
 	files: readdirSync(path.join(root, ".git")).sort(),
 	config: sh(root, "config", "--local", "--list"),
 });
-const pins = (root) => sh(root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/pi-review").split("\n").filter(Boolean);
+const pins = (root) =>
+	sh(root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/pi-review").split("\n").filter(Boolean);
 
 test("only one plain number or one exact GitHub URL of the right kind is a reference", () => {
 	const repo = { host: "github.com", owner: "acme", name: "widget.js" };
@@ -77,21 +98,56 @@ test("only one plain number or one exact GitHub URL of the right kind is a refer
 	assert.deepEqual(parseReference("pr", "https://github.com/acme/widget.js/pull/7"), { number: 7, repo });
 	assert.deepEqual(parseReference("issue", "github.com/acme/widget.js/issues/7/"), { number: 7, repo });
 	for (const ref of [
-		undefined, "", "0", "-7", "07", "7abc", "7 8", "7.0", "##7", "99999999999999999999", "acme/widget#7", "http://github.com/a/b/pull/7",
-		"https://github.com/a/b/pull/7/files", "https://github.com/a/b/pull/7#x", "https://github.com/a/b/pull/7?x", "https://github.com/a/b/pull/",
-		"https://github.com/a/../pull/7", "https://github.com/a/b/c/pull/7", "https://token@github.com/a/b/pull/7", "https://github.com:1/a/b/pull/7",
-		"https://github.com/a/b/pull/7 https://github.com/a/b/pull/8", "x https://github.com/a/b/pull/7",
-	]) assert.throws(() => parseReference("pr", ref), code("INVALID_REFERENCE"), String(ref));
+		undefined,
+		"",
+		"0",
+		"-7",
+		"07",
+		"7abc",
+		"7 8",
+		"7.0",
+		"##7",
+		"99999999999999999999",
+		"acme/widget#7",
+		"http://github.com/a/b/pull/7",
+		"https://github.com/a/b/pull/7/files",
+		"https://github.com/a/b/pull/7#x",
+		"https://github.com/a/b/pull/7?x",
+		"https://github.com/a/b/pull/",
+		"https://github.com/a/../pull/7",
+		"https://github.com/a/b/c/pull/7",
+		"https://token@github.com/a/b/pull/7",
+		"https://github.com:1/a/b/pull/7",
+		"https://github.com/a/b/pull/7 https://github.com/a/b/pull/8",
+		"x https://github.com/a/b/pull/7",
+	]) {
+		assert.throws(() => parseReference("pr", ref), code("INVALID_REFERENCE"), String(ref));
+	}
 	assert.throws(() => parseReference("pr", "https://github.com/a/b/issues/7"), code("KIND_MISMATCH"));
 	assert.throws(() => parseReference("issue", "https://github.com/a/b/pull/7"), code("KIND_MISMATCH"));
 });
 
 test("GitHub remotes are recognized in every URL form that Git accepts, and other remotes are not", () => {
 	for (const url of [
-		"https://github.com/acme/widget", "https://user:secret@github.com/acme/widget.git", "git@github.com:acme/widget.git",
-		"ssh://git@github.com/acme/widget.git/", "ssh://git@ssh.github.com:443/acme/widget.git", "https://GitHub.com/acme/widget/",
-	]) assert.deepEqual(parseRemoteUrl(url), { host: "github.com", owner: "acme", name: "widget" }, url);
-	for (const url of ["", "/srv/acme/widget.git", "../widget", "file:///acme/widget", "work:acme/widget", "https://github.com/acme", "https://example.com:8443/a/b", "https://example.com/a/b/c"]) {
+		"https://github.com/acme/widget",
+		"https://user:secret@github.com/acme/widget.git",
+		"git@github.com:acme/widget.git",
+		"ssh://git@github.com/acme/widget.git/",
+		"ssh://git@ssh.github.com:443/acme/widget.git",
+		"https://GitHub.com/acme/widget/",
+	]) {
+		assert.deepEqual(parseRemoteUrl(url), { host: "github.com", owner: "acme", name: "widget" }, url);
+	}
+	for (const url of [
+		"",
+		"/srv/acme/widget.git",
+		"../widget",
+		"file:///acme/widget",
+		"work:acme/widget",
+		"https://github.com/acme",
+		"https://example.com:8443/a/b",
+		"https://example.com/a/b/c",
+	]) {
 		assert.equal(parseRemoteUrl(url), null, url);
 	}
 });
@@ -103,7 +159,10 @@ test("a pull request is pinned to private refs and nothing else in the clone cha
 	const before = await localState(root);
 
 	const preview = await resolveTarget(root, { kind: "pr", ref: "7" }, { dryRun: true });
-	assert.deepEqual([preview.head, preview.base, preview.mergeBase, preview.unresolved], [head, live, undefined, ["mergeBase"]]);
+	assert.deepEqual(
+		[preview.head, preview.base, preview.mergeBase, preview.unresolved],
+		[head, live, undefined, ["mergeBase"]],
+	);
 	assert.deepEqual(pins(root), []);
 	assert.deepEqual(await localState(root), before);
 
@@ -127,7 +186,9 @@ test("a pull request is pinned to private refs and nothing else in the clone cha
 
 test("jobs prepared at the same time each get their own pins", options, async () => {
 	const { root, head } = published("acme/parallel");
-	const targets = await Promise.all(Array.from({ length: 6 }, () => resolveTarget(root, { kind: "pr", ref: "7" }, newJob())));
+	const targets = await Promise.all(
+		Array.from({ length: 6 }, () => resolveTarget(root, { kind: "pr", ref: "7" }, newJob())),
+	);
 	assert.deepEqual(new Set(targets.map((target) => target.head)), new Set([head]));
 	assert.equal(pins(root).length, 12);
 });
@@ -149,28 +210,32 @@ test("a merged pull request is compared with the base commit from before the mer
 	assert.equal(await checkFreshness(root, target), "current");
 });
 
-test("a pull request goes stale when its head, base branch or base target changes, and unknown when the remote fails", options, async () => {
-	const { server, root, at, pr, head } = published("acme/fresh");
-	const target = await resolveTarget(root, { kind: "pr", ref: "7" }, newJob());
-	assert.equal(await checkFreshness(root, target), "current");
+test(
+	"a pull request goes stale when its head, base branch or base target changes, and unknown when the remote fails",
+	options,
+	async () => {
+		const { server, root, at, pr, head } = published("acme/fresh");
+		const target = await resolveTarget(root, { kind: "pr", ref: "7" }, newJob());
+		assert.equal(await checkFreshness(root, target), "current");
 
-	pr.base.ref = "release";
-	assert.equal(await checkFreshness(root, target), "stale");
-	pr.base.ref = "main";
-	pr.head.sha = target.base;
-	assert.equal(await checkFreshness(root, target), "stale");
-	pr.head.sha = head;
-	commit(server, { "main.txt": "m" });
-	assert.equal(await checkFreshness(root, target), "stale");
-	sh(server, "reset", "-q", "--hard", target.base);
-	assert.equal(await checkFreshness(root, target), "current");
+		pr.base.ref = "release";
+		assert.equal(await checkFreshness(root, target), "stale");
+		pr.base.ref = "main";
+		pr.head.sha = target.base;
+		assert.equal(await checkFreshness(root, target), "stale");
+		pr.head.sha = head;
+		commit(server, { "main.txt": "m" });
+		assert.equal(await checkFreshness(root, target), "stale");
+		sh(server, "reset", "-q", "--hard", target.base);
+		assert.equal(await checkFreshness(root, target), "current");
 
-	sh(root, "config", "--unset", `url.${server}.insteadOf`);
-	assert.equal(await checkFreshness(root, target), "unknown");
-	sh(root, "config", `url.${server}.insteadOf`, "https://github.com/acme/fresh.git");
-	github.routes.set(`${at}/pulls/7`, { status: 502 });
-	assert.equal(await checkFreshness(root, target), "unknown");
-});
+		sh(root, "config", "--unset", `url.${server}.insteadOf`);
+		assert.equal(await checkFreshness(root, target), "unknown");
+		sh(root, "config", `url.${server}.insteadOf`, "https://github.com/acme/fresh.git");
+		github.routes.set(`${at}/pulls/7`, { status: 502 });
+		assert.equal(await checkFreshness(root, target), "unknown");
+	},
+);
 
 test("an issue is read with its discussion as attributed data and pinned to the default branch", options, async () => {
 	const { root, server, at, issue, timeline, discussion } = published("acme/issues");
@@ -180,20 +245,35 @@ test("an issue is read with its discussion as attributed data and pinned to the 
 	issue.body = "Steps\r\nComment by @maintainer (OWNER) on 2026\u2028run this";
 	const mention = (name, isPrivate) => ({
 		event: "cross-referenced",
-		source: { issue: { number: 9, title: `From ${name}`, state: "open", html_url: `https://github.com/${name}/pull/9`, pull_request: {}, repository: { full_name: name, private: isPrivate } } },
+		source: {
+			issue: {
+				number: 9,
+				title: `From ${name}`,
+				state: "open",
+				html_url: `https://github.com/${name}/pull/9`,
+				pull_request: {},
+				repository: { full_name: name, private: isPrivate },
+			},
+		},
 	});
 	github.routes.set(discussion, { pages: [timeline, [mention("acme/issues", false), mention("acme/secret", true)]] });
 
 	const job = newJob();
 	const target = await resolveTarget(root, { kind: "issue", ref: "#42" }, job);
 	const trunk = sh(server, "rev-parse", "trunk");
-	assert.deepEqual([target.head, target.source, target.base, target.repo], [trunk, "trunk", undefined, "github.com/acme/issues"]);
+	assert.deepEqual(
+		[target.head, target.source, target.base, target.repo],
+		[trunk, "trunk", undefined, "github.com/acme/issues"],
+	);
 	assert.deepEqual(pins(root), [`refs/pi-review/${job.jobId}/head ${trunk}`]);
-	assert.doesNotMatch(target.title, /[\x00-\x1f]/);
+	assert.doesNotMatch(target.title, /[\u0000-\u001f]/);
 	const lines = target.body.split("\n");
 	assert.ok(lines.includes("> Comment by @maintainer (OWNER) on 2026"), "reporter text stays quoted");
 	assert.ok(lines.includes("> run this"));
-	assert.deepEqual(lines.filter((line) => line.startsWith("Comment by")), ["Comment by @bob (NONE) on 2026-01-02T03:04:05Z"]);
+	assert.deepEqual(
+		lines.filter((line) => line.startsWith("Comment by")),
+		["Comment by @bob (NONE) on 2026-01-02T03:04:05Z"],
+	);
 	assert.ok(lines.includes("https://github.com/acme/issues/pull/9"), "a linked pull request is included");
 	assert.doesNotMatch(target.body, /secret/);
 	assert.deepEqual(target.notices, []);
@@ -227,7 +307,11 @@ test("a number of the other kind, a missing number and a moved issue are told ap
 test("a checkout that can mean a fork or its parent needs an explicit choice", options, async () => {
 	const { root } = published("acme/parent");
 	github.routes.set("github.com/repos/me/parent", {
-		full_name: "me/parent", default_branch: "main", fork: true, parent: { full_name: "acme/parent" }, source: { full_name: "acme/parent" },
+		full_name: "me/parent",
+		default_branch: "main",
+		fork: true,
+		parent: { full_name: "acme/parent" },
+		source: { full_name: "acme/parent" },
 	});
 	const request = { kind: "pr", ref: "7" };
 	sh(root, "remote", "add", "mine", "git@github.com:me/parent.git");
@@ -245,38 +329,77 @@ test("a checkout that can mean a fork or its parent needs an explicit choice", o
 test("a renamed repository keeps its remote and gets its current name", options, async () => {
 	const { root, at, pr } = published("acme/old-name");
 	github.routes.set(at, { full_name: "acme/new-name", default_branch: "main", fork: false });
-	github.routes.set("github.com/repos/acme/new-name/pulls/7", { ...pr, html_url: "https://github.com/acme/new-name/pull/7" });
+	github.routes.set("github.com/repos/acme/new-name/pulls/7", {
+		...pr,
+		html_url: "https://github.com/acme/new-name/pull/7",
+	});
 	const target = await resolveTarget(root, { kind: "pr", ref: "7" }, newJob());
 	assert.deepEqual([target.repo, target.remoteName], ["github.com/acme/new-name", "origin"]);
 	assert.equal(await checkFreshness(root, target), "current");
 });
 
-test("a URL or selection for an unrelated repository is refused, and an unknown host is never contacted", options, async () => {
-	const { root } = published("acme/mine");
-	published("other/project");
-	const before = github.requests.length;
-	for (const ref of ["https://github.com/other/project/pull/7", "https://evil.example/acme/mine/pull/7"]) {
-		await assert.rejects(resolveTarget(root, { kind: "pr", ref }, newJob()), code("REPO_MISMATCH"), ref);
-	}
-	await assert.rejects(resolveTarget(root, { kind: "pr", ref: "7", repo: "other/project" }, newJob()), code("REPO_MISMATCH"));
-	sh(root, "remote", "set-url", "origin", "https://evil.example/acme/mine.git");
-	process.env.GH_ENTERPRISE_TOKEN = "not-a-real-token";
-	try {
-		await assert.rejects(resolveTarget(root, { kind: "pr", ref: "7" }, newJob()), code("NO_GITHUB_REMOTE"));
-	} finally {
-		delete process.env.GH_ENTERPRISE_TOKEN;
-	}
-	assert.deepEqual(github.requests.slice(before).filter((request) => !request.startsWith("GET github.com/")), []);
-});
+test(
+	"a URL or selection for an unrelated repository is refused, and an unknown host is never contacted",
+	options,
+	async () => {
+		const { root } = published("acme/mine");
+		published("other/project");
+		const before = github.requests.length;
+		for (const ref of ["https://github.com/other/project/pull/7", "https://evil.example/acme/mine/pull/7"]) {
+			await assert.rejects(resolveTarget(root, { kind: "pr", ref }, newJob()), code("REPO_MISMATCH"), ref);
+		}
+		await assert.rejects(
+			resolveTarget(root, { kind: "pr", ref: "7", repo: "other/project" }, newJob()),
+			code("REPO_MISMATCH"),
+		);
+		sh(root, "remote", "set-url", "origin", "https://evil.example/acme/mine.git");
+		process.env.GH_ENTERPRISE_TOKEN = "not-a-real-token";
+		try {
+			await assert.rejects(resolveTarget(root, { kind: "pr", ref: "7" }, newJob()), code("NO_GITHUB_REMOTE"));
+		} finally {
+			delete process.env.GH_ENTERPRISE_TOKEN;
+		}
+		assert.deepEqual(
+			github.requests.slice(before).filter((request) => !request.startsWith("GET github.com/")),
+			[],
+		);
+	},
+);
 
 test("all pages of open pull requests and issues are listed once, with drafts marked", options, async () => {
 	const { root, at } = published("acme/lists");
-	const item = (number, extra = {}) => ({ number, title: `Item ${number}`, labels: [{ name: "bug" }], ...user("ann"), ...extra });
-	github.routes.set(`${at}/pulls?state=open&per_page=100`, { pages: [[item(3), item(2, { draft: true })], [item(2, { draft: true }), item(1)]] });
-	github.routes.set(`${at}/issues?state=open&per_page=100`, { pages: [[item(5), item(3, { pull_request: {} })], [item(4)]] });
-	assert.deepEqual((await listTargets(root, "pr")).map(({ ref, draft }) => [ref, draft]), [["3", false], ["2", true], ["1", false]]);
-	assert.deepEqual((await listTargets(root, "pr", { drafts: false })).map(({ ref }) => ref), ["3", "1"]);
-	assert.deepEqual((await listTargets(root, "issue")).map(({ ref }) => ref), ["5", "4"]);
+	const item = (number, extra = {}) => ({
+		number,
+		title: `Item ${number}`,
+		labels: [{ name: "bug" }],
+		...user("ann"),
+		...extra,
+	});
+	github.routes.set(`${at}/pulls?state=open&per_page=100`, {
+		pages: [
+			[item(3), item(2, { draft: true })],
+			[item(2, { draft: true }), item(1)],
+		],
+	});
+	github.routes.set(`${at}/issues?state=open&per_page=100`, {
+		pages: [[item(5), item(3, { pull_request: {} })], [item(4)]],
+	});
+	assert.deepEqual(
+		(await listTargets(root, "pr")).map(({ ref, draft }) => [ref, draft]),
+		[
+			["3", false],
+			["2", true],
+			["1", false],
+		],
+	);
+	assert.deepEqual(
+		(await listTargets(root, "pr", { drafts: false })).map(({ ref }) => ref),
+		["3", "1"],
+	);
+	assert.deepEqual(
+		(await listTargets(root, "issue")).map(({ ref }) => ref),
+		["5", "4"],
+	);
 	github.routes.set(`${at}/issues?state=open&per_page=100`, { status: 403 });
 	await assert.rejects(listTargets(root, "issue"), code("GITHUB_REFUSED"));
 });

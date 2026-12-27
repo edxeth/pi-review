@@ -22,15 +22,19 @@ export function registerQueue(pi: ExtensionAPI) {
 		}),
 		async execute(_id, { items }, _signal, _update, ctx) {
 			const queue = items
-				.map(({ number, reason }, index) => index + 1 + ". #" + number + " " + reason.replace(/\p{C}/gu, " "))
+				.map(({ number, reason }, index) => index + 1 + ". #" + number + " " + reason.replaceAll(/\p{C}/gu, " "))
 				.join("\n");
 			ctx.ui.notify("Provisional review queue\n" + queue, "info");
 			return { content: [{ type: "text", text: queue }], details: {} };
 		},
 	});
 	pi.on("before_agent_start", (event) => {
-		if (event.messageType !== "user" || !event.prompt.startsWith('<skill name="review" ')) return;
+		if (event.messageType !== "user" || !event.prompt.startsWith('<skill name="review" ')) {
+			return;
+		}
 		const tools = event.systemPromptOptions.selectedTools;
-		if (!tools.includes(name)) event.systemPromptOptions.selectedTools = [...tools, name];
+		if (!tools.includes(name)) {
+			event.systemPromptOptions.selectedTools = [...tools, name];
+		}
 	});
 }

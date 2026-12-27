@@ -9,7 +9,11 @@ import { after } from "node:test";
 export const sandbox = realpathSync(mkdtempSync(path.join(os.tmpdir(), "pi-review-")));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
 
-for (const key of Object.keys(process.env)) if (/^(GIT|GH|GITHUB)_/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) {
+	if (/^(GIT|GH|GITHUB)_/.test(key)) {
+		delete process.env[key];
+	}
+}
 Object.assign(process.env, {
 	HOME: sandbox,
 	XDG_CONFIG_HOME: path.join(sandbox, "xdg"),
@@ -20,7 +24,7 @@ Object.assign(process.env, {
 });
 writeFileSync(
 	path.join(sandbox, "gitconfig"),
-	"[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n",
+	'[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n[protocol "file"]\n\tallow = always\n',
 );
 
 let counter = 0;
@@ -28,7 +32,8 @@ let counter = 0;
 export const newPath = (label) => path.join(sandbox, `${label} é ${counter++}`);
 
 /** Run plain Git, independent of the code under test. */
-export const sh = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
+export const sh = (cwd, ...args) =>
+	execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
 
 /** Write files below a directory. */
 export function write(root, files) {
@@ -70,7 +75,7 @@ export function tripwire(label) {
  * `routes` maps "host/path?query" to a body, to {status} or to {pages}. Any other request gets 404.
  */
 export async function fakeGitHub() {
-	/** @type {Map<string, unknown>} */
+	/** @type {Map<string, any>} */
 	const routes = new Map();
 	/** @type {string[]} */
 	const requests = [];
@@ -82,7 +87,7 @@ export async function fakeGitHub() {
 		const key = url.host.replace(/^api\./, "") + url.pathname + url.search;
 		requests.push(`${request.method} ${key}`);
 		response.setHeader("content-type", "application/json; charset=utf-8");
-		const route = /** @type {any} */ (routes.get(key) ?? { status: 404 });
+		const route = routes.get(key) ?? { status: 404 };
 		if (route.status) {
 			response.statusCode = route.status;
 			response.end(JSON.stringify({ message: "failure" }));
@@ -98,7 +103,9 @@ export async function fakeGitHub() {
 		}
 		response.end(JSON.stringify(route));
 	});
-	await new Promise((resolve) => server.listen(socket, () => resolve(undefined)));
+	await new Promise((resolve) => {
+		server.listen(socket, () => resolve(undefined));
+	});
 	after(() => server.close());
 	write(path.join(sandbox, "gh"), { "config.yml": `version: "1"\nhttp_unix_socket: ${socket}\n` });
 	process.env.GH_TOKEN = "not-a-real-token";

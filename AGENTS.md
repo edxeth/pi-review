@@ -11,6 +11,6 @@ Keep the Pi extension, the bundled CLI, and the explicit review skill usable wit
 
 ## Checks
 
-Run `npm run typecheck` and `npm test` before handoff. Install `gh` to run the tracker tests. They use a local socket, not GitHub.
+Run `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run fallow` and `npm test` before handoff. Fix a new fallow finding in the code. Do not save it into `fallow-baselines/`, which holds only the findings that existed when fallow was added. Install `gh` to run the tracker tests. They use a local socket, not GitHub.
 
 For package changes, run `npm pack --dry-run` and check that the CLI and skill are present. Test discovery in a clean Pi installation. A duplicate extension can turn a slash command into an ordinary model prompt.
