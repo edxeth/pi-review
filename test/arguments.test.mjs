@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReview } from "../arguments.ts";
+import { parseReview } from "../src/extension/arguments.ts";
 
 test("branch takes a base in direct mode and preserves independent overrides", () => {
 	const command = parseReview('branch origin/main --profile quick --thinking high --extra "test these changes"');

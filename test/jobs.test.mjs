@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -12,9 +12,10 @@ import {
 	loadJob,
 	prepareJob,
 	readStatus,
+	retryJob,
 	verifyJob,
 	writeStatus,
-} from "../lib/jobs.mjs";
+} from "../src/jobs/jobs.mjs";
 
 // The user's own Git configuration must not change the results.
 for (const name of Object.keys(process.env)) {
@@ -25,7 +26,7 @@ for (const name of Object.keys(process.env)) {
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 
-const worker = fileURLToPath(new URL("jobs-worker.mjs", import.meta.url));
+const worker = fileURLToPath(new URL("./support/jobs-worker.mjs", import.meta.url));
 const selection = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
 const options = { selection };
 
@@ -108,7 +109,6 @@ test("a branch review gets its own worktree at the pinned revision and leaves th
 	assert.equal(git(job.checkout.root, "rev-parse", "HEAD"), git(repo, "rev-parse", "feature"));
 	assert.equal(git(job.checkout.root, "branch", "--show-current"), job.checkout.branch);
 	assert.equal(git(job.checkout.root, "status", "--porcelain"), "");
-	assert.equal(job.isolated, true);
 	assert.ok(job.file.startsWith(join(process.env.HOME, ".local", "state", "pi-review") + "/"));
 	assert.equal(existsSync(join(agentDir, "pi-review")), false);
 	assert.deepEqual(await loadJob(job.file), job);
@@ -161,34 +161,26 @@ test("a fresh launcher finds the same job and trust state across directory alias
 	}
 });
 
-test("an isolated job starts Pi in an empty neutral directory without project trust or context files", async (t) => {
+test("a review starts Pi in its worktree with Pi's normal startup", async (t) => {
 	const { repo, agentDir, feature } = await setup(t);
 	const { job, launch } = await prepareJob(repo, feature, options);
 	assert.deepEqual(launch, {
 		executable: "pi",
-		argv: [
-			"--review-job",
-			job.file,
-			"--session-dir",
-			job.sessionDir,
-			"--no-approve",
-			"--no-context-files",
-			"--no-mcp",
-			"--exclude-tools",
-			"codemode",
-			"--agent-dir",
-			agentDir,
-		],
-		cwd: launch.cwd,
+		argv: ["--review-job", job.file, "--session-dir", job.sessionDir, "--agent-dir", agentDir],
+		cwd: job.checkout.root,
 		title: "Branch feature · my repo",
 		jobFile: job.file,
 	});
-	assert.deepEqual(await readdir(launch.cwd), []);
-	assert.equal(await isUntrustedWorktree(launch.cwd), false);
 	assert.ok(!job.sessionDir.startsWith(job.checkout.root));
+});
 
-	await mkdir(join(launch.cwd, ".pi"));
-	await rejectsWith(verifyJob(job), "unsafe-location");
+test("a job stored by version 0.1.0 opens in its worktree with Pi's normal startup", async (t) => {
+	const { repo, feature } = await setup(t);
+	const { job, launch } = await prepareJob(repo, feature, options);
+	await writeFile(job.file, JSON.stringify({ ...job, isolated: true, launchDir: join(dirname(job.file), "cwd") }));
+	const stored = await loadJob(job.file);
+	await verifyJob(stored);
+	assert.deepEqual(await launchFor(stored), launch);
 });
 
 test("a repeated request reuses its job; another revision or configuration does not", async (t) => {
@@ -318,12 +310,6 @@ test("a job whose Pi process has ended can be resumed or retried, a running one 
 	await rejectsWith(prepareJob(repo, feature, { ...options, retry: true }), "job-active");
 	await writeStatus(job, "failed", { code: "provider-error" });
 
-	const edited = join(job.checkout.root, "a.txt");
-	await writeFile(edited, "unfinished work\n");
-	await rejectsWith(prepareJob(repo, feature, { ...options, retry: true }), "checkout-changed");
-	assert.equal(await readFile(edited, "utf8"), "unfinished work\n");
-	git(job.checkout.root, "restore", "a.txt");
-
 	const plain = await prepareJob(repo, feature, options);
 	assert.deepEqual([plain.job.id, plain.reused, (await readStatus(job)).phase], [job.id, true, "failed"]);
 	await rejectsWith(writeStatus(job, "launched"), "invalid-transition");
@@ -333,6 +319,31 @@ test("a job whose Pi process has ended can be resumed or retried, a running one 
 	const { phase, attempt, detail } = await readStatus(job);
 	assert.deepEqual({ phase, attempt, detail }, { phase: "prepared", attempt: 2, detail: {} });
 	await writeStatus(job, "launched");
+});
+
+test("a retry of a review that left files behind gets a new worktree and keeps the old one", async (t) => {
+	const { repo, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, options);
+	await writeStatus(job, "failed", { code: "provider-error" });
+	const edited = join(job.checkout.root, "a.txt");
+	const report = join(job.checkout.root, "coverage", "out.txt");
+	await writeFile(edited, "unfinished work\n");
+	await mkdir(dirname(report));
+	await writeFile(report, "coverage\n");
+	await rejectsWith(retryJob(job), "checkout-changed");
+
+	const next = await prepareJob(repo, feature, { ...options, retry: true });
+	assert.deepEqual([next.reused, (await readStatus(next.job)).phase], [false, "prepared"]);
+	assert.notEqual(next.job.checkout.root, job.checkout.root);
+	assert.equal(next.job.target.head, job.target.head);
+	await verifyJob(next.job);
+	assert.deepEqual(
+		[await readFile(edited, "utf8"), await readFile(report, "utf8")],
+		["unfinished work\n", "coverage\n"],
+	);
+	assert.equal((await readStatus(job)).phase, "failed");
+	const again = await prepareJob(repo, feature, { ...options, retry: true });
+	assert.deepEqual([again.job.id, again.reused], [next.job.id, true]);
 });
 
 test("a retry never resets a completed review", async (t) => {
@@ -395,20 +406,19 @@ test("local changes are reviewed in place with the user's normal Pi startup", as
 	assert.equal(linkedWorktrees(repo).length, 0);
 	assert.equal(job.checkout.root, repo);
 	assert.equal(launch.cwd, repo);
-	assert.ok(!launch.argv.includes("--no-approve") && !launch.argv.includes("--approve"));
 
 	await writeFile(join(repo, "b.txt"), "changed\n");
 	await rejectsWith(verifyJob(job), "checkout-changed");
 	assert.notEqual((await prepareJob(repo, { kind: "uncommitted" }, options)).job.id, job.id);
 });
 
-test("pinned-source jobs refuse local reviews in prepared worktrees rather than ignoring edits", async (t) => {
+test("changes made in a review worktree can be reviewed there", async (t) => {
 	const { repo, feature } = await setup(t);
 	const { job } = await prepareJob(repo, feature, options);
 	await writeFile(join(job.checkout.root, "a.txt"), "changed\n");
-	assert.equal(await isUntrustedWorktree(job.checkout.root), true);
 	for (const request of [{ kind: "uncommitted" }, { kind: "folder", paths: ["."] }]) {
-		await rejectsWith(prepareJob(job.checkout.root, request, options), "local-in-isolated");
+		const local = await prepareJob(job.checkout.root, request, options);
+		assert.equal(local.launch.cwd, job.checkout.root);
 	}
 	assert.equal(await readFile(join(job.checkout.root, "a.txt"), "utf8"), "changed\n");
 });
@@ -442,10 +452,7 @@ test("a job file is refused when it is elsewhere, linked or altered", async (t) 
 	const altered = {
 		"job-version": [{ schema: 2 }],
 		"job-invalid": [
-			{ isolated: false },
-			{ isolated: false, launchDir: job.checkout.root },
 			{ sessionDir: base },
-			{ launchDir: job.checkout.root },
 			{ id: "00000000-0000-4000-8000-000000000000" },
 			{ file: outside },
 			{ checkout: { ...job.checkout, commonDir: base } },
@@ -502,9 +509,33 @@ test("worktrees stay inside the chosen root and never in the user's checkout", a
 	roots.push((await prepareJob(other, feature, { ...options, worktreeRoot })).job.checkout.root);
 	assert.deepEqual(
 		roots.map(dirname),
-		roots.map(() => worktreeRoot),
+		roots.map(() => join(worktreeRoot, "my-repo")),
 	);
 	assert.equal(new Set(roots).size, roots.length);
+});
+
+test("a worktree has a short readable path, and a used name is never given to another review", async (t) => {
+	const { base, repo, feature } = await setup(t);
+	const place = join(base, ".local", "state", "pi-review", "worktrees", "my-repo");
+	const { job } = await prepareJob(repo, feature, options);
+	assert.deepEqual([job.checkout.root, job.checkout.branch], [join(place, "branch-feature"), "review-branch-feature"]);
+	// A repeated request reuses the review and must not use up a name.
+	await prepareJob(repo, { ...feature, ref: "refs/heads/feature" }, options);
+	const second = await prepareJob(repo, feature, { ...options, secondOpinion: true });
+	assert.equal(second.job.checkout.root, join(place, "branch-feature-2"));
+
+	git(repo, "worktree", "remove", second.job.checkout.root);
+	git(repo, "branch", "-D", second.job.checkout.branch);
+	git(repo, "branch", "review-branch-feature-3");
+	await mkdir(join(place, "branch-feature-4"));
+	const next = await prepareJob(repo, feature, { ...options, extra: "again" });
+	assert.equal(next.job.checkout.root, join(place, "branch-feature-5"));
+
+	// Another agent directory shares the default root, but not the job registry.
+	git(repo, "worktree", "remove", job.checkout.root);
+	git(repo, "branch", "-D", job.checkout.branch);
+	process.env.PI_CODING_AGENT_DIR = join(base, "second agent");
+	assert.equal((await prepareJob(repo, feature, options)).job.checkout.root, join(place, "branch-feature-6"));
 });
 
 test("a failed preparation reports its reason and does not block the next one", async (t) => {

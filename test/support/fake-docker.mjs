@@ -84,11 +84,12 @@ export async function fakeDocker(t, control = {}) {
 	return {
 		location: { executable, socket },
 		set,
+		// A test can read while a call is being written: only a line with its line break is complete.
 		calls: () =>
 			existsSync(log)
 				? readFileSync(log, "utf8")
-						.trim()
 						.split("\n")
+						.slice(0, -1)
 						.map((line) => JSON.parse(line))
 				: [],
 		containers: () => readdirSync(path.join(home, "containers")),

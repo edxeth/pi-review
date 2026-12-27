@@ -13,7 +13,7 @@ import {
 	resolveRevision,
 	snapshot,
 	upstreamDrift,
-} from "./target-git.mjs";
+} from "./git.mjs";
 import {
 	formatRepository,
 	listOpen,
@@ -21,11 +21,11 @@ import {
 	readIssue,
 	readPullRequest,
 	resolveRepository,
-} from "./target-github.mjs";
-import { TargetError } from "./target-process.mjs";
+} from "./github.mjs";
+import { TargetError } from "./process.mjs";
 
-export { assertSafeCheckout, git, identify, isClean, snapshot } from "./target-git.mjs";
-export { TargetError } from "./target-process.mjs";
+export { assertSafeCheckout, git, identify, isClean, snapshot } from "./git.mjs";
+export { TargetError } from "./process.mjs";
 
 const DEFAULT_COMMIT_LIMIT = 200;
 

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { fuzzyFilter, Input, SelectList, truncateToWidth } from "@earendil-works/pi-tui";
 import type { Component, Focusable, SelectItem } from "@earendil-works/pi-tui";
@@ -15,8 +16,8 @@ import {
 	TARGET_KINDS,
 	THINKING_LEVELS,
 	updateSettings,
-} from "./lib/settings.mjs";
-import type { Choice, Profile, Selection, Settings, TargetKind, ThinkingLevel } from "./lib/settings.mjs";
+} from "../settings.mjs";
+import type { Choice, Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
 
 /** The part of Pi's extension API that changes the session's model and thinking level. */
 type ModelControls = Pick<ExtensionAPI, "setModel" | "getThinkingLevel" | "setThinkingLevel">;
@@ -100,6 +101,39 @@ export async function restoreSelection(
 			{ cause: error },
 		);
 	}
+}
+
+/**
+ * Replace the model that the Pi settings of a reviewed change chose for this session. A reviewed change must not
+ * choose the provider that receives its code, neither for the review nor for the conversation after it.
+ *
+ * Uses the model of the review, or else the default in the user's own Pi settings. Does nothing when the project's
+ * settings choose no model. Call it only in a trusted review worktree, before the review starts.
+ *
+ * @throws SettingsError no-model when the user's settings name no default, or as {@link applySelection}.
+ */
+export async function replaceProjectModel(
+	pi: ModelControls,
+	ctx: ExtensionContext,
+	selection: Selection,
+): Promise<void> {
+	const settings = SettingsManager.create(ctx.cwd);
+	const project = settings.getProjectSettings();
+	// Pi starts with the first enabled model when its default is not among them.
+	if (!project.defaultProvider && !project.defaultModel && !project.enabledModels) {
+		return;
+	}
+	const { defaultProvider, defaultModel } = settings.getGlobalSettings();
+	const ref = selection.model ?? (defaultProvider && defaultModel ? defaultProvider + "/" + defaultModel : undefined);
+	if (ref === undefined) {
+		throw new SettingsError(
+			"no-model",
+			"The Pi settings of the reviewed change choose a model, and your own settings name no default. Set a default model in Pi and use --retry, or prepare the review again with --model.",
+		);
+	}
+	const model = findModel(ctx, ref);
+	requireCredentials(ctx, model);
+	await switchTo(pi, ctx, model, undefined);
 }
 
 function modelRef(model: Model<Api>): string {

@@ -1,6 +1,6 @@
 import type { FollowUp, FollowUpErrorCode } from "./follow-up.mjs";
-import type { Selection } from "./settings.mjs";
-import type { Identity, Request, Resolved } from "./targets.mjs";
+import type { Selection } from "../settings.mjs";
+import type { Identity, Request, Resolved } from "../targets/targets.mjs";
 
 /** One prepared review. It never changes after it is stored; progress is in its status. */
 export type Job = {
@@ -30,21 +30,15 @@ export type Job = {
 	readonly full?: boolean;
 	/** Issues only: a reproduction may be proposed. It permits no command: each run needs its own approval. */
 	readonly reproduce?: boolean;
-	/**
-	 * The checkout is untrusted: start Pi in `launchDir` without project trust and context files.
-	 * False only for uncommitted and folder reviews of a checkout that pi-review did not prepare.
-	 */
-	readonly isolated: boolean;
 	/** Private directory for the Pi sessions of this job, outside the checkout. */
 	readonly sessionDir: string;
-	/** Working directory of Pi: a neutral directory when `isolated`, else the checkout. */
-	readonly launchDir: string;
 };
 
 /** How to start Pi for a job. Pass `argv` as separate arguments, never through a shell. */
 export type Launch = {
 	readonly executable: string;
 	readonly argv: Array<string>;
+	/** The checkout to review. */
 	readonly cwd: string;
 	/** Display title without control characters or remote text. */
 	readonly title: string;
@@ -92,11 +86,11 @@ export type PrepareOptions = {
 	readonly full?: boolean;
 	/** Issues only: allow the reviewer to propose a reproduction. It permits no command. */
 	readonly reproduce?: boolean;
-	/** Absolute directory for new worktrees. Default: `worktrees` in pi-review's state directory. */
+	/** Absolute directory for new worktrees, one folder per repository. Default: `~/.local/state/pi-review/worktrees`. */
 	readonly worktreeRoot?: string;
 	/** Ask for a separate review of a target that already has one. */
 	readonly secondOpinion?: boolean;
-	/** Make an earlier job of this request that did not complete launchable again. */
+	/** Make an earlier job of this request that did not complete launchable again, or replace it when its files changed. */
 	readonly retry?: boolean;
 };
 
@@ -110,8 +104,7 @@ export type JobErrorCode =
 	| "job-active"
 	/** It cannot be proved that the job's process has ended, for example on another machine. */
 	| "job-owner-unknown"
-	/** A state, worktree or launch directory is not safe to use. */
-	| "local-in-isolated"
+	/** A state or worktree directory is not safe to use. */
 	| "unsafe-location"
 	| "worktree-failed"
 	/** The checkout is gone, or Git no longer has it registered. */
@@ -145,7 +138,8 @@ export class JobError extends Error {
  * mode and follow-up baseline give the same job (`reused: true`) in whatever phase it is: read its status before
  * offering a launch. `full` and `secondOpinion` reuse only a job that was not launched yet. With `retry`,
  * a job that failed, was cancelled or lost its process becomes `prepared` again when its checkout is
- * unchanged. A completed job is never reset. PRs, issues, branches and commits get a new worktree
+ * unchanged. When files in its own worktree changed, a new job with a new worktree replaces it (`reused: false`), and
+ * the old worktree and conversation stay. A completed job is never reset. PRs, issues, branches and commits get a new worktree
  * and branch; no existing checkout, branch or file is changed or removed, also after a failure.
  *
  * Preparing does not start Pi. Call `writeStatus(job, "launched")` before starting it.
@@ -158,19 +152,16 @@ export function prepareJob(
 	options: PrepareOptions,
 ): Promise<{ job: Job; launch: Launch; reused: boolean }>;
 
-/** Retry the same unfinished job after checking its owner and checkout. */
+/** Retry the same unfinished job after checking its owner and checkout. Changed files refuse it: see `prepareJob`. */
 export function retryJob(job: Job): Promise<void>;
-
-/** Refuse local targets in isolated review worktrees: their tools see only pinned objects. */
-export function assertLocalReviewAllowed(cwd: string): Promise<void>;
 
 /** Read a prepared job. Only a file in pi-review's private state directory is accepted. */
 export function loadJob(file: string): Promise<Job>;
 
 /**
  * Check before a launch, and again before content goes to a model, that the job's checkout is
- * registered, at the pinned revision and branch and unchanged, and that its isolation is intact.
- * Isolation and placement are checked first, so `checkout-changed` means that only files differ, as
+ * registered, at the pinned revision and branch and unchanged.
+ * Placement is checked first, so `checkout-changed` means that only files differ, as
  * they do when a session with edits is resumed. The baseline of a follow-up is checked before all of these. Remote
  * changes are not checked: see `checkFreshness`.
  *
@@ -200,7 +191,8 @@ export function readStatus(job: Pick<Job, "id">): Promise<JobStatus>;
 
 /**
  * Whether a directory is in a checkout that pi-review prepared, also when it was moved or copied, or
- * its job is over. Deny project trust when this is true or when it rejects.
+ * its job is over. Do not use its project review settings when this is true or when it rejects: the
+ * reviewed change must not choose the model that receives it.
  */
 export function isUntrustedWorktree(cwd: string): Promise<boolean>;
 

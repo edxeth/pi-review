@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
-import { run, TargetError } from "./target-process.mjs";
+import { run, TargetError } from "./process.mjs";
 
 const LOCAL_TIMEOUT_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 60_000;
@@ -176,9 +176,6 @@ const gitLine = async (cwd, args, options) => withoutFinalNewline(await gitRaw(c
 /** Implements the exported `git`; see targets.d.mts. */
 export async function git(cwd, args) {
 	const result = await tryGit(cwd, args, { lazyFetch: true });
-	if (args[0] === "grep" && result.exitCode === 1) {
-		return "(no matches)";
-	}
 	if (result.exitCode !== 0) {
 		throw gitFailure(args, result);
 	}

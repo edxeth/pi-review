@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
-  "supportEntry": ["test/jobs-worker.mjs"],
+  "supportEntry": ["test/support/jobs-worker.mjs"],
   "baselines": {
     "deadCode": "fallow-baselines/dead-code.json",
     "health": "fallow-baselines/health.json",

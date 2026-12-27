@@ -1,5 +1,5 @@
-import { listRemotes } from "./target-git.mjs";
-import { run, TargetError } from "./target-process.mjs";
+import { listRemotes } from "./git.mjs";
+import { run, TargetError } from "./process.mjs";
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const PAGINATED_TIMEOUT_MS = 5 * 60_000;

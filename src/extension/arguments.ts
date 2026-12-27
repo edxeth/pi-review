@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import type { Request } from "./lib/targets.mjs";
+import type { Request } from "../targets/targets.mjs";
 
 /** Preserve path boundaries without evaluating shell expressions. */
 export function words(value: string): Array<string> {

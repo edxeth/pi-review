@@ -1,7 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import {
-	assertLocalReviewAllowed,
 	assertOutside,
 	assertPristine,
 	createWorktree,
@@ -10,13 +9,14 @@ import {
 	planWorktree,
 	registerGitDir,
 	releasePins,
+	releaseWorktree,
 	repositoryName,
 	verifyJob as verifyCheckout,
 	verifyPlacement,
-} from "./jobs-checkout.mjs";
+} from "./checkout.mjs";
 import { resolveFollowUp, verifyFollowUp } from "./follow-up.mjs";
-import { append, readLast } from "./jobs-journal.mjs";
-import { processState } from "./jobs-process.mjs";
+import { append, readLast } from "./journal.mjs";
+import { processState } from "./process.mjs";
 import {
 	advance,
 	agentDirOverride,
@@ -40,10 +40,10 @@ import {
 	statOf,
 	writeDraft,
 	writeStatus,
-} from "./jobs-state.mjs";
-import { identify, resolveTarget, snapshot } from "./targets.mjs";
+} from "./state.mjs";
+import { identify, resolveTarget, snapshot } from "../targets/targets.mjs";
 
-export { assertLocalReviewAllowed, isUntrustedWorktree, JobError, loadJob, readStatus, writeStatus };
+export { isUntrustedWorktree, JobError, loadJob, readStatus, writeStatus };
 
 /** See jobs.d.mts. */
 export async function verifyJob(job, options) {
@@ -193,7 +193,19 @@ export async function retryJob(job) {
 	) {
 		throw new JobError("invalid-transition", "Only an unfinished attempt can be retried", { jobId: job.id });
 	}
-	await reopen(state, job, last);
+	try {
+		await reopen(state, job, last);
+	} catch (error) {
+		// This job is bound to its checkout, so only a new job can start over beside the files that were left there.
+		if (error?.code !== "checkout-changed") {
+			throw error;
+		}
+		throw new JobError(
+			"checkout-changed",
+			`${error.message}. Review the same target again with --retry instead of resuming this job: that keeps these files and starts over`,
+			{ jobId: job.id, cause: error },
+		);
+	}
 }
 
 /** The job to hand out again instead of a new one, or undefined when a new one is due. */
@@ -229,7 +241,15 @@ async function reuse(state, id, { retry, another }) {
 			throw error;
 		}
 	} else if (retry && phase !== "completed") {
-		await reopen(state, job, last);
+		try {
+			await reopen(state, job, last);
+		} catch (error) {
+			// A review may run tests, which can leave files. They stay in the old worktree; the retry gets a new one.
+			if (error?.code !== "checkout-changed" || !hasOwnWorktree(job)) {
+				throw error;
+			}
+			return undefined;
+		}
 	}
 	return job;
 }
@@ -286,9 +306,6 @@ export async function prepareJob(cwd, request, options) {
 	const origin = await identify(cwd);
 	await assertOutside(origin, state, "pi-review state directory");
 	const local = isLocalKind(request.kind);
-	if (local) {
-		await assertLocalReviewAllowed(origin.root);
-	}
 	const { kind, ref, base, paths, repo } = request;
 	const requestKey = digest({
 		repository: origin.commonDir,
@@ -302,6 +319,7 @@ export async function prepareJob(cwd, request, options) {
 
 	const id = await reserve(state, join(state, "keys", requestKey));
 	let claimed = false;
+	let planned;
 	try {
 		const target = await resolveTarget(cwd, request, { jobId: id });
 		if (local && target.head !== origin.head) {
@@ -314,9 +332,11 @@ export async function prepareJob(cwd, request, options) {
 				jobId: id,
 			});
 		}
-		const { file, sessionDir, launchDir } = pathsOf(state, id);
-		const isolated = !local;
-		const checkout = local ? origin : await planWorktree(state, origin, target, id, worktreeRoot);
+		const { file, sessionDir } = pathsOf(state, id);
+		if (!local) {
+			planned = await planWorktree(state, origin, target, id, worktreeRoot);
+		}
+		const checkout = planned ?? origin;
 		const draft = {
 			schema: 1,
 			id,
@@ -333,9 +353,7 @@ export async function prepareJob(cwd, request, options) {
 			...(followUp && { followUp }),
 			...(full && { full }),
 			...(reproduce && { reproduce }),
-			isolated,
 			sessionDir,
-			launchDir: isolated ? launchDir : checkout.root,
 		};
 		await writeDraft(state, draft);
 		await advance(state, id, await lastStatus(state, id), "fetched");
@@ -355,7 +373,7 @@ export async function prepareJob(cwd, request, options) {
 		}
 
 		if (!local) {
-			await createWorktree(state, draft);
+			await createWorktree(draft);
 		}
 		const job = await finish(state, draft);
 		return { job, launch: await launchFor(job), reused: false };
@@ -369,6 +387,9 @@ export async function prepareJob(cwd, request, options) {
 		// Without the claim this job has no checkout and nobody was told about it: another job is used, or none.
 		if (!claimed) {
 			await discardJob(state, id);
+			if (planned) {
+				await releaseWorktree(state, planned);
+			}
 			await releasePins(origin, id);
 		}
 	}
@@ -398,11 +419,10 @@ export async function launchFor(job) {
 			job.file,
 			"--session-dir",
 			job.sessionDir,
-			...(job.isolated ? ["--no-approve", "--no-context-files", "--no-mcp", "--exclude-tools", "codemode"] : []),
 			// A terminal host may not pass our environment on, and the job is only valid in this agent directory.
 			...(agentDir === undefined ? [] : ["--agent-dir", agentDir]),
 		],
-		cwd: job.launchDir,
+		cwd: job.checkout.root,
 		title: titleOf(job),
 		jobFile: job.file,
 	};

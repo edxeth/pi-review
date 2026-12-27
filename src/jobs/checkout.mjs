@@ -1,8 +1,17 @@
-import { mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createExclusive } from "./jobs-journal.mjs";
-import { digest, findState, registries, isLocalKind, JobError, pathsOf, statOf } from "./jobs-state.mjs";
-import { assertSafeCheckout, git, identify, isClean, snapshot } from "./targets.mjs";
+import { createExclusive } from "./journal.mjs";
+import {
+	defaultWorktreeRoot,
+	digest,
+	findState,
+	registries,
+	isLocalKind,
+	JobError,
+	statOf,
+	worktreeNames,
+} from "./state.mjs";
+import { assertSafeCheckout, git, identify, isClean, snapshot } from "../targets/targets.mjs";
 
 /** Canonical path, also for a path whose last parts do not exist yet. */
 async function canonical(path) {
@@ -53,28 +62,54 @@ export function repositoryName(commonDir) {
 	return name === ".git" ? basename(dirname(commonDir)) : name.replace(/\.git$/, "");
 }
 
+/** Whether neither a file nor a branch has this name yet. */
+async function isUnused(origin, root, branch) {
+	if ((await statOf(root)) !== undefined) {
+		return false;
+	}
+	// Also matches branches below this name, which Git cannot keep beside it.
+	return !(await git(origin.root, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${branch}`]));
+}
+
 /**
- * Choose where a new worktree goes. Nothing is created except the root directory.
+ * Reserve a readable place for a new worktree: <root>/<repository>/pr-31, or pr-31-2 when that name was used before.
+ * A path is never handed out twice, also not to another agent directory, so an old job cannot mean a newer worktree.
  *
- * @returns {Promise<import("./targets.mjs").Identity>} The checkout as it has to be once it exists.
+ * @returns {Promise<import("../targets/targets.mjs").Identity>} The checkout as it has to be once it exists.
  */
 export async function planWorktree(state, origin, target, id, worktreeRoot) {
 	if (worktreeRoot !== undefined && !isAbsolute(worktreeRoot)) {
 		throw new JobError("invalid-options", "The worktree root must be an absolute path");
 	}
-	const wanted = await canonical(worktreeRoot ?? join(state, "worktrees"));
-	await assertOutside(origin, wanted, "worktree root");
+	const repository = slug(repositoryName(origin.commonDir), 40);
+	const directory = await canonical(join(worktreeRoot ?? defaultWorktreeRoot(), repository));
+	await assertOutside(origin, directory, "worktree directory");
 	await assertSafeCheckout(origin.root, target.head);
-	await mkdir(wanted, { recursive: true, mode: 0o700 });
+	for (const path of [directory, worktreeNames()]) {
+		await mkdir(path, { recursive: true, mode: 0o700 });
+	}
 
 	const what = target.number ?? (target.kind === "commit" ? target.head.slice(0, 12) : (target.source ?? ""));
-	const suffix = digest([origin.commonDir, target.kind, target.head, id]).slice(0, 12);
-	const name = `${slug(`${target.kind}-${what}`, 40)}-${suffix}`;
-	const root = join(await realpath(wanted), `${slug(repositoryName(origin.commonDir), 40)}-${name}`);
-	if ((await statOf(root)) !== undefined) {
-		throw new JobError("unsafe-location", `${root} already exists`);
+	const base = slug(`${target.kind}-${what}`, 40);
+	for (let count = 1; ; count += 1) {
+		const name = count === 1 ? base : `${base}-${count}`;
+		const root = join(directory, name);
+		const branch = `review-${name}`;
+		if (!(await isUnused(origin, root, branch))) {
+			continue;
+		}
+		if (!(await createExclusive(worktreeNames(), `${digest(root)}.json`, { jobId: id, path: root }))) {
+			continue;
+		}
+		await register(state, id, root);
+		return { root, commonDir: origin.commonDir, head: target.head, branch };
 	}
-	return { root, commonDir: origin.commonDir, head: target.head, branch: `pi-review-${name}` };
+}
+
+/** Give back the place of a job that is not going to exist. */
+export async function releaseWorktree(state, { root }) {
+	await rm(registration(state, root), { force: true });
+	await rm(join(worktreeNames(), `${digest(root)}.json`), { force: true });
 }
 
 /** Whether the job has a worktree of its own, not the checkout that the user started from. */
@@ -82,8 +117,12 @@ export function hasOwnWorktree(job) {
 	return !isLocalKind(job.target.kind);
 }
 
+const registration = (state, path) => join(state, "checkouts", `${digest(path)}.json`);
+
+/** @returns {Promise<boolean>} False when the path is registered already. */
 async function register(state, jobId, path) {
-	await createExclusive(join(state, "checkouts"), `${digest(path)}.json`, { jobId, path });
+	const file = registration(state, path);
+	return createExclusive(dirname(file), basename(file), { jobId, path });
 }
 
 /** Drop the refs that `resolveTarget` pinned for a job that is not going to exist. */
@@ -116,10 +155,9 @@ async function linkedGitDir(directory) {
 	return target && canonical(resolve(directory, target));
 }
 
-/** Create the planned worktree. Its path is registered as untrusted before any file appears there. */
-export async function createWorktree(state, job) {
+/** Create the planned worktree. */
+export async function createWorktree(job) {
 	const { root, head, branch } = job.checkout;
-	await register(state, job.id, root);
 	try {
 		// Quiet: when this process is killed, Git can still finish. Its message would fail on the closed pipe, and Git
 		// would then remove the worktree again, perhaps after another process has found it complete.
@@ -129,7 +167,7 @@ export async function createWorktree(state, job) {
 	}
 }
 
-/** Keep the isolation of a finished worktree also when the user moves it. */
+/** Recognize a finished worktree also when the user moves it. */
 export async function registerGitDir(state, job) {
 	await register(state, job.id, await linkedGitDir(job.checkout.root));
 }
@@ -145,7 +183,7 @@ export async function isUntrustedWorktree(cwd) {
 			return false;
 		}
 		for (const state of states) {
-			if (await statOf(join(state, "checkouts", `${digest(path)}.json`))) {
+			if (await statOf(registration(state, path))) {
 				return true;
 			}
 		}
@@ -193,48 +231,15 @@ export async function assertPristine(job) {
 	}
 }
 
-/** A pinned Git reader cannot see working files, index entries or untracked changes. */
-export async function assertLocalReviewAllowed(cwd) {
-	if (await isUntrustedWorktree(cwd)) {
-		throw new JobError(
-			"local-in-isolated",
-			"This isolated review checkout exposes committed Git objects only. Review local files in your trusted development checkout, or commit the changes on a separate branch and review that commit.",
-		);
-	}
-}
-
 /** See jobs.d.mts. */
 export async function verifyJob(job, options) {
-	const state = await findState(job.id);
-	if (state === undefined) {
+	if ((await findState(job.id)) === undefined) {
 		throw new JobError("job-not-found", "There are no prepared review jobs");
-	}
-	const paths = pathsOf(state, job.id);
-	if (isLocalKind(job.target.kind)) {
-		await assertLocalReviewAllowed(job.checkout.root);
-	}
-	const fail = (code, message) => {
-		throw new JobError(code, message, { jobId: job.id });
-	};
-	if (job.isolated) {
-		if (job.launchDir !== paths.launchDir || job.sessionDir !== paths.sessionDir) {
-			fail("job-invalid", `Job ${job.id} has an unexpected launch or session directory`);
-		}
-		if (!(await isUntrustedWorktree(job.checkout.root))) {
-			fail("unsafe-location", `${job.checkout.root} is not registered as an untrusted checkout`);
-		}
-		for (const directory of [job.launchDir, job.sessionDir]) {
-			if (!(await statOf(directory))?.isDirectory()) {
-				fail("unsafe-location", `${directory} is not a directory`);
-			}
-		}
-		const names = await readdir(job.launchDir);
-		if (names.includes(".pi") || names.includes(".agents")) {
-			fail("unsafe-location", `${job.launchDir} contains project settings; it must stay neutral`);
-		}
 	}
 	await verifyPlacement(job, options);
 	if ((await snapshot(job.checkout.root)) !== job.snapshot) {
-		fail("checkout-changed", `Files in ${job.checkout.root} changed after the review was prepared`);
+		throw new JobError("checkout-changed", `Files in ${job.checkout.root} changed after the review was prepared`, {
+			jobId: job.id,
+		});
 	}
 }

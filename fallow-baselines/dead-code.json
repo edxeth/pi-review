@@ -21,11 +21,11 @@
     "identity": "dc1",
     "unused_files": [],
     "unused_exports": [
-      "unused-export:lib/target-git.mjs:tryGit",
-      "unused-export:lib/targets.mjs:TargetError"
+      "unused-export:src/targets/git.mjs:tryGit",
+      "unused-export:src/targets/targets.mjs:TargetError"
     ],
     "unused_types": [
-      "unused-type:instructions.ts:ReviewContext"
+      "unused-type:src/extension/instructions.ts:ReviewContext"
     ],
     "private_type_leaks": [],
     "deprecated_exports_in_use": [],
@@ -57,7 +57,7 @@
     "unlisted_dependencies": [],
     "unlisted_binaries": [],
     "duplicate_exports": [
-      "duplicate-export:verifyJob:lib/jobs-checkout.mjs|lib/jobs.mjs"
+      "duplicate-export:verifyJob:src/jobs/checkout.mjs|src/jobs/jobs.mjs"
     ],
     "duplicate_export_aliases": [],
     "type_only_dependencies": [],

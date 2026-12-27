@@ -37,7 +37,7 @@ The CLI takes a **source** branch and requires `--base`. In contrast, `/review b
 | --- | --- |
 | `--cwd DIR` | Starts in the supplied directory. |
 | `--repo HOST/OWNER/REPO` | Selects the GitHub repository. The host defaults to `github.com`. |
-| `--worktree-root DIR` | Places new worktrees under this absolute path. |
+| `--worktree-root DIR` | Places new worktrees in a folder per repository under this absolute path. |
 | `--all` | Selects all open issues or all open pull requests. Add `--drafts` to include draft pull requests. |
 | `--project-settings` | Reads the starting checkout's project overrides. Use this only for trusted projects. |
 | `--model`, `--thinking`, `--profile`, `--instructions` | Apply [review settings and guidance](reference.md) to this request. The old `--extra` spelling is still accepted. |
@@ -47,7 +47,7 @@ The CLI takes a **source** branch and requires `--base`. In contrast, `/review b
 | `--reproduce` | Allow the issue reviewer to request [live runs](setup.md#reproduce-an-issue). You still approve each run. |
 | `--dry-run` | Resolves metadata without creating jobs or worktrees. A remote comparison can have unresolved fields. |
 | `--prepare` | Prepares the checkout and job without starting Pi. |
-| `--retry` | Retries an unfinished job if the checkout still matches. |
+| `--retry` | Retries an unfinished job. If the review left changed files in its worktree, the retry gets a new job and worktree, and the old one stays. |
 | `--second-opinion` | Requests an independent review without resetting a completed job. |
 
 ## Jobs
@@ -65,6 +65,8 @@ A job file identifies one review. A prepared job hasn't started. `resume` starts
 
 Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
 
+`resume JOB_FILE --retry` needs unchanged files, because a job belongs to its worktree. If it reports `checkout-changed`, run the original review command with `--retry` instead.
+
 `result` returns the visible answer for a completed job, not the transcript. Match the job ID, attempt, and revision before combining results. The freshness value describes the check at completion.
 
 ## Output
@@ -77,4 +79,4 @@ JSON responses use schema 1. Check each element of `items` in a batch. A failed 
 
 ## Private state
 
-New installations keep job records, sessions, results, and default worktrees under `~/.local/state/pi-review/`, separate from preferences. Existing registries with jobs or tracked worktrees stay in place to preserve their paths and trust checks. Keep this data private.
+New installations keep job records, sessions, results, and default worktrees under `~/.local/state/pi-review/`, separate from preferences. Existing registries with jobs or tracked worktrees stay in place to preserve their paths. Keep this data private.

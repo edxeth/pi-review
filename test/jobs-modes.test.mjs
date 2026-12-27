@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { loadJob, prepareJob, readStatus, retryJob, verifyJob, writeStatus } from "../lib/jobs.mjs";
+import { loadJob, prepareJob, readStatus, retryJob, verifyJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh, write } from "./support/target-repos.mjs";
 
 // Review modes run against the real gh and a local server, like targets-github.test.mjs.
@@ -283,8 +283,6 @@ test(
 		// Reopening skips no other check. A resumed session accepts "checkout-changed", so that must not hide an altered report.
 		write(job.checkout.root, { "topic.txt": "edited" });
 		await rejectsWith(verifyJob(job, { resume: true }), "checkout-changed");
-		mkdirSync(path.join(job.launchDir, ".pi"));
-		await rejectsWith(verifyJob(job, { resume: true }), "unsafe-location");
 		writeFileSync(resultOf(first), report.replace("PRIVATE", "ALTERED"), { mode: 0o600 });
 		await rejectsWith(verifyJob(job, { resume: true }), "follow-up-unreliable");
 	},

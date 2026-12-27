@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { chmod, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { listCheckpoints, resolveFollowUp, verifyFollowUp } from "../lib/follow-up.mjs";
-import { advance, commitJob, createJob, lastStatus, openState, pathsOf, writeStatus } from "../lib/jobs-state.mjs";
-import { identify } from "../lib/targets.mjs";
+import { listCheckpoints, resolveFollowUp, verifyFollowUp } from "../src/jobs/follow-up.mjs";
+import { advance, commitJob, createJob, lastStatus, openState, pathsOf, writeStatus } from "../src/jobs/state.mjs";
+import { identify } from "../src/targets/targets.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
 delete process.env.PI_CODING_AGENT_DIR;
@@ -49,7 +49,7 @@ let clock = 0;
 async function review(root, target, { followUp, report = "[P1] Finding", phase = "completed" } = {}) {
 	const state = await openState();
 	const id = await createJob(state);
-	const { file, sessionDir, launchDir } = pathsOf(state, id);
+	const { file, sessionDir } = pathsOf(state, id);
 	const origin = await identify(root);
 	const job = await commitJob(state, {
 		schema: 1,
@@ -59,13 +59,11 @@ async function review(root, target, { followUp, report = "[P1] Finding", phase =
 		origin,
 		request: { kind: target.kind, ref: String(target.number) },
 		target,
-		checkout: { ...origin, root: newPath("worktree"), head: target.head, branch: "pi-review-x" },
+		checkout: { ...origin, root: newPath("worktree"), head: target.head, branch: "review-x" },
 		snapshot: "v1-x",
 		selection: { modelSource: "pi", thinkingSource: "pi", strictThinking: false, model: "example/selected" },
 		...(followUp && { followUp }),
-		isolated: true,
 		sessionDir,
-		launchDir,
 	});
 	for (const next of ["fetched", "prepared"]) {
 		await advance(state, id, await lastStatus(state, id), next);

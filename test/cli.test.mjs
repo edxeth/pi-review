@@ -72,7 +72,7 @@ async function tracker() {
 		});
 	/** Move a prepared job through these phases in another process, as Pi does. */
 	const advance = ({ id }, ...phases) => {
-		const jobs = new URL("../lib/jobs.mjs", import.meta.url).href;
+		const jobs = new URL("../src/jobs/jobs.mjs", import.meta.url).href;
 		const code = `import { writeStatus } from ${JSON.stringify(jobs)};
 			for (const phase of ${JSON.stringify(phases)}) await writeStatus({ id: ${JSON.stringify(id)} }, phase);`;
 		execFileSync(process.execPath, ["--input-type=module", "-e", code], { env });
@@ -155,13 +155,14 @@ test("a failed revision does not discard another prepared job or duplicate it on
 	assert.equal(items[1].head, head);
 	assert.equal(git("rev-parse", "HEAD"), base);
 	const launch = items[1].launch;
-	assert.notEqual(launch.cwd, items[1].checkout);
-	assert.ok(launch.argv.includes("--no-approve") && launch.argv.includes("--no-context-files"));
+	assert.equal(launch.cwd, items[1].checkout);
 	assert.equal(launch.argv[launch.argv.indexOf("--review-job") + 1], items[1].jobFile);
 	const again = run(...args).items[1];
 	assert.equal(again.decision, "existing");
 	assert.equal(again.id, items[1].id);
 	assert.equal(run("status", again.jobFile).status.phase, "prepared");
+	const refused = run("settings", "--project-settings", "--cwd", launch.cwd);
+	assert.equal(refused.error.code, "USAGE", "a review worktree cannot supply review settings");
 });
 test("invalid invocations return a structured error without opening a session", (t) => {
 	const { run } = cli(t);
@@ -271,7 +272,7 @@ test("failed jobs retain their identity and can be retried by file", (t) => {
 	const { run, head, root, cwd } = cli(t);
 	const args = ["commit", head, "--prepare", "--worktree-root", join(root, "trees")];
 	const first = run(...args).items[0];
-	const jobsUrl = new URL("../lib/jobs.mjs", import.meta.url).href;
+	const jobsUrl = new URL("../src/jobs/jobs.mjs", import.meta.url).href;
 	execFileSync(
 		process.execPath,
 		[

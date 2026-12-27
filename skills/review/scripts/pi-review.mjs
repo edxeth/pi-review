@@ -8,11 +8,11 @@ import { resolve, dirname, join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { identify, listTargets, resolveTarget } from "../../../lib/targets.mjs";
-import { readSettings, resolveSettings } from "../../../lib/settings.mjs";
-import { listCheckpoints, resolveFollowUp } from "../../../lib/follow-up.mjs";
+import { identify, listTargets, resolveTarget } from "../../../src/targets/targets.mjs";
+import { readSettings, resolveSettings } from "../../../src/settings.mjs";
+import { listCheckpoints, resolveFollowUp } from "../../../src/jobs/follow-up.mjs";
 import {
-	assertLocalReviewAllowed,
+	isUntrustedWorktree,
 	prepareJob,
 	loadJob,
 	retryJob,
@@ -20,7 +20,7 @@ import {
 	readStatus,
 	writeStatus,
 	verifyJob,
-} from "../../../lib/jobs.mjs";
+} from "../../../src/jobs/jobs.mjs";
 
 const usage = `pi-review [options] pr|issue NUMBER_OR_URL ... | commit SHA ... | branch SOURCE ... --base BASE
 pi-review [options] uncommitted | folder PATH ...
@@ -44,7 +44,7 @@ Options:
   --limit N --offset N  Page through list results. Follow nextOffset.
   --project-settings Use .pi/pi-review.json in the trusted source checkout
   --second-opinion   Intentionally create a separate review
-  --retry            Recover a failed preparation`;
+  --retry            Retry an unfinished review, in a new worktree if files changed`;
 
 function invalid(message) {
 	throw Object.assign(new Error(message), { code: "USAGE" });
@@ -266,10 +266,10 @@ async function start(job, launch) {
 		(error) => ({ error }),
 	);
 	// Wait for the extension, not for a terminal title or Pi's exit code.
+	// There is no time limit: Pi may first ask the user whether to trust the project.
 	let accepted = false;
-	const deadline = job.isolated ? Date.now() + 60_000 : Infinity;
 	try {
-		while (Date.now() < deadline) {
+		for (;;) {
 			const phase = (await readStatus(job)).phase;
 			if (["accepted", "active", "waiting", "completed"].includes(phase)) {
 				accepted = true;
@@ -335,7 +335,9 @@ async function configuration(cwd, project) {
 	if (!project) {
 		return readSettings();
 	}
-	await assertLocalReviewAllowed(cwd);
+	if (await isUntrustedWorktree(cwd)) {
+		invalid("Run --project-settings from your own checkout. A review worktree cannot choose the reviewing model.");
+	}
 	return readSettings((await identify(cwd)).root);
 }
 
@@ -449,9 +451,6 @@ async function main() {
 		try {
 			const selection = resolveSettings(config, kind, settings);
 			if (values["dry-run"]) {
-				if (kind === "folder" || kind === "uncommitted") {
-					await assertLocalReviewAllowed(cwd);
-				}
 				const target = await resolveTarget(cwd, request, { jobId: randomUUID(), dryRun: true });
 				items.push({
 					target: request,
@@ -463,7 +462,6 @@ async function main() {
 					unresolved: target.unresolved,
 					...(await plannedScope(cwd, target, values)),
 					...publicSelection(selection),
-					isolated: !["folder", "uncommitted"].includes(kind),
 				});
 				continue;
 			}

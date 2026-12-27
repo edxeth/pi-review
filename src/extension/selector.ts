@@ -1,8 +1,8 @@
 // The original Pi review selector, with separate issue and PR requests.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
-import type { Request } from "./lib/targets.mjs";
-import type { Checkpoint } from "./lib/follow-up.mjs";
+import type { Request } from "../targets/targets.mjs";
+import type { Checkpoint } from "../jobs/follow-up.mjs";
 import { words } from "./arguments.ts";
 import type { ReviewMode } from "./arguments.ts";
 import { Container, fuzzyFilter, Input, SelectList, Spacer, Text } from "@earendil-works/pi-tui";
@@ -113,8 +113,8 @@ export async function chooseMode(
 	checkpoints: ReadonlyArray<Checkpoint>,
 ): Promise<ReviewMode | undefined> {
 	if (request.kind === "issue") {
-		const reproduce = "Also propose reproduction runs (you approve each one)";
-		const choice = await ctx.ui.select("How should Pi investigate this issue?", ["Read the code only", reproduce]);
+		const reproduce = "Also propose reproduction runs in Docker (you approve each one)";
+		const choice = await ctx.ui.select("How should Pi investigate this issue?", ["Use Pi's normal tools", reproduce]);
 		if (choice === undefined) {
 			return undefined;
 		}

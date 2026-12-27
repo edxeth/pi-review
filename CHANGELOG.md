@@ -2,6 +2,26 @@
 
 Changes since this project branched from [Earendil Works' pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb).
 
+## [Unreleased]
+
+### Breaking Changes
+
+- Reviews of pull requests, commits, branches and issues now use Pi's normal tools and startup in their own worktree. The read-only `review_source` tool is gone. A review can run commands with your permissions, also on code from a fork, and it loads the project's `AGENTS.md`. See [Review a project you trust](docs/setup.md#review-a-project-you-trust).
+- `--dry-run` no longer reports `isolated`.
+
+### Changed
+
+- `/review` now starts a pull request, commit or issue review in the same terminal. Before, it only showed a command to run in another terminal. Return to your earlier conversation with `/resume`. Pi still shows the command instead if you started it with `--approve` or if your conversation isn't saved.
+- New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`. Their branches are named `review-pr-17` instead of `pi-review-pr-17-<hash>`.
+- A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
+
+### Fixed
+
+- `/end-review` always offers **Return and fix findings** for a code review. Before, it was missing for pull requests and commits, and after any file change.
+- You can review uncommitted changes and folders inside a review worktree.
+- You can retry a review that left files in its worktree. The retry gets a new worktree and keeps the old one.
+- Pi settings in a reviewed change can no longer choose the model of its review.
+
 ## [0.1.0] - 2026-12-27
 
 ### New Features

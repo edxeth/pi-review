@@ -1,9 +1,9 @@
 import { constants } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { JobError, loadJob, pathsOf, readStatus, registries, requireState, statOf } from "./jobs-state.mjs";
-import { hasCommit, identify, mergeBase, resolveRevision } from "./target-git.mjs";
-import { formatRepository, parseReference, resolveRepository } from "./target-github.mjs";
+import { JobError, loadJob, pathsOf, readStatus, registries, requireState, statOf } from "./state.mjs";
+import { hasCommit, identify, mergeBase, resolveRevision } from "../targets/git.mjs";
+import { formatRepository, parseReference, resolveRepository } from "../targets/github.mjs";
 
 const OID = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const REMEDY = "Start a full review instead (--full).";

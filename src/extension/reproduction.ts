@@ -2,8 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { SelectList } from "@earendil-works/pi-tui";
 import type { SelectItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { verifyJob } from "./lib/jobs.mjs";
-import type { Job } from "./lib/jobs.mjs";
+import type { Job } from "../jobs/jobs.mjs";
 import {
 	DEFAULT_LIMITS,
 	listImages,
@@ -12,8 +11,8 @@ import {
 	ReproduceError,
 	runCommand,
 	SANDBOX_SUMMARY,
-} from "./lib/reproduce.mjs";
-import type { DockerLocation, Image, RunResult } from "./lib/reproduce.mjs";
+} from "../reproduce.mjs";
+import type { DockerLocation, Image, RunResult } from "../reproduce.mjs";
 
 /**
  * Facts about one proposed run, safe to store: never the command, its output or a local image name.
@@ -194,12 +193,11 @@ function report(result: RunResult, { image, revision }: Proposal) {
 }
 
 /**
- * Register `review_reproduce` for an issue job that was prepared for reproduction. The tool stays inactive:
- * the caller adds it to the active tools. A job grants no permission; the user chooses the image and approves
- * every command in the terminal.
+ * Register `review_reproduce` for an issue job that was prepared for reproduction, beside Pi's other tools.
+ * A job grants no permission: the user chooses the image and approves every container run in the terminal.
  *
  * @param pi - The extension API.
- * @param job - An isolated issue job with `reproduce: true`; any other job is refused.
+ * @param job - An issue job with `reproduce: true`; any other job is refused.
  * @param onRun - Receives the facts of every proposal once, also when it was denied or failed.
  * @param locate - Finds Docker. Tests replace it.
  */
@@ -209,8 +207,8 @@ export function registerReproduction(
 	onRun: (run: RunEvidence) => void,
 	locate: () => Promise<DockerLocation> = locateDocker,
 ): void {
-	if (job.target.kind !== "issue" || job.reproduce !== true || !job.isolated) {
-		throw new Error("Reproduction needs an isolated issue review that was prepared with --reproduce.");
+	if (job.target.kind !== "issue" || job.reproduce !== true) {
+		throw new Error("Reproduction needs an issue review that was prepared with --reproduce.");
 	}
 	const revision = job.target.head;
 	let image: Image | undefined;
@@ -257,7 +255,6 @@ export function registerReproduction(
 			argv: Type.Array(Type.String(), { minItems: 1, description: "Program, then its arguments." }),
 		}),
 		exposure: "model-only",
-		defaultActive: false,
 		executionMode: "sequential",
 		async execute(_id, params, toolSignal, _onUpdate, ctx) {
 			const signal = toolSignal ?? new AbortController().signal;
@@ -286,7 +283,6 @@ export function registerReproduction(
 					throw new Error("Only a user at the terminal can approve a reproduction command.");
 				}
 				const argv = parseCommand(params.argv);
-				await verifyJob(job);
 				const docker = await locate();
 				proposal = await consent(ctx, docker, argv, signal);
 				chosen = proposal?.image ?? image;

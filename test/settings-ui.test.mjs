@@ -5,14 +5,14 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
-import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
+import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../src/settings.mjs";
 import {
 	applySelection,
 	chooseProfile,
 	configureSettings,
 	currentSelection,
 	restoreSelection,
-} from "../settings-ui.ts";
+} from "../src/extension/settings-ui.ts";
 
 const MODELS = [
 	{ provider: "acme", id: "deep", name: "Deep", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max" } },

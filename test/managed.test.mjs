@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
-import { prepareJob, readStatus, retryJob, writeStatus } from "../lib/jobs.mjs";
+import { prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
 import { newPath, newRepo, commit, fakeGitHub, write, sandbox, sh } from "./support/target-repos.mjs";
-import { managedReview } from "../managed.ts";
+import { managedReview } from "../src/extension/managed.ts";
 
 process.env.PI_CODING_AGENT_DIR = join(sandbox, "agent");
 process.env.XDG_STATE_HOME = join(sandbox, "state");
@@ -73,9 +73,9 @@ function published(name) {
 	};
 }
 
-async function finish(s, text = "The verdict", call = { action: "files" }) {
+async function finish(s, text = "The verdict", { durationMs } = { durationMs: 1 }) {
 	await s.events.agent_start();
-	await s.tools.review_source.execute("tool", call);
+	s.events.tool_execution_end({ toolName: "bash", isError: true, durationMs });
 	await s.events.message_end({
 		message: {
 			role: "assistant",
@@ -90,34 +90,29 @@ async function finish(s, text = "The verdict", call = { action: "files" }) {
 
 const resultOf = (job) => JSON.parse(readFileSync(join(dirname(job.file), "result-1.json"), "utf8"));
 
-async function fixture(t, { repo, request, options, reproduction } = {}) {
+async function fixture({ repo, request, options, reproduction } = {}) {
 	if (!repo) {
 		repo = newRepo("jobs");
 		request = { kind: "commit", ref: commit(repo, { code: "new content" }) };
 	}
 	const { job, launch } = await prepareJob(repo, request, { selection, ...options });
-	const argv = process.argv;
-	process.argv = [...argv, ...launch.argv];
-	t.after(() => (process.argv = argv));
 	const entries = [],
 		notices = [];
-	function open({ flag = job.file, commands = ["review"] } = {}) {
+	function open({ flag = job.file, commands = ["review"], cwd = launch.cwd } = {}) {
 		const events = {},
 			tools = {};
-		let activeTools = [];
 		const pi = {
 			registerFlag() {},
 			getFlag: () => flag,
 			getCommands: () => commands.map((name) => ({ name, source: "extension" })),
 			registerTool: (tool) => (tools[tool.name] = tool),
-			setActiveTools: (names) => (activeTools = names),
 			on: (kind, fn) => (events[kind] = fn),
 			appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
 			getThinkingLevel: () => "high",
 		};
 		let closed = false;
 		const ctx = {
-			cwd: launch.cwd,
+			cwd,
 			hasUI: true,
 			model: { provider: "fixture", id: "test" },
 			shutdown: () => {
@@ -147,24 +142,20 @@ async function fixture(t, { repo, request, options, reproduction } = {}) {
 			start: () => events.session_start({ reason: "startup" }, ctx),
 			closed: () => closed,
 			calls: () => calls,
-			activeTools: () => activeTools,
 			currentJob: () => lifecycle.currentJob(),
 		};
 	}
 	return { job, open, notices, entries };
 }
 
-test("a managed review acknowledges the exact job, restricts tools, and records the model response", async (t) => {
-	const { job, open } = await fixture(t);
+test("a managed review acknowledges the exact job and records the model response", async () => {
+	const { job, open } = await fixture();
 	const s = open();
-	assert.equal((await s.events.project_trust({ cwd: job.checkout.root })).trusted, "no");
 	await s.start();
 	assert.equal(s.calls(), 1);
 	assert.equal((await readStatus(job)).phase, "accepted");
-	assert.deepEqual(s.activeTools(), ["review_source"]);
-	assert.ok((await s.events.tool_call({ toolName: "bash" })).block);
 	await s.events.agent_start();
-	await s.tools.review_source.execute("tool", { action: "diff" });
+	s.events.tool_execution_end({ toolName: "bash", isError: false, durationMs: 1 });
 	await s.events.message_end({
 		message: {
 			role: "assistant",
@@ -187,12 +178,12 @@ test("a managed review acknowledges the exact job, restricts tools, and records 
 	assert.equal(status.detail.thinking, "high");
 });
 for (const reason of ["startup", "new"]) {
-	test(`a completed job survives ${reason} without another model request`, async (t) => {
-		const { job, open, entries } = await fixture(t);
+	test(`a completed job survives ${reason} without another model request`, async () => {
+		const { job, open, entries } = await fixture();
 		const first = open();
 		await first.start();
 		await first.events.agent_start();
-		await first.tools.review_source.execute("tool", { action: "diff" });
+		first.events.tool_execution_end({ toolName: "bash", isError: false, durationMs: 1 });
 		await first.events.message_end({
 			message: {
 				role: "assistant",
@@ -210,34 +201,22 @@ for (const reason of ["startup", "new"]) {
 		await next.events.session_start({ reason }, next.ctx);
 		await next.events.session_shutdown();
 		assert.equal(next.calls(), 0);
+		assert.equal(next.closed(), reason === "startup", "/new opens an ordinary session");
 		assert.deepEqual(await readStatus(job), completed);
 		assert.equal(JSON.parse(readFileSync(join(dirname(job.file), "result-1.json"), "utf8")).answer, "First verdict");
 	});
 }
 
-test("a normal assistant stop without pinned source inspection is not a completed review", async (t) => {
-	const { job, open } = await fixture(t);
+test("an answer without one tool that ran is not a completed review", async () => {
+	const { job, open } = await fixture();
 	const s = open();
 	await s.start();
-	await s.events.agent_start();
-	await s.events.message_end({
-		message: {
-			role: "assistant",
-			provider: "fixture",
-			model: "test",
-			stopReason: "stop",
-			content: [
-				{ type: "text", text: "The verdict" },
-				{ type: "thinking", thinking: "not output" },
-			],
-		},
-	});
-	await s.events.agent_settled({ aborted: false }, s.ctx);
-	assert.equal((await readStatus(job)).phase, "failed");
-	assert.equal((await readStatus(job)).detail.code, "NO_SOURCE_READ");
+	await finish(s, "The verdict", { durationMs: undefined });
+	const { phase, detail } = await readStatus(job);
+	assert.deepEqual([phase, detail.code], ["failed", "NO_SOURCE_READ"]);
 });
-test("duplicate commands fail before the first model call and record a reason", async (t) => {
-	const { job, open } = await fixture(t);
+test("duplicate commands fail before the first model call and record a reason", async () => {
+	const { job, open } = await fixture();
 	const s = open({ commands: ["review:1", "review:2"] });
 	await s.start();
 	assert.equal(s.calls(), 0);
@@ -246,25 +225,87 @@ test("duplicate commands fail before the first model call and record a reason", 
 	assert.equal(status.phase, "failed");
 	assert.ok(status.detail.message);
 });
-test("unsafe resume is refused, but safely reopening after edits retains the conversation", async (t) => {
-	const { job, open, notices } = await fixture(t);
+test("--continue leaves an ordinary conversation in the worktree alone", async () => {
+	const { job, open, entries } = await fixture();
+	const first = open();
+	await first.start();
+	await finish(first);
+	const completed = await readStatus(job);
+	entries.splice(0, entries.length, { type: "message", message: { role: "user" } }); // started with /new
+	const next = open();
+	await next.start();
+	assert.deepEqual([next.closed(), next.calls()], [false, 0]);
+	assert.deepEqual(await next.events.input(), { action: "continue" });
+	assert.deepEqual(await readStatus(job), completed);
+});
+for (const phase of ["completed", "interrupted"]) {
+	test("--continue without the saved conversation names it instead of reviewing again: " + phase, async (t) => {
+		const { job, open, entries, notices } = await fixture();
+		const first = open();
+		await first.start();
+		await (phase === "completed" ? finish(first) : first.events.session_shutdown());
+		const before = await readStatus(job);
+		assert.equal(before.phase, phase);
+		entries.length = 0; // Pi found no conversation of this folder and made a new one
+		process.argv.push("--continue");
+		t.after(() => process.argv.pop());
+		const next = open();
+		await next.start();
+		assert.deepEqual([next.closed(), next.calls()], [true, 0]);
+		assert.match(notices.at(-1), /'--session' 'offline'/);
+		assert.deepEqual(await readStatus(job), before);
+	});
+}
+test("relaunching an interrupted review that left files behind names its saved conversation and --retry", async () => {
+	const { job, open, entries, notices } = await fixture();
 	const first = open();
 	await first.start();
 	await first.events.session_shutdown();
-	const unsafe = open({ flag: false });
-	await unsafe.start();
-	assert.equal(unsafe.closed(), true);
-	assert.ok(notices.some((n) => n.includes("--no-approve") && n.includes("--session")));
-	write(job.checkout.root, { code: "preserve me" });
-	const saved = open();
-	await saved.start();
-	assert.equal(saved.closed(), false);
-	assert.equal(saved.calls(), 0);
-	assert.ok(notices.some((n) => n.includes("files have changed")));
+	entries.length = 0; // the launch command makes a new conversation
+	write(job.checkout.root, { "coverage.txt": "left by a test run" });
+	const next = open();
+	await next.start();
+	assert.deepEqual([next.closed(), next.calls()], [true, 0]);
+	assert.match(notices.at(-1), /--retry.*'--session' 'offline'/);
 	assert.equal((await readStatus(job)).phase, "interrupted");
 });
-test("late startup after a failed launch does not replace the original diagnostic", async (t) => {
-	const { job, open } = await fixture(t);
+test("a review does not start outside its worktree", async () => {
+	const { job, open } = await fixture();
+	const s = open({ cwd: sandbox });
+	await s.start();
+	assert.deepEqual([s.calls(), s.closed(), (await readStatus(job)).phase], [0, true, "failed"]);
+});
+for (const [name, change, notice] of [
+	["edits", (root) => write(root, { code: "preserve me" }), /changed after/],
+	[
+		"a commit on another branch",
+		(root) => (sh(root, "switch", "-qc", "fix"), commit(root, { code: "fixed" })),
+		/another revision or branch/,
+	],
+	[
+		"the job record was removed",
+		(_root, job) => rmSync(dirname(job.file), { recursive: true }),
+		/no prepared review jobs/i,
+	],
+]) {
+	test("a saved conversation opens without launch options after " + name, async () => {
+		const { job, open, notices } = await fixture();
+		const first = open();
+		await first.start();
+		await first.events.session_shutdown();
+		change(job.checkout.root, job);
+		const saved = open({ flag: undefined });
+		await saved.start();
+		assert.deepEqual([saved.closed(), saved.calls()], [false, 0]);
+		assert.deepEqual(await saved.events.input(), { action: "continue" });
+		assert.ok(
+			notices.some((text) => notice.test(text)),
+			notices.join("; "),
+		);
+	});
+}
+test("late startup after a failed launch does not replace the original diagnostic", async () => {
+	const { job, open } = await fixture();
 	await writeStatus(job, "failed", { code: "starting-failed" });
 	const s = open();
 	await s.start();
@@ -273,118 +314,53 @@ test("late startup after a failed launch does not replace the original diagnosti
 	assert.equal((await readStatus(job)).detail.code, "starting-failed");
 });
 
-test(
-	"a follow-up reads only the new changes by default and its result names the earlier review",
-	needsGh,
-	async (t) => {
-		const { root, push } = published("acme/follow-up");
-		const request = { kind: "pr", ref: "7" };
-		const from = push({ "first.txt": "first" });
-		const earlier = await fixture(t, { repo: root, request });
-		const first = earlier.open();
-		await first.start();
-		await finish(first, "[P1] private earlier finding");
-		const head = push({ "second.txt": "second" });
+test("the result of a follow-up names the earlier review and keeps guidance private", needsGh, async () => {
+	const { root, push } = published("acme/follow-up");
+	const request = { kind: "pr", ref: "7" };
+	const from = push({ "first.txt": "first" });
+	const earlier = await fixture({ repo: root, request });
+	const first = earlier.open();
+	await first.start();
+	await finish(first, "[P1] private earlier finding");
+	const head = push({ "second.txt": "second" });
 
-		const profile = { id: "sec", name: "Security", instructions: "private focus" };
-		const options = { followUp: true, selection: { ...selection, profile } };
-		const { job, open, notices } = await fixture(t, { repo: root, request, options });
-		const s = open();
-		assert.equal(s.currentJob(), undefined);
-		await s.start();
-		assert.equal(s.currentJob().id, job.id);
-		assert.ok(notices.some((n) => n.includes(from.slice(0, 12)) && n.includes(head.slice(0, 12))));
-		const read = async (params) => (await s.tools.review_source.execute("tool", params)).content[0].text;
-		const changes = await read({ action: "diff" });
-		assert.match(changes, /second\.txt/);
-		assert.doesNotMatch(changes, /first\.txt/);
-		assert.match(await read({ action: "diff", side: "base" }), /first\.txt[^]*second\.txt/);
-		assert.doesNotMatch(await read({ action: "files", side: "previous" }), /second\.txt/);
-		await finish(s);
-		const result = resultOf(job);
-		assert.deepEqual(
-			[result.mode, result.from, result.previousId, result.head],
-			["follow-up", from, earlier.job.id, head],
-		);
-		assert.deepEqual(result.profile, { id: "sec", name: "Security" });
-		assert.doesNotMatch(JSON.stringify(result), /private/);
-	},
-);
-
-test(
-	"a follow-up at an unchanged head completes only after the reviewer received pinned content",
-	needsGh,
-	async (t) => {
-		const { root, push } = published("acme/unchanged");
-		const request = { kind: "pr", ref: "7" };
-		// The text that an unsuccessful search returns, to tell a file with it from such a search.
-		push({ "first.txt": "(no matches)" });
-		const earlier = await fixture(t, { repo: root, request });
-		const first = earlier.open();
-		await first.start();
-		await finish(first, "[P1] earlier finding");
-
-		const { job, open, entries } = await fixture(t, { repo: root, request, options: { followUp: true } });
-		assert.equal(job.followUp.from, job.target.head);
-		const attempt = async (call) => {
-			entries.length = 0; // a new process has no saved job marker
-			const s = open();
-			await s.start();
-			await finish(s, "All fixed", call);
-			const { phase, detail } = await readStatus(job);
-			return [phase, detail.code];
-		};
-		assert.deepEqual(await attempt({ action: "diff" }), ["failed", "NO_SOURCE_READ"]);
-		await retryJob(job);
-		assert.deepEqual(await attempt({ action: "search", query: "absent text" }), ["failed", "NO_SOURCE_READ"]);
-		await retryJob(job);
-		assert.deepEqual(await attempt({ action: "file", path: "first.txt" }), ["completed", undefined]);
-	},
-);
-
-for (const [name, files, call, phase] of [
-	["the header of a commit without changes is not", {}, { action: "diff" }, "failed"],
-	["a page past the end is not", { code: "needle" }, { action: "file", path: "code", offset: 100 }, "failed"],
-	["a search with a match is", { code: "needle" }, { action: "search", query: "needle" }, "completed"],
-]) {
-	test(`${name} evidence of reading the source`, async (t) => {
-		const repo = newRepo("evidence");
-		const { job, open } = await fixture(t, { repo, request: { kind: "commit", ref: commit(repo, files) } });
-		const s = open();
-		await s.start();
-		await finish(s, "The verdict", call);
-		assert.equal((await readStatus(job)).phase, phase);
-	});
-}
+	const profile = { id: "sec", name: "Security", instructions: "private focus" };
+	const options = { followUp: true, selection: { ...selection, profile } };
+	const { job, open, notices } = await fixture({ repo: root, request, options });
+	const s = open();
+	assert.equal(s.currentJob(), undefined);
+	await s.start();
+	assert.equal(s.currentJob().id, job.id);
+	assert.ok(notices.some((n) => n.includes(from.slice(0, 12)) && n.includes(head.slice(0, 12))));
+	await finish(s);
+	const result = resultOf(job);
+	assert.deepEqual(
+		[result.mode, result.from, result.previousId, result.head],
+		["follow-up", from, earlier.job.id, head],
+	);
+	assert.deepEqual(result.profile, { id: "sec", name: "Security" });
+	assert.doesNotMatch(JSON.stringify(result), /private/);
+});
 
 test(
 	"only an issue job that asked for reproduction gets the tool, also after a resume, and its result keeps the runs",
 	needsGh,
-	async (t) => {
+	async () => {
 		const { root } = published("acme/reproduce");
 		const request = { kind: "issue", ref: "42" };
 		const evidence = { outcome: "declined" };
 		const reproduction = (pi, job, onRun) =>
 			pi.registerTool({ name: "review_reproduce", execute: async () => onRun(evidence) });
-		const allowed = async (s) => {
-			const names = ["review_source", "review_reproduce", "bash", "codemode"];
-			const blocks = await Promise.all(names.map((toolName) => s.events.tool_call({ toolName })));
-			return names.filter((_, i) => !blocks[i]?.block);
-		};
-
-		const plain = await fixture(t, { repo: root, request, reproduction });
+		const plain = await fixture({ repo: root, request, reproduction });
 		const without = plain.open();
 		await without.start();
-		assert.deepEqual(await allowed(without), ["review_source"]);
 		assert.equal(without.tools.review_reproduce, undefined);
 		await finish(without);
 		assert.equal("runs" in resultOf(plain.job), false);
 
-		const { job, open } = await fixture(t, { repo: root, request, options: { reproduce: true }, reproduction });
+		const { job, open } = await fixture({ repo: root, request, options: { reproduce: true }, reproduction });
 		const s = open();
 		await s.start();
-		assert.deepEqual(s.activeTools(), ["review_source", "review_reproduce"]);
-		assert.deepEqual(await allowed(s), ["review_source", "review_reproduce"]);
 		for (let i = 0; i < 51; i++) {
 			await s.tools.review_reproduce.execute();
 		}
@@ -400,13 +376,12 @@ test(
 		const resumed = open();
 		await resumed.start();
 		assert.equal(resumed.calls(), 0);
-		assert.deepEqual(resumed.activeTools(), ["review_source", "review_reproduce"]);
-		assert.deepEqual(await allowed(resumed), ["review_source", "review_reproduce"]);
+		assert.ok(resumed.tools.review_reproduce);
 	},
 );
 
-test("prompt events that Pi does not wait for never overwrite the final phase", async (t) => {
-	const { job, open } = await fixture(t);
+test("prompt events that Pi does not wait for never overwrite the final phase", async () => {
+	const { job, open } = await fixture();
 	const s = open();
 	await s.start();
 	await s.events.agent_start();

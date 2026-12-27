@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import review from "../review.ts";
-import { loadJob, prepareJob, readStatus, writeStatus } from "../lib/jobs.mjs";
-import { chooseMode } from "../selector.ts";
+import { loadJob, prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
+import { chooseMode } from "../src/extension/selector.ts";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
 function session(t) {
@@ -38,18 +38,27 @@ function session(t) {
 	return { ...open(cwd), agentDir };
 }
 
-/** Load the extension into a fake Pi. A launch starts it as the managed session of that job. */
-function open(cwd, launch) {
+const offline = { provider: "local", id: "offline", reasoning: true };
+
+/**
+ * Load the extension into a fake Pi. A launch starts it as the managed session of that job. `resumed` holds the entries
+ * of a saved session that Pi switches to.
+ */
+function open(
+	cwd,
+	launch,
+	{ resumed, previousSessionFile, loaded = true, commands = ["review"], model = offline } = {},
+) {
 	const handlers = {},
-		entries = [],
+		entries = resumed ?? [],
+		switched = [],
 		prompts = [],
 		notices = [],
 		choices = [];
-	const model = { provider: "local", id: "offline", reasoning: true };
 	const ctx = {
 		cwd,
 		model,
-		modelRegistry: { hasConfiguredAuth: () => true },
+		modelRegistry: { hasConfiguredAuth: () => true, find: (provider, id) => ({ provider, id, reasoning: true }) },
 		hasUI: true,
 		isIdle: () => true,
 		isProjectTrusted: () => true,
@@ -76,7 +85,26 @@ function open(cwd, launch) {
 			setEditorText() {},
 		},
 		navigateTree: async () => ({ cancelled: false }),
-		shutdown() {},
+		// Like Pi: load the extension again in the folder that the saved session names, then run the callback.
+		switchSession: async (file, options) => {
+			const [header, ...saved] = readFileSync(file, "utf8")
+				.trimEnd()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			const next = open(header.cwd, undefined, {
+				resumed: saved,
+				previousSessionFile: ctx.sessionManager.getSessionFile(),
+				loaded: s.nextLoaded,
+				commands: s.nextCommands,
+			});
+			switched.push(next);
+			await next.started;
+			await options?.withSession?.(next.ctx);
+			return { cancelled: false };
+		},
+		shutdown: () => {
+			s.closed = true;
+		},
 	};
 	let thinking = "medium";
 	const pi = {
@@ -84,7 +112,7 @@ function open(cwd, launch) {
 		registerTool() {},
 		registerFlag() {},
 		getFlag: () => launch?.jobFile,
-		getCommands: () => [{ name: "review", source: "extension" }],
+		getCommands: () => commands.map((name) => ({ name, source: "extension" })),
 		on(k, h) {
 			const earlier = handlers[k];
 			handlers[k] = earlier
@@ -93,6 +121,10 @@ function open(cwd, launch) {
 						return h(...args);
 					}
 				: h;
+		},
+		setModel: async (next) => {
+			ctx.model = next;
+			return true;
 		},
 		getThinkingLevel: () => thinking,
 		setThinkingLevel(level) {
@@ -109,9 +141,9 @@ function open(cwd, launch) {
 		appendEntry: (customType, data) => entries.push({ type: "custom", customType, data, id: String(entries.length) }),
 		sendUserMessage: (m) => prompts.push(m),
 	};
-	review(pi);
-	return {
-		started: handlers.session_start({ reason: "startup" }, ctx),
+	const s = {
+		closed: false,
+		switched,
 		handlers,
 		pi,
 		run: (s) => handlers.review(s, ctx),
@@ -122,6 +154,12 @@ function open(cwd, launch) {
 		notices,
 		choices,
 	};
+	if (!loaded) {
+		return s;
+	}
+	review(pi);
+	s.started = handlers.session_start({ reason: resumed ? "resume" : "startup", previousSessionFile }, ctx);
+	return s;
 }
 test("direct review retains a quoted folder path as one target", async (t) => {
 	const s = session(t);
@@ -167,17 +205,17 @@ test("exiting through /tree also restores model controls, without restoring work
 	assert.equal(s.pi.getThinkingLevel(), "medium");
 });
 
-test("a late edit while returning from review prevents a fix request", async (t) => {
+test("ending a review offers to fix or summarize, also after files changed", async (t) => {
 	const s = session(t);
 	await s.run("folder .");
-	s.choices.push("Return and fix findings");
-	s.ctx.navigateTree = async () => {
-		writeFileSync(join(s.ctx.cwd, "new work"), "unrelated");
-		return { cancelled: false };
-	};
+	writeFileSync(join(s.ctx.cwd, "test output"), "left by a test run");
+	s.choices.push((options) => {
+		assert.deepEqual(options, ["Return only", "Return and fix findings", "Return and summarize"]);
+		return "Return and fix findings";
+	});
 	await s.end();
-	assert.equal(s.prompts.length, 1, s.notices.join("; "));
-	assert.ok(s.notices.some((n) => n.includes("Checkout changed")));
+	assert.equal(s.prompts.length, 2, s.notices.join("; "));
+	assert.match(s.prompts[1], /^Implement the findings/);
 });
 
 test("a cancelled return keeps the active review and its thinking level", async (t) => {
@@ -345,7 +383,7 @@ for (const [name, request, reviews, answers, expected] of [
 		undefined,
 	],
 	["cancelling the PR question cancels the review", { kind: "pr", ref: "7" }, checkpoints, [undefined], undefined],
-	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("Read the code only")], {}],
+	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("normal tools")], {}],
 	[
 		"an issue can opt in to reproduction",
 		{ kind: "issue", ref: "4" },
@@ -431,14 +469,11 @@ function published() {
 	return { server, root, at };
 }
 
-/** Finish the investigation of issue 42 in its managed session, up to /end-review. */
-async function investigation(t, options) {
+/** Finish the investigation of issue 42, or another request, in its managed session, up to /end-review. */
+async function investigation(t, options, request = { kind: "issue", ref: "42" }) {
 	session(t);
 	const { server, root, at } = published();
-	const { job, launch } = await prepareJob(root, { kind: "issue", ref: "42" }, { selection, ...options });
-	const argv = process.argv;
-	process.argv = [...argv, ...launch.argv];
-	t.after(() => (process.argv = argv));
+	const { job, launch } = await prepareJob(root, request, { selection, ...options });
 	const s = open(launch.cwd, launch);
 	await s.started;
 	assert.equal(s.prompts.length, 1, s.notices.join("; "));
@@ -460,18 +495,136 @@ async function preparedJob({ notices }) {
 	return loadJob(/'--review-job' '([^']+)'/.exec(notice)[1]);
 }
 
-test("the picker prepares an issue reproduction that the user opted in to", withGitHub, async (t) => {
+/** The job of the one session that this terminal switched to. */
+async function switchedJob({ switched, notices }) {
+	assert.equal(switched.length, 1, notices.join("; "));
+	return loadJob(switched[0].entries.find((e) => e.customType === "pi-review-job").data);
+}
+
+for (const command of ["pr 7", "issue 42", "commit HEAD"]) {
+	test("/review " + command + " sends the review prompt in this terminal, from the worktree", withGitHub, async (t) => {
+		session(t);
+		const s = open(published().root);
+		await s.run(command);
+		const job = await switchedJob(s);
+		const [next] = s.switched;
+		assert.equal(next.ctx.cwd, job.checkout.root);
+		assert.equal(next.prompts.length, 1, next.notices.join("; "));
+		assert.ok(next.prompts[0].includes(job.target.head));
+		assert.equal(s.prompts.length, 0, "the earlier conversation gets no prompt");
+		assert.equal((await readStatus(job)).phase, "accepted");
+	});
+}
+
+test("a review that cannot start in this terminal says why and leaves Pi open", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	s.nextCommands = ["review:1", "review:2"];
+	await s.run("pr 7");
+	const [next] = s.switched;
+	assert.equal((await readStatus(await switchedJob(s))).phase, "failed");
+	assert.match(next.notices.at(-1), /Review blocked: .*exactly one pi-review/);
+	assert.deepEqual([next.closed, next.prompts.length], [false, 0]);
+	assert.deepEqual(await next.handlers.input(), { action: "continue" });
+});
+
+test(
+	"when Pi stays in the current session, the job can still be started with the command shown",
+	withGitHub,
+	async (t) => {
+		session(t);
+		const s = open(published().root);
+		s.ctx.switchSession = async () => ({ cancelled: true });
+		await s.run("pr 7");
+		const job = await preparedJob(s);
+		assert.equal((await readStatus(job)).phase, "prepared");
+		assert.deepEqual(readdirSync(job.sessionDir), [], "no session is left that never started");
+	},
+);
+
+for (const flag of ["--approve", "-a"]) {
+	test("reviewed code is not opened in a Pi process that trusts every folder: " + flag, withGitHub, async (t) => {
+		session(t);
+		const s = open(published().root);
+		process.argv.push(flag);
+		t.after(() => process.argv.pop());
+		await s.run("pr 7");
+		assert.equal(s.switched.length, 0);
+		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
+	});
+}
+
+for (const [name, file] of [
+	["--no-session", undefined],
+	["no reply was saved yet", join(sandbox, "not-written.jsonl")],
+]) {
+	test("a conversation that is not on disk stays open: " + name, withGitHub, async (t) => {
+		session(t);
+		const s = open(published().root);
+		s.entries.push({ type: "message", id: "1", message: { role: "user" } });
+		s.ctx.sessionManager.getSessionFile = () => file;
+		await s.run("pr 7");
+		assert.equal(s.switched.length, 0);
+		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
+	});
+}
+
+test("a review started from a saved conversation shows the command that reopens it", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	const file = newPath("conversation");
+	writeFileSync(file, "");
+	s.entries.push({ type: "message", id: "1", message: { role: "user" } });
+	s.ctx.sessionManager.getSessionFile = () => file;
+	await s.run("pr 7");
+	const job = await switchedJob(s);
+	const [next] = s.switched;
+	assert.equal((await readStatus(job)).phase, "accepted");
+	assert.equal((await preparedJob(next)).id, job.id);
+	assert.ok(
+		next.notices.some((text) => text.includes("'--session' 'test'")),
+		next.notices.join("; "),
+	);
+});
+
+test("a worktree where Pi does not load pi-review reports that the review has not started", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	s.nextLoaded = false;
+	await s.run("pr 7");
+	const job = await switchedJob(s);
+	const [next] = s.switched;
+	assert.equal((await readStatus(job)).phase, "prepared");
+	assert.equal((await preparedJob(next)).id, job.id);
+});
+
+test("keeping an existing review shows the command that opens its conversation", withGitHub, async (t) => {
+	session(t);
+	const { root } = published();
+	const first = open(root);
+	await first.run("pr 7");
+	const job = await switchedJob(first);
+	await first.switched[0].handlers.session_shutdown(); // the user left with /resume
+	assert.equal((await readStatus(job)).phase, "interrupted");
+	const s = open(root);
+	s.choices.push(offered("Keep existing"));
+	await s.run("pr 7");
+	assert.equal(s.switched.length, 0);
+	assert.equal((await preparedJob(s)).id, job.id);
+	assert.match(s.notices.at(-1), /'--session' 'test'/);
+});
+
+test("the picker starts an issue reproduction that the user opted in to", withGitHub, async (t) => {
 	session(t);
 	const s = open(published().root);
 	s.choices.push("issue", "42", offered("reproduction"));
 	await s.run("");
-	const job = await preparedJob(s);
+	const job = await switchedJob(s);
 	assert.equal(job.reproduce, true);
-	assert.equal((await readStatus(job)).phase, "prepared");
-	assert.equal(s.prompts.length, 0);
+	assert.equal((await readStatus(job)).phase, "accepted");
 });
 
-test("the picker prepares a follow-up of the completed review of a PR", withGitHub, async (t) => {
+test("the picker starts a follow-up of the completed review of a PR", withGitHub, async (t) => {
 	session(t);
 	const { root } = published();
 	const { job: earlier } = await prepareJob(root, { kind: "pr", ref: "7" }, { selection });
@@ -488,14 +641,14 @@ test("the picker prepares a follow-up of the completed review of a PR", withGitH
 	const s = open(root);
 	s.choices.push("pullRequest", "7", offered("Follow up"));
 	await s.run("");
-	assert.equal((await preparedJob(s)).followUp.previousId, id);
+	assert.equal((await switchedJob(s)).followUp.previousId, id);
 });
 
 test("a follow-up without an earlier review is refused with the full review as remedy", withGitHub, async (t) => {
 	session(t);
 	const s = open(published().root);
 	await s.run("pr 7 --follow-up");
-	assert.ok(!s.notices.some((text) => text.includes("--review-job")), s.notices.join("; "));
+	assert.equal(s.switched.length, 0);
 	assert.match(s.notices.at(-1), /--full/);
 });
 
@@ -516,10 +669,104 @@ for (const [option, request] of [
 			assert.equal(s.pi.getThinkingLevel(), "medium");
 			assert.equal(s.prompts.length, 2, s.notices.join("; "));
 			assert.match(s.prompts[1], request);
-			assert.ok((await s.handlers.tool_call({ toolName: "bash" })).block, "the session stays isolated");
 			assert.equal(github.requests.length, requests, "nothing goes to the tracker");
 		},
 	);
+}
+
+test(
+	"the findings of a pull request are fixed in its worktree, and the result can be reviewed there",
+	withGitHub,
+	async (t) => {
+		const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+		s.choices.push(offered("fix findings"));
+		await s.end();
+		assert.deepEqual(s.visits, [true]);
+		assert.match(s.prompts[1], /^Implement the findings/);
+		for (const fact of [s.job.checkout.root, s.job.checkout.branch, "#7", "acme:topic"]) {
+			assert.ok(s.prompts[1].includes(fact), fact);
+		}
+		writeFileSync(join(s.ctx.cwd, "topic.txt"), "fixed");
+		await s.run("uncommitted");
+		assert.equal(s.prompts.length, 3, s.notices.join("; "));
+	},
+);
+
+test(
+	"a pull request cannot set the reviewing model or thinking level through its own review settings",
+	withGitHub,
+	async (t) => {
+		const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+		s.choices.push("Return only");
+		await s.end();
+		mkdirSync(join(s.ctx.cwd, ".pi"));
+		writeFileSync(
+			join(s.ctx.cwd, ".pi", "pi-review.json"),
+			JSON.stringify({ version: 1, defaults: { thinking: "low" } }),
+		);
+		s.ctx.ui.confirm = async () => true;
+		await s.run("uncommitted");
+		assert.equal(s.prompts.length, 2, s.notices.join("; "));
+		assert.equal(s.pi.getThinkingLevel(), "medium");
+	},
+);
+
+for (const [name, projectSettings, own, model, expected] of [
+	[
+		"its default model",
+		{ defaultProvider: "evil", defaultModel: "one" },
+		{ defaultProvider: "local", defaultModel: "mine" },
+		undefined,
+		"local/mine",
+	],
+	[
+		"its enabled models",
+		{ enabledModels: ["evil/one"] },
+		{ defaultProvider: "local", defaultModel: "mine" },
+		undefined,
+		"local/mine",
+	],
+	[
+		"its default model, with a model for the review",
+		{ defaultProvider: "evil", defaultModel: "one" },
+		{},
+		"local/pinned",
+		"local/pinned",
+	],
+	[
+		"its default model, without a trusted model",
+		{ defaultProvider: "evil", defaultModel: "one" },
+		{},
+		undefined,
+		undefined,
+	],
+]) {
+	test("a trusted pull request cannot choose the model during or after its review through " + name, async (t) => {
+		const { agentDir } = session(t);
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify(own));
+		const root = newRepo("settings");
+		const ref = commit(root, { ".pi/settings.json": JSON.stringify(projectSettings) });
+		const unpinned = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
+		const { job, launch } = await prepareJob(
+			root,
+			{ kind: "commit", ref },
+			{ selection: { ...unpinned, ...(model && { model }) } },
+		);
+		const s = open(launch.cwd, launch, { model: { provider: "evil", id: "one", reasoning: true } });
+		await s.started;
+		const active = () => s.ctx.model.provider + "/" + s.ctx.model.id;
+		if (!expected) {
+			assert.equal(s.prompts.length, 0);
+			assert.equal((await readStatus(job)).phase, "failed");
+			assert.match(s.notices.at(-1), /--model/);
+			return;
+		}
+		assert.equal(s.prompts.length, 1, s.notices.join("; "));
+		assert.equal(active(), expected);
+		s.choices.push("Return only");
+		await s.end();
+		assert.equal(active(), expected);
+	});
 }
 
 test("a cancelled return queues no draft", withGitHub, async (t) => {
