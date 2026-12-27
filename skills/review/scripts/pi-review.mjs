@@ -1,6 +1,5 @@
-#!/usr/bin/env node
-// Run this file through Node, including from a symlinked skill. Node resolves
-// module imports from the real script, not from the symlink's parent.
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
+// Run this file directly. Bun must not read configuration from the target before the CLI starts.
 import { parseArgs } from "node:util";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

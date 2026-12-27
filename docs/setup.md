@@ -1,6 +1,6 @@
 # Set up pi-review
 
-Use Pi 1.12 or later and Node.js 22.19 or later on Linux or macOS. Use Git 2.40 or later for repositories with Git filters. Other repositories require Git 2.31 or later. On Linux, reviews of pull requests, issues, branches and commits in their own worktree also need `flock` from util-linux, which most distributions include. With the `flock` of BusyBox, a lock error looks like a busy repository until the wait ends after 30 minutes.
+Use Pi 1.12 or later and Bun 1.5.0 or later on Linux or macOS. Use Git 2.40 or later for repositories with Git filters. Other repositories require Git 2.31 or later. On Linux, reviews of pull requests, issues, branches and commits in their own worktree also need `flock` from util-linux, which most distributions include. With the `flock` of BusyBox, a lock error looks like a busy repository until the wait ends after 30 minutes.
 
 ## Switch from Earendil's extension
 
@@ -17,8 +17,10 @@ The skill can use its bundled CLI without a separate installation. For a standal
 ```sh
 git clone https://github.com/edxeth/pi-review.git
 cd pi-review
-npm install -g .
+bun link
 ```
+
+Keep the clone and put the directory printed by `bun pm bin -g` on your `PATH`.
 
 ## Connect GitHub
 

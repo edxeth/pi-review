@@ -47,12 +47,11 @@
     "format:check": "oxfmt --check .",
     "fallow": "fallow --fail-on-findings",
     "landmines": "landmines scan && landmines list",
-    "test": "bun test --parallel --timeout 600000",
-    "test:node": "node --test test/*.test.mjs"
+    "test": "bun test --parallel --timeout 600000"
   },
   "license": "MIT",
   "engines": {
-    "node": ">=22.19.0"
+    "bun": ">=1.5.0"
   },
   "bin": {
     "pi-review": "skills/review/scripts/pi-review.mjs"

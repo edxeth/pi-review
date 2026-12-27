@@ -120,11 +120,11 @@ function cli(t) {
 	const head = git("rev-parse", "HEAD");
 	git("switch", "-q", "main");
 	const run = (...args) => {
-		const { stdout, status, stderr } = spawnSync(
-			process.execPath,
-			[join(root, "skill", "scripts", "pi-review.mjs"), "--json", ...args],
-			{ cwd, encoding: "utf8", env: { ...process.env, PI_CODING_AGENT_DIR: agent, HOME: root } },
-		);
+		const { stdout, status, stderr } = spawnSync(join(root, "skill", "scripts", "pi-review.mjs"), ["--json", ...args], {
+			cwd,
+			encoding: "utf8",
+			env: { ...process.env, PI_CODING_AGENT_DIR: agent, HOME: root },
+		});
 		assert.ok(stdout, stderr);
 		const data = JSON.parse(stdout);
 		assert.equal(data.schema, 1);
@@ -307,6 +307,27 @@ test("compact discovery pages and plans keep enough data to select and verify th
 	assert.equal(run("status", items[0].jobFile).status.phase, "prepared");
 	assert.equal(run("list", "issue", "--limit", "0").status, 2);
 });
+test("the bundled CLI ignores the target directory's Bun configuration and environment", (t) => {
+	const { root, cwd } = cli(t);
+	const agent = join(root, ".pi", "agent");
+	mkdirSync(agent, { recursive: true });
+	writeFileSync(join(agent, "pi-review.json"), JSON.stringify({ version: 1, defaults: { model: "example/global" } }));
+	writeFileSync(join(cwd, ".env"), "PI_CODING_AGENT_DIR=./project-agent\n");
+	writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./missing.ts"]\n');
+	// A valid path mapping would replace the CLI's imports with a module that has none of their exports.
+	writeFileSync(join(cwd, "empty.mjs"), "export {};");
+	writeFileSync(
+		join(cwd, "tsconfig.json"),
+		JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "*": ["./empty.mjs"] } } }),
+	);
+	const result = execFileSync(join(root, "skill", "scripts", "pi-review.mjs"), ["settings", "--json"], {
+		cwd,
+		env: { PATH: process.env.PATH, HOME: root },
+		encoding: "utf8",
+	});
+	assert.equal(JSON.parse(result).settings.defaults.model, "example/global");
+});
+
 test("CLI uses project choices only on explicit opt-in and prefers per-job flags", (t) => {
 	const { run, cwd, root } = cli(t);
 	mkdirSync(join(root, "agent"));

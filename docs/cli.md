@@ -1,6 +1,6 @@
 # CLI reference
 
-Pi installs the extension and the explicit skill. It does not add a command to `PATH`. The CLI entry point is `skills/review/scripts/pi-review.mjs` inside the package. Run it with Node.js. The examples below use the `pi-review` binary name. See [how to install the CLI](setup.md#install-the-cli-on-path).
+Pi installs the extension and the explicit skill. It does not add a command to `PATH`. From the repository you want to review, run `/path/to/pi-review/skills/review/scripts/pi-review.mjs` directly. Don’t prefix it with `bun`: the executable tells Bun to ignore the repository’s runtime settings. The examples below use the `pi-review` binary name. See [how to install the CLI](setup.md#install-the-cli-on-path).
 
 ## Discovery
 

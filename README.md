@@ -4,7 +4,7 @@ Use `/review` in [Pi](https://github.com/earendil-works/pi) to review code or in
 
 ## Install
 
-If you use the original extension, [disable it first](docs/setup.md#switch-from-earendils-extension).
+Install [Bun](https://bun.sh/) 1.5.0 or later and make sure `bun` is on your `PATH`. If you use the original extension, [disable it first](docs/setup.md#switch-from-earendils-extension).
 
 ```sh
 pi install git:github.com/edxeth/pi-review

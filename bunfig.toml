@@ -1,0 +1,3 @@
+[run]
+# Run tools such as tsc with Bun even when their launchers request Node.
+bun = true
