@@ -173,7 +173,8 @@ async function repositoryInfo(cwd, repo) {
  *
  * @param {string} cwd - Repository directory.
  * @param {{explicit?: string, url?: Repository}} choice - The user's explicit repository and the one named by a URL.
- * @returns {Promise<{repo: Repository, defaultBranch: string, remote?: string, notices: string[]}>} The verified repository.
+ * @returns {Promise<{repo: Repository, defaultBranch: string, remote?: string, remoteUrl?: string, notices: string[]}>} The
+ *   verified repository, with its remote and the URL that Git contacts for it.
  */
 export async function resolveRepository(cwd, { explicit, url }) {
 	const selected = explicit === undefined ? undefined : parseRepository(explicit);
@@ -192,16 +193,16 @@ export async function resolveRepository(cwd, { explicit, url }) {
 			hosts.set(repo.host, await isGitHubHost(cwd, repo.host));
 		}
 		if (hosts.get(repo.host)) {
-			candidates.push({ remote: remote.name, repo, ghResolved: remote.ghResolved });
+			candidates.push({ remote: remote.name, remoteUrl: remote.urls[0], repo, ghResolved: remote.ghResolved });
 		}
 	}
-	const finish = (info, notices = []) => ({
-		repo: info.repo,
-		defaultBranch: info.defaultBranch,
-		remote: candidates.find(({ repo }) => sameRepository(repo, info.requested) || sameRepository(repo, info.repo))
-			?.remote,
-		notices,
-	});
+	const finish = (info, notices = []) => {
+		const match = candidates.find(
+			({ repo }) => sameRepository(repo, info.requested) || sameRepository(repo, info.repo),
+		);
+		const { repo, defaultBranch } = info;
+		return { repo, defaultBranch, remote: match?.remote, remoteUrl: match?.remoteUrl, notices };
+	};
 	const lookUp = async (repo) => ({ ...(await repositoryInfo(cwd, repo)), requested: repo });
 
 	const wanted = selected ?? url;

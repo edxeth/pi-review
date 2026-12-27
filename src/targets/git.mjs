@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, open, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { run, TargetError } from "./process.mjs";
+import { inTurn } from "./turn.mjs";
 
 const LOCAL_TIMEOUT_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 60_000;
@@ -132,10 +133,11 @@ function requireSupportedGit(cwd) {
  *
  * @param {string} cwd - Directory to run in.
  * @param {readonly string[]} args - Subcommand and its arguments.
- * @param {{input?: Buffer | string, timeoutMs?: number, lazyFetch?: boolean}} [options] - Execution options.
+ * @param {{input?: Buffer | string, timeoutMs?: number, lazyFetch?: boolean, onExit?: () => void}} [options] - Execution
+ *   options. `onExit` is called when this Git process has ended.
  * @returns {Promise<{exitCode: number, stdout: Buffer, stderr: string}>} The result.
  */
-export async function tryGit(cwd, args, { input, timeoutMs = LOCAL_TIMEOUT_MS, lazyFetch = false } = {}) {
+export async function tryGit(cwd, args, { input, timeoutMs = LOCAL_TIMEOUT_MS, lazyFetch = false, onExit } = {}) {
 	const [command, ...rest] = args;
 	if (!command || command.startsWith("-")) {
 		throw new TargetError("INVALID_ARGUMENT", "The first Git argument must be a subcommand.");
@@ -148,6 +150,7 @@ export async function tryGit(cwd, args, { input, timeoutMs = LOCAL_TIMEOUT_MS, l
 		env: gitEnv([...SAFE_CONFIG, ...hooks], { lazyFetch }),
 		timeoutMs,
 		input,
+		onExit,
 	});
 }
 
@@ -174,8 +177,8 @@ const withoutFinalNewline = (buffer) => buffer.toString("utf8").replace(/\r?\n$/
 const gitLine = async (cwd, args, options) => withoutFinalNewline(await gitRaw(cwd, args, options));
 
 /** Implements the exported `git`; see targets.d.mts. */
-export async function git(cwd, args) {
-	const result = await tryGit(cwd, args, { lazyFetch: true });
+export async function git(cwd, args, { onExit } = {}) {
+	const result = await tryGit(cwd, args, { lazyFetch: true, onExit });
 	if (result.exitCode !== 0) {
 		throw gitFailure(args, result);
 	}
@@ -648,19 +651,22 @@ export async function assertSafeCheckout(cwd, revision) {
 	}
 }
 
+/** The URL that Git contacts for a remote, or an empty string when there is no such remote. */
+const remoteUrl = async (cwd, name) => withoutFinalNewline((await tryGit(cwd, ["remote", "get-url", name])).stdout);
+
 /** List remotes with the URL that Git contacts and the URL as configured. */
 export async function listRemotes(cwd) {
 	const names = (await gitLine(cwd, ["remote"])).split("\n").filter(Boolean);
 	return Promise.all(
 		names.map(async (name) => {
 			const [effective, configured, selected] = await Promise.all([
-				tryGit(cwd, ["remote", "get-url", name]),
+				remoteUrl(cwd, name),
 				tryGit(cwd, ["config", "-z", "--get-all", `remote.${name}.url`]),
 				tryGit(cwd, ["config", "--get", `remote.${name}.gh-resolved`]),
 			]);
 			return {
 				name,
-				urls: [withoutFinalNewline(effective.stdout), splitNul(configured.stdout)[0] ?? ""],
+				urls: [effective, splitNul(configured.stdout)[0] ?? ""],
 				ghResolved: withoutFinalNewline(selected.stdout) || undefined,
 			};
 		}),
@@ -717,14 +723,15 @@ async function checkFetched(cwd, { oid: expected, final, incoming }) {
  * Fetch exact remote refs and pin them below refs/pi-review/<jobId>/ in one transaction.
  *
  * @param {string} cwd - Repository directory.
- * @param {string} source - Remote name or URL.
+ * @param {{source: string, url?: string}} from - Remote name or URL. For a name, also the URL that Git contacted for it
+ *   when the repository was chosen: the fetch is refused when that has changed.
  * @param {string} jobId - Validated job ID.
  * @param {string} nonce - Unique ref component for this attempt.
  * @param {Readonly<Record<string, {ref: string, oid?: string}>>} wanted - Remote ref by pin name, with the commit that it
  *   must have when that is known.
  * @returns {Promise<Record<string, string>>} The pinned commit by pin name.
  */
-export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
+export async function pinRemoteRefs(cwd, { source, url }, jobId, nonce, wanted) {
 	const prefix = `refs/pi-review/${jobId}`;
 	const pins = Object.entries(wanted).map(([name, { ref, oid }]) => ({
 		name,
@@ -737,29 +744,35 @@ export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
 		await assertRefName(cwd, ref);
 	}
 	try {
-		const fetched = await tryGit(
-			cwd,
-			[
-				"fetch",
-				"--quiet",
-				"--atomic",
-				"--no-tags",
-				"--no-prune",
-				"--no-prune-tags",
-				"--no-write-fetch-head",
-				"--no-recurse-submodules",
-				"--no-auto-maintenance",
-				"--no-write-commit-graph",
-				"--refmap=",
-				"--end-of-options",
-				source,
-				...pins.map(({ ref, incoming }) => `${ref}:${incoming}`),
-			],
-			{ lazyFetch: true },
-		);
-		if (fetched.exitCode !== 0) {
-			throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
-		}
+		const args = [
+			"fetch",
+			"--quiet",
+			"--atomic",
+			"--no-tags",
+			"--no-prune",
+			"--no-prune-tags",
+			"--no-write-fetch-head",
+			"--no-recurse-submodules",
+			"--no-auto-maintenance",
+			"--no-write-commit-graph",
+			"--refmap=",
+			"--end-of-options",
+			source,
+			...pins.map(({ ref, incoming }) => `${ref}:${incoming}`),
+		];
+		await inTurn(await commonDirectory(cwd), "git fetch", async (onExit) => {
+			// The remote can have been changed during the wait. Its commits would then not belong to what was read from GitHub.
+			if (url !== undefined && (await remoteUrl(cwd, source)) !== url) {
+				throw new TargetError(
+					"REMOTE_CHANGED",
+					`The URL of the remote ${source} changed while this review was prepared. Try again.`,
+				);
+			}
+			const fetched = await tryGit(cwd, args, { lazyFetch: true, onExit });
+			if (fetched.exitCode !== 0) {
+				throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
+			}
+		});
 		let transaction = "";
 		/** @type {Record<string, string>} */
 		const pinned = {};
