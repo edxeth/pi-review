@@ -18,7 +18,7 @@ import {
 	checkFreshness,
 	git,
 	identify,
-	isClean,
+	inspect,
 	listTargets,
 	resolveTarget,
 	snapshot,
@@ -240,8 +240,68 @@ test("a review worktree prepared inside the checkout does not change its snapsho
 	assert.equal(await snapshot(root), before);
 });
 
-test("isClean counts staged, untracked and hidden changes", async () => {
+// One Git call answers where a checkout is and what it has checked out. In these cases its output cannot be read by line.
+test("a checkout is identified when its path has a line break or another ref is called HEAD", async () => {
+	const broken = `${newPath("line")}\nbreak`;
+	mkdirSync(broken);
+	sh(broken, "init", "-q", "-b", "main");
+	const first = commit(broken, { "file.txt": "one\n" });
+	assert.deepEqual(await identify(broken), {
+		root: broken,
+		commonDir: path.join(broken, ".git"),
+		head: first,
+		branch: "main",
+	});
+
 	const root = newRepo();
+	const old = sh(root, "rev-parse", "HEAD");
+	const head = commit(root, { "file.txt": "two\n" });
+	const linked = `${newPath("linked")}\nbreak`;
+	sh(root, "worktree", "add", "-q", "-b", "side", linked);
+	sh(root, "update-ref", "refs/heads/HEAD", old);
+	assert.deepEqual(await identify(root), { root, commonDir: path.join(root, ".git"), head, branch: "main" });
+
+	// Both at once give as many lines as an ordinary checkout.
+	assert.deepEqual(await identify(linked), { root: linked, commonDir: path.join(root, ".git"), head, branch: "side" });
+});
+
+test("an ambiguous HEAD cannot turn part of the Git directory into the checkout commit", async () => {
+	const root = newPath("checkout");
+	const prefix = newPath("git");
+	const commonDir = `${prefix}\n${"a".repeat(40)}`;
+	mkdirSync(root);
+	mkdirSync(prefix);
+	sh(root, "init", "-q", "--separate-git-dir", commonDir);
+	const head = commit(root, { "file.txt": "one\n" });
+	sh(root, "update-ref", "refs/heads/HEAD", head);
+
+	assert.deepEqual(await identify(root), { root, commonDir, head, branch: "main" });
+});
+
+test("a checkout that core.worktree names is described by its own repository", async () => {
+	const outer = newRepo();
+	const inner = path.join(outer, "inner");
+	mkdirSync(inner);
+	sh(inner, "init", "-q", "-b", "other");
+	commit(inner, { "file.txt": "inner\n" });
+	sh(inner, "config", "core.worktree", outer);
+	const expected = {
+		root: outer,
+		commonDir: path.join(outer, ".git"),
+		head: sh(outer, "rev-parse", "HEAD"),
+		branch: "main",
+	};
+	assert.deepEqual(await identify(inner), expected);
+
+	const plain = newPath("plain");
+	mkdirSync(plain);
+	sh(inner, "config", "core.worktree", plain);
+	await assert.rejects(identify(inner), code("NOT_A_REPOSITORY"));
+});
+
+test("a checkout with staged, untracked or hidden changes is not clean", async () => {
+	const root = newRepo();
+	const isClean = async (cwd) => (await inspect(cwd)).clean;
 	assert.equal(await isClean(root), true);
 	write(root, { "new.txt": "n" });
 	assert.equal(await isClean(root), false);

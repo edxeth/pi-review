@@ -11,7 +11,7 @@ import {
 	statOf,
 	worktreeNames,
 } from "./state.mjs";
-import { assertSafeCheckout, git, identify, isClean, snapshot } from "../targets/targets.mjs";
+import { assertSafeCheckout, git, identify, inspect, snapshot } from "../targets/targets.mjs";
 
 /** Canonical path, also for a path whose last parts do not exist yet. */
 async function canonical(path) {
@@ -239,11 +239,17 @@ export async function verifyPlacement(job, { resume = false } = {}) {
 	}
 }
 
-/** Whether the checkout of a job that has its own worktree has no changes at all. */
-export async function assertPristine(job) {
-	if (hasOwnWorktree(job) && !(await isClean(job.checkout.root))) {
-		throw new JobError("checkout-changed", `${job.checkout.root} has changes`, { jobId: job.id });
+/** Take the snapshot that a prepared job keeps. Refuse a new worktree with changes, and a user's checkout that moved on. */
+export async function preparedSnapshot(job) {
+	const { root } = job.checkout;
+	const { snapshot: seen, clean } = await inspect(root);
+	if (hasOwnWorktree(job) && !clean) {
+		throw new JobError("checkout-changed", `${root} has changes`, { jobId: job.id });
 	}
+	if (!hasOwnWorktree(job) && seen !== job.target.snapshot) {
+		throw new JobError("checkout-changed", `Files in ${root} changed during preparation`, { jobId: job.id });
+	}
+	return seen;
 }
 
 /** See jobs.d.mts. */

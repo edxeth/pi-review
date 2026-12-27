@@ -2,11 +2,11 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	assertOutside,
-	assertPristine,
 	createWorktree,
 	hasOwnWorktree,
 	isUntrustedWorktree,
 	planWorktree,
+	preparedSnapshot,
 	registerGitDir,
 	releasePins,
 	releaseWorktree,
@@ -41,7 +41,7 @@ import {
 	writeDraft,
 	writeStatus,
 } from "./state.mjs";
-import { cancellation, identify, resolveTarget, snapshot, TargetError } from "../targets/targets.mjs";
+import { cancellation, identify, resolveTarget, TargetError } from "../targets/targets.mjs";
 
 export { isUntrustedWorktree, JobError, loadJob, readStatus, writeStatus };
 
@@ -132,13 +132,7 @@ async function reserve(state, key) {
 /** Turn a planned job whose checkout exists into a prepared one. Safe to repeat after a crash. */
 async function finish(state, draft) {
 	await verifyPlacement(draft);
-	const seen = await snapshot(draft.checkout.root);
-	await assertPristine(draft);
-	if (!hasOwnWorktree(draft) && seen !== draft.target.snapshot) {
-		throw new JobError("checkout-changed", `Files in ${draft.checkout.root} changed during preparation`, {
-			jobId: draft.id,
-		});
-	}
+	const seen = await preparedSnapshot(draft);
 	if (hasOwnWorktree(draft)) {
 		await registerGitDir(state, draft);
 	}
