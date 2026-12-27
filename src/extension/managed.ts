@@ -24,7 +24,7 @@ import type { Job } from "../jobs/jobs.mjs";
 import { checkFreshness } from "../targets/targets.mjs";
 import { trackOpenSession } from "./open-session.ts";
 import type { Outcome } from "./report.ts";
-import { currentSelection, replaceProjectModel } from "./settings-ui.ts";
+import { currentSelection, mayUseProjectModel, replaceProjectModel } from "./settings-ui.ts";
 
 const marker = "pi-review-job";
 const homeMarker = "pi-review-home";
@@ -141,10 +141,20 @@ export async function switchToJob(ctx: ExtensionCommandContext, job: Job, launch
 		session.appendCustomEntry(homeMarker, { cwd: ctx.cwd, file: origin, empty: !existsSync(origin) } satisfies Home);
 	}
 	const file = await saveSession(session, job.sessionDir);
+	const trustedModels = [job.selection.model, ctx.model && ctx.model.provider + "/" + ctx.model.id];
 	ctx.ui.setWidget("review", ["Opening the review..."]);
 	const { cancelled } = await ctx.switchSession(file, {
 		// Runs after the session_start handlers of the new session. A review that started or failed is not prepared anymore.
 		withSession: async (next) => {
+			// Without pi-review in the new session, nothing there replaced the model. This context cannot change it. The phase
+			// does not tell: another terminal may have started the review.
+			if (mayUseProjectModel(next, trustedModels)) {
+				next.ui.notify(
+					"Pi closes, because the settings of the reviewed change chose the model of this session.",
+					"error",
+				);
+				next.shutdown();
+			}
 			if ((await readStatus(job)).phase !== "prepared") {
 				return;
 			}
@@ -249,6 +259,29 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			await replaceProjectModel(pi, ctx, reviewModel);
 		}
 	};
+	/**
+	 * Make a session that stays open safe, with the user's default when the model of the review is not available.
+	 *
+	 * @returns Why the review must not start: the default is for the user's next message, not for the review.
+	 * @throws When the session has no safe model.
+	 */
+	const useSafeModel = async (ctx: ExtensionContext, reviewModel: string | undefined) => {
+		try {
+			await useOwnModel(ctx, reviewModel);
+		} catch (error) {
+			if (reviewModel === undefined) {
+				throw error;
+			}
+			const refusal = error instanceof Error ? error.message : String(error);
+			try {
+				await useOwnModel(ctx, undefined);
+			} catch (error_) {
+				const message = error_ instanceof Error ? error_.message : String(error_);
+				throw new Error(message === refusal ? refusal : refusal + " " + message, { cause: error_ });
+			}
+			return refusal;
+		}
+	};
 	/** A saved conversation always opens: the user may have fixed, committed or moved the reviewed files since. */
 	const reopen = async (ctx: ExtensionContext, file: string) => {
 		try {
@@ -285,6 +318,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		}
 		let starting: Job | undefined;
 		let staysOpen = false;
+		let refusal: string | undefined;
 		// The review, or the session_start handler that runs after this one, replaces it.
 		if (ctx.hasUI) {
 			ctx.ui.setWidget("review", ["Checking the worktree before the review starts..."]);
@@ -293,7 +327,9 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			if (saved) {
 				const { job, prepared } = await savedJob(saved);
 				starting = prepared ? job : undefined;
-				await useOwnModel(ctx, job?.selection.model);
+				// Pi keeps the model on /reload. After a failed start, that can be one that the user chose since.
+				const keepsModel = !prepared && event.reason === "reload";
+				refusal = keepsModel ? undefined : await useSafeModel(ctx, job?.selection.model);
 				// Pi was already open before switchToJob, so it stays open and usable when a later step fails. The user's next
 				// message then goes to the model of this session, so not before that model is the user's own.
 				staysOpen = true;
@@ -315,6 +351,9 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 						reopenCommand(launch, sessionFile),
 					"warning",
 				);
+			}
+			if (refusal) {
+				throw new Error(refusal);
 			}
 			const status = await readStatus(job);
 			const { sessionId } = status.detail;

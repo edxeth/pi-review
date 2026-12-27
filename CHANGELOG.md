@@ -36,7 +36,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - You can review uncommitted changes and folders inside a review worktree.
 - You can retry a review that left files in its worktree. The retry gets a new worktree and keeps the old one.
 - Pi settings in a reviewed change can no longer choose the model of its review.
-- Pi also no longer stays open with a model that a reviewed change chose when its review fails to start in the same terminal. It switches to the review's model or your own default first, and closes if it can't ([#9](https://github.com/edxeth/pi-review/issues/9)).
+- Pi also no longer stays open with a model that a reviewed change chose when its review fails to start in the same terminal. It switches to the review's model or your own default first, and closes if it can't, also when pi-review isn't loaded in the worktree ([#9](https://github.com/edxeth/pi-review/issues/9)).
 - Reviews that you prepare at the same time in one repository no longer fail because Git reads a worktree that is only partly created. pi-review now creates worktrees and fetches in a repository one at a time, also across terminals. If the URL of the remote changes while a review waits, the review stops instead of fetching from the other repository. This does not cover Git commands that you run yourself, or a Git command that goes on after its pi-review process was killed. On Linux it needs the `flock` program from util-linux ([#23](https://github.com/edxeth/pi-review/issues/23)).
 
 ## [0.1.0] - 2026-12-27

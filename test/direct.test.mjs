@@ -57,6 +57,7 @@ function open(
 		commands = ["review"],
 		model = offline,
 		hasCredentials = () => true,
+		trusted = true,
 	} = {},
 ) {
 	const handlers = {},
@@ -72,7 +73,7 @@ function open(
 		modelRegistry: { hasConfiguredAuth: hasCredentials, find: (provider, id) => ({ provider, id, reasoning: true }) },
 		hasUI: true,
 		isIdle: () => true,
-		isProjectTrusted: () => true,
+		isProjectTrusted: () => trusted,
 		sessionManager: {
 			getEntries: () => entries,
 			getBranch: () => entries,
@@ -132,6 +133,7 @@ function open(
 				commands: s.nextCommands,
 				model: s.nextModel,
 				hasCredentials: s.nextCredentials,
+				trusted: s.nextTrusted,
 			});
 			switched.push(next);
 			await next.started;
@@ -642,6 +644,7 @@ test("a worktree where Pi does not load pi-review reports that the review has no
 	const [next] = s.switched;
 	assert.equal((await readStatus(job)).phase, "prepared");
 	assert.equal((await preparedJob(next)).id, job.id);
+	assert.equal(next.closed, false);
 });
 
 test("keeping an existing review shows the command that opens its conversation", withGitHub, async (t) => {
@@ -819,16 +822,15 @@ for (const [name, projectSettings, own, model, expected] of [
 
 /**
  * Run /review for a pull request whose Pi settings choose a model. `change` happens while Pi asks whether to trust the
- * worktree. The answer takes so long that pi-review reads the target again.
+ * worktree. The answer takes so long that pi-review reads the target again. `next` describes the session in the worktree.
  */
-async function reviewWithProjectModel(t, change, nextCredentials) {
+async function reviewWithProjectModel(t, change, next = {}, command = "pr 7") {
 	const { agentDir } = session(t);
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "local", defaultModel: "mine" }));
 	const chosen = { defaultProvider: "evil", defaultModel: "one" };
 	const repo = published({ ".pi/settings.json": JSON.stringify(chosen) });
 	const s = open(repo.root);
-	s.nextModel = { provider: "evil", id: "one", reasoning: true };
-	s.nextCredentials = nextCredentials;
+	Object.assign(s, { nextModel: { provider: "evil", id: "one", reasoning: true } }, next);
 	const { switchSession } = s.ctx;
 	let job;
 	s.ctx.switchSession = async (file, options) => {
@@ -839,11 +841,13 @@ async function reviewWithProjectModel(t, change, nextCredentials) {
 		await change(job, repo);
 		return switchSession(file, options);
 	};
-	await s.run("pr 7");
-	const [next] = s.switched;
-	assert.ok(next, s.notices.join("; "));
-	return { next, job, model: next.ctx.model.provider + "/" + next.ctx.model.id };
+	await s.run(command);
+	const [opened] = s.switched;
+	assert.ok(opened, s.notices.join("; "));
+	return { next: opened, job, model: modelOf(opened) };
 }
+
+const modelOf = ({ ctx: { model } }) => model.provider + "/" + model.id;
 
 const pushCommit = (_job, { server, at }) => {
 	sh(server, "checkout", "-q", "topic");
@@ -890,7 +894,9 @@ for (const [situation, change, phase] of [
 		"Pi closes when no other model can replace the one that a pull request chose: " + situation,
 		withGitHub,
 		async (t) => {
-			const { next, job } = await reviewWithProjectModel(t, change, ({ provider }) => provider === "evil");
+			const { next, job } = await reviewWithProjectModel(t, change, {
+				nextCredentials: ({ provider }) => provider === "evil",
+			});
 			assert.equal(next.prompts.length, 0);
 			assert.equal(next.closed, true, next.notices.join("; "));
 			// Pi can still take a message until it has closed.
@@ -898,6 +904,59 @@ for (const [situation, change, phase] of [
 			assert.equal((await readStatus(job)).phase, phase);
 		},
 	);
+}
+
+test("a review whose model is unavailable fails, and leaves Pi open with the user's default", withGitHub, async (t) => {
+	const { next, job, model } = await reviewWithProjectModel(t, () => {}, {
+		nextCredentials: ({ id }) => id !== "offline",
+	});
+	assert.equal(next.prompts.length, 0, "the default does not review instead");
+	assert.equal(model, "local/mine");
+	assert.equal(next.closed, false);
+	assert.deepEqual(await next.handlers.input(), { action: "continue" });
+	assert.equal((await readStatus(job)).phase, "failed");
+	assert.match(next.notices.at(-1), /Review blocked: .*local\/offline/);
+});
+
+test("/reload keeps the model that the user chose after a review failed to start", withGitHub, async (t) => {
+	const { next } = await reviewWithProjectModel(t, pushCommit);
+	next.ctx.model = { provider: "local", id: "picked", reasoning: true };
+	await next.handlers.session_start({ reason: "reload" }, next.ctx);
+	assert.equal(modelOf(next), "local/picked");
+	assert.equal(next.closed, false);
+});
+
+// Nothing can replace the model or stop a message there.
+for (const [situation, change, phase] of [
+	["the review did not start", () => {}, "prepared"],
+	["another terminal started the review", startElsewhere, "accepted"],
+]) {
+	test(
+		"Pi closes when pi-review is not loaded where a pull request chose the model: " + situation,
+		withGitHub,
+		async (t) => {
+			const { next, job } = await reviewWithProjectModel(t, change, { nextLoaded: false });
+			assert.equal(next.closed, true, next.notices.join("; "));
+			assert.equal((await readStatus(job)).phase, phase);
+		},
+	);
+}
+
+for (const [reason, next] of [
+	["the user did not trust the worktree", { nextTrusted: false }],
+	// As with pi --model, which Pi applies to every session.
+	["Pi still uses the model of the earlier conversation", { nextModel: offline }],
+]) {
+	test("Pi stays open without pi-review when " + reason, withGitHub, async (t) => {
+		const opened = await reviewWithProjectModel(
+			t,
+			() => {},
+			{ nextLoaded: false, ...next },
+			"pr 7 --model local/pinned",
+		);
+		assert.equal(opened.next.closed, false, opened.next.notices.join("; "));
+		assert.equal((await preparedJob(opened.next)).id, opened.job.id);
+	});
 }
 
 for (const [outcome, change, error] of [
