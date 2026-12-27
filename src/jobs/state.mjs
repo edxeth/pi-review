@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { append, createExclusive, readLast } from "./jobs-journal.mjs";
-import { currentProcess, isSameProcess, processState } from "./jobs-process.mjs";
+import { append, createExclusive, readLast } from "./journal.mjs";
+import { currentProcess, isSameProcess, processState } from "./process.mjs";
 
 // Private state, below ~/.local/state/pi-review/<agent directory hash>:
 //   jobs/<id>/job.json     the immutable job, present once it is prepared

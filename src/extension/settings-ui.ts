@@ -20,7 +20,7 @@ import {
 	THINKING_LEVELS,
 	type ThinkingLevel,
 	updateSettings,
-} from "./lib/settings.mjs";
+} from "../settings.mjs";
 
 /** The part of Pi's extension API that changes the session's model and thinking level. */
 type ModelControls = Pick<ExtensionAPI, "setModel" | "getThinkingLevel" | "setThinkingLevel">;

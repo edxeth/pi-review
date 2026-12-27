@@ -9,8 +9,8 @@ import {
 	verifyJob,
 	writeStatus,
 	launchFor,
-} from "./lib/jobs.mjs";
-import { checkFreshness } from "./lib/targets.mjs";
+} from "../jobs/jobs.mjs";
+import { checkFreshness } from "../targets/targets.mjs";
 import type { registerReproduction, RunEvidence } from "./reproduction.ts";
 import { currentSelection } from "./settings-ui.ts";
 

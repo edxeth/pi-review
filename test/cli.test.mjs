@@ -58,7 +58,7 @@ async function tracker() {
 		});
 	/** Move a prepared job through these phases in another process, as Pi does. */
 	const advance = ({ id }, ...phases) => {
-		const jobs = new URL("../lib/jobs.mjs", import.meta.url).href;
+		const jobs = new URL("../src/jobs/jobs.mjs", import.meta.url).href;
 		const code = `import { writeStatus } from ${JSON.stringify(jobs)};
 			for (const phase of ${JSON.stringify(phases)}) await writeStatus({ id: ${JSON.stringify(id)} }, phase);`;
 		execFileSync(process.execPath, ["--input-type=module", "-e", code], { env });
@@ -256,7 +256,7 @@ test("failed jobs retain their identity and can be retried by file", (t) => {
 	const { run, head, root, cwd } = cli(t);
 	const args = ["commit", head, "--prepare", "--worktree-root", join(root, "trees")];
 	const first = run(...args).items[0];
-	const jobsUrl = new URL("../lib/jobs.mjs", import.meta.url).href;
+	const jobsUrl = new URL("../src/jobs/jobs.mjs", import.meta.url).href;
 	execFileSync(
 		process.execPath,
 		[

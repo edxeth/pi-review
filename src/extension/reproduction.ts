@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { SelectList, type SelectItem } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import type { Job } from "./lib/jobs.mjs";
+import type { Job } from "../jobs/jobs.mjs";
 import {
 	DEFAULT_LIMITS,
 	type DockerLocation,
@@ -13,7 +13,7 @@ import {
 	runCommand,
 	type RunResult,
 	SANDBOX_SUMMARY,
-} from "./lib/reproduce.mjs";
+} from "../reproduce.mjs";
 
 /**
  * Facts about one proposed run, safe to store: never the command, its output or a local image name.

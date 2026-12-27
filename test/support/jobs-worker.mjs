@@ -1,4 +1,4 @@
-// Runs one operation of lib/jobs.mjs in its own process, for tests of concurrency and crashes.
+// Runs one operation of src/jobs/jobs.mjs in its own process, for tests of concurrency and crashes.
 // Usage: node jobs-worker.mjs <operation as JSON> [stop], with one of these operations:
 //   {"prepare": [cwd, request, options]}   prepares and verifies the job
 //   {"status": [job, phase]}
@@ -31,7 +31,7 @@ ChildProcess.prototype.spawn = function (...args) {
 	return result;
 };
 
-const { isUntrustedWorktree, prepareJob, readStatus, verifyJob, writeStatus } = await import("../lib/jobs.mjs");
+const { isUntrustedWorktree, prepareJob, readStatus, verifyJob, writeStatus } = await import("../../src/jobs/jobs.mjs");
 const { prepare, status, untrusted } = JSON.parse(process.argv[2]);
 let result;
 try {

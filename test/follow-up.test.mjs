@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { chmod, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import { listCheckpoints, resolveFollowUp, verifyFollowUp } from "../lib/follow-up.mjs";
-import { advance, commitJob, createJob, lastStatus, openState, pathsOf, writeStatus } from "../lib/jobs-state.mjs";
-import { identify } from "../lib/targets.mjs";
+import { listCheckpoints, resolveFollowUp, verifyFollowUp } from "../src/jobs/follow-up.mjs";
+import { advance, commitJob, createJob, lastStatus, openState, pathsOf, writeStatus } from "../src/jobs/state.mjs";
+import { identify } from "../src/targets/targets.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
 delete process.env.PI_CODING_AGENT_DIR;

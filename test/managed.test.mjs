@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
-import { prepareJob, readStatus, writeStatus } from "../lib/jobs.mjs";
+import { prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
 import { newPath, newRepo, commit, fakeGitHub, write, sandbox, sh } from "./support/target-repos.mjs";
-import { managedReview } from "../managed.ts";
+import { managedReview } from "../src/extension/managed.ts";
 
 process.env.PI_CODING_AGENT_DIR = join(sandbox, "agent");
 process.env.XDG_STATE_HOME = join(sandbox,"state");
