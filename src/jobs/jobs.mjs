@@ -1,22 +1,26 @@
-import { realpath } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	assertOutside,
 	createWorktree,
 	hasOwnWorktree,
+	isLinkedWorktree,
 	isUntrustedWorktree,
 	planWorktree,
 	preparedSnapshot,
 	registerGitDir,
 	releasePins,
 	releaseWorktree,
+	removeWorktree,
 	repositoryName,
 	verifyJob as verifyCheckout,
 	verifyPlacement,
+	worktreeJob,
 } from "./checkout.mjs";
 import { resolveFollowUp, verifyFollowUp } from "./follow-up.mjs";
 import { append, readLast } from "./journal.mjs";
 import { processState } from "./process.mjs";
+import { endConversation, openSessions } from "./sessions.mjs";
 import {
 	advance,
 	agentDirOverride,
@@ -43,7 +47,7 @@ import {
 } from "./state.mjs";
 import { cancellation, identify, resolveTarget, TargetError } from "../targets/targets.mjs";
 
-export { isUntrustedWorktree, JobError, loadJob, readStatus, writeStatus };
+export { endConversation, isUntrustedWorktree, JobError, loadJob, readStatus, worktreeJob, writeStatus };
 
 /** See jobs.d.mts. */
 export async function verifyJob(job, options) {
@@ -422,4 +426,76 @@ export async function launchFor(job) {
 		title: titleOf(job),
 		jobFile: job.file,
 	};
+}
+
+/** See jobs.d.mts. */
+export async function conversationFile(job, sessionId) {
+	const name = (await readdir(job.sessionDir)).find((file) => file.endsWith(`${sessionId}.jsonl`));
+	if (!name) {
+		throw new JobError(
+			"conversation-missing",
+			`The conversation ${sessionId} of review ${job.id} is gone from ${job.sessionDir}`,
+			{ jobId: job.id },
+		);
+	}
+	return join(job.sessionDir, name);
+}
+
+/** See jobs.d.mts. */
+export function reopenLaunch(launch, sessionFile) {
+	const at = launch.argv.indexOf("--session-dir");
+	const argv = launch.argv.filter((_arg, index) => index !== at && index !== at + 1);
+	return { ...launch, argv: [...argv, "--session", sessionFile] };
+}
+
+/** See jobs.d.mts. */
+export async function reopenFor(job) {
+	const refuse = (code, reason) => {
+		throw new JobError(code, `Job ${job.id} ${reason}`, { jobId: job.id });
+	};
+	const { phase, detail } = await readStatus(job);
+	if (RUNNING.has(phase)) {
+		refuse("job-active", `is ${phase}. Return to its terminal`);
+	}
+	if (typeof detail.sessionId !== "string") {
+		refuse("conversation-missing", `is ${phase} and has no conversation yet. Use resume to start it`);
+	}
+	// Two terminals would each save their own continuation. An unknown process is not a reason to lock the user out.
+	const open = (await openSessions(job.id)).find(({ conversation, state }) => conversation && state === "alive");
+	if (open) {
+		refuse("job-active", `is already open in process ${open.process.pid}. Return to its terminal`);
+	}
+	const file = await conversationFile(job, detail.sessionId);
+	const { root, branch, commonDir } = job.checkout;
+	const isOwn = hasOwnWorktree(job);
+	if (isOwn ? !(await isLinkedWorktree(root, commonDir)) : (await statOf(root)) === undefined) {
+		const restore = isOwn
+			? `. Restore it, after moving away any files left there, with these arguments: ${JSON.stringify(["git", "-C", commonDir, "worktree", "add", root, branch])}`
+			: "";
+		refuse("checkout-missing", `needs its checkout ${root}, which is gone or no longer a worktree${restore}`);
+	}
+	return reopenLaunch(await launchFor(job), file);
+}
+
+/** See jobs.d.mts. */
+export async function cleanJob(job) {
+	const { phase } = await readStatus(job);
+	if (phase !== "completed") {
+		throw new JobError("invalid-transition", `Job ${job.id} is ${phase}. Only a completed review can be cleaned`, {
+			jobId: job.id,
+			phase,
+		});
+	}
+	const [open] = await openSessions(job.id);
+	if (open) {
+		const { pid } = open.process;
+		throw new JobError(
+			open.state === "alive" ? "job-active" : "job-owner-unknown",
+			open.state === "alive"
+				? `Job ${job.id} or its worktree is open in Pi, process ${pid}. End the review first`
+				: `Job ${job.id} was opened by process ${pid}, which cannot be checked from here`,
+			{ jobId: job.id },
+		);
+	}
+	await removeWorktree(job);
 }

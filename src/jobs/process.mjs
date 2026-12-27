@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, readlink } from "node:fs/promises";
+import { readdir, readFile, readlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
 
@@ -59,6 +59,47 @@ async function pidScope() {
 		return hostname();
 	}
 	return `${hostname()} ${await readlink("/proc/self/ns/pid")}`;
+}
+
+/**
+ * The working directory of each process, as far as this user may see it.
+ *
+ * @returns {Promise<Array<{pid: number, cwd: string}>>}
+ */
+export async function workingDirectories() {
+	if (process.platform === "linux") {
+		const pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name)).map(Number);
+		const found = await Promise.all(
+			pids.map(async (pid) => {
+				try {
+					return { pid, cwd: await readlink(`/proc/${pid}/cwd`) };
+				} catch (error) {
+					// It has just ended, or it belongs to somebody else.
+					if (["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code)) {
+						return undefined;
+					}
+					throw error;
+				}
+			}),
+		);
+		return found.filter((entry) => entry !== undefined);
+	}
+	// Without -b and with -w, lsof reports other users' processes as warnings on stderr only.
+	const { stdout } = await run("lsof", ["-w", "-a", "-d", "cwd", "-u", String(process.getuid()), "-F", "pn"], {
+		// In the C locale, lsof escapes letters such as "ö", and no path would match.
+		env: { ...process.env, LC_ALL: "en_US.UTF-8" },
+		maxBuffer: 16 * 1024 * 1024,
+	});
+	let pid;
+	const found = [];
+	for (const line of stdout.split("\n")) {
+		if (line.startsWith("p")) {
+			pid = Number(line.slice(1));
+		} else if (line.startsWith("n")) {
+			found.push({ pid, cwd: line.slice(1) });
+		}
+	}
+	return found;
 }
 
 /**

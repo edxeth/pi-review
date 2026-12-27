@@ -106,7 +106,22 @@ export type JobErrorCode =
 	| "job-owner-unknown"
 	/** A state or worktree directory is not safe to use. */
 	| "unsafe-location"
+	/** Git could not create or remove the worktree. */
 	| "worktree-failed"
+	/** The job reviews the user's own checkout, which is never removed. */
+	| "own-checkout"
+	/** Git gave up the worktree, but could not delete all of its files. */
+	| "worktree-incomplete"
+	/** A process still runs in the worktree, or another worktree lies inside it. */
+	| "checkout-in-use"
+	/** The worktree has commits that are on no remote branch. */
+	| "unpublished-commits"
+	/** The review never had a conversation, or its file is gone. */
+	| "conversation-missing"
+	/** The Pi that shows the review cannot close now, for a reason that its message names. */
+	| "session-busy"
+	/** The Pi that shows the review did not answer or did not close. */
+	| "session-unreachable"
 	/** The checkout is gone, or Git no longer has it registered. */
 	| "checkout-missing"
 	/** The checkout is at another revision or branch. */
@@ -196,5 +211,47 @@ export function readStatus(job: Pick<Job, "id">): Promise<JobStatus>;
  */
 export function isUntrustedWorktree(cwd: string): Promise<boolean>;
 
+/** The ID of the job that a directory's prepared worktree was made for, or undefined outside such a worktree. */
+export function worktreeJob(cwd: string): Promise<string | undefined>;
+
 /** The command that starts Pi for this job. Add `--continue` to reopen its last session. */
 export function launchFor(job: Job): Promise<Launch>;
+
+/**
+ * The saved conversation of a review. Pi puts a date before the ID in the names of the files that it creates.
+ *
+ * @throws JobError `conversation-missing`.
+ */
+export function conversationFile(job: Pick<Job, "id" | "sessionDir">, sessionId: string): Promise<string>;
+
+/**
+ * How to open a saved conversation of a review. It names the file and leaves out --session-dir: Pi would keep using that
+ * private folder for the conversations that follow, also after /end-review has returned to the user's project.
+ */
+export function reopenLaunch(launch: Launch, sessionFile: string): Launch;
+
+/**
+ * How to reopen the conversation of the job's latest attempt. Changes nothing, and Pi does not review again.
+ *
+ * @throws JobError `job-active`, `conversation-missing` or `checkout-missing`.
+ */
+export function reopenFor(job: Job): Promise<Launch>;
+
+/**
+ * Ask the Pi that shows a completed review to close, and wait until it has. It refuses while it is working, runs a
+ * command of the user, waits for an answer, holds an unsent draft or was opened for something else. Status, result and
+ * conversation stay.
+ *
+ * @returns Whether the review was open.
+ * @throws JobError `invalid-transition`, `session-busy`, `session-unreachable` or `job-owner-unknown`.
+ */
+export function endConversation(job: Pick<Job, "id">): Promise<boolean>;
+
+/**
+ * Remove the worktree of a completed review. The branch, report, conversation and private refs stay. It refuses when the
+ * worktree is in use, moved to another branch or is the user's own checkout, and when it has changed or untracked files
+ * or commits on no remote branch. Files that Git ignores are removed with it.
+ *
+ * @throws JobError, or an error of targets.mjs.
+ */
+export function cleanJob(job: Job): Promise<void>;

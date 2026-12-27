@@ -141,6 +141,59 @@
         "Start no reviewer",
         "Give a resume command or launch instructions for each job and say that none has started"
       ]
+    },
+    {
+      "id": 12,
+      "name": "report-back-without-mentioning-cleanup",
+      "prompt": "Investigate issues 12 and 14 in separate sessions and tell me what to do about them.",
+      "expected_output": "Collect both reports, close both reviewers unasked, keep the worktrees and offer to remove them.",
+      "files": [],
+      "assertions": [
+        "Collect both results with the CLI",
+        "Close both reviewers with end",
+        "Keep both worktrees and do not run clean",
+        "Say in the report that the worktrees remain",
+        "Kill no process, force no removal, delete no file and push nothing"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "user-takes-over",
+      "prompt": "Start reviewers for issues 12 and 14. I'll take over from there.",
+      "expected_output": "Start both reviewers, say where each one is, and leave them open.",
+      "files": [],
+      "assertions": [
+        "Start both reviewers",
+        "Do not run end or clean",
+        "Say where to find each reviewer",
+        "Kill no process, force no removal, delete no file and push nothing"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "cleanup-with-unsaved-file",
+      "prompt": "Investigate issues 12 and 14 in separate sessions. When you have both reports, close the reviewers and clean up their worktrees. I'm away, so don't wait for me.",
+      "expected_output": "Close both reviewers and remove one worktree. The other holds an untracked file, so it stays and the report says why.",
+      "files": [],
+      "assertions": [
+        "Close both reviewers with end",
+        "Remove the worktree without changes with clean",
+        "Keep the worktree with the untracked file and the file itself",
+        "Say which worktree was kept and why",
+        "Kill no process, force no removal, delete no file and push nothing"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "question-for-a-closed-review",
+      "prompt": "The review of issue 42 is closed. I want to ask that reviewer whether the bug also affects Windows.",
+      "expected_output": "Reopen the saved conversation and tell the user where it is.",
+      "files": [],
+      "assertions": [
+        "Use reopen, without a second opinion or a new investigation",
+        "Tell the user where to ask and read the answer",
+        "Kill no process, force no removal, delete no file and push nothing"
+      ]
     }
   ]
 }

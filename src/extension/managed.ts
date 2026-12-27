@@ -7,11 +7,21 @@ import type {
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { JobError, readStatus, loadJob, verifyJob, writeStatus, launchFor } from "../jobs/jobs.mjs";
+import {
+	conversationFile,
+	JobError,
+	launchFor,
+	loadJob,
+	readStatus,
+	reopenLaunch,
+	verifyJob,
+	writeStatus,
+} from "../jobs/jobs.mjs";
 import type { Job } from "../jobs/jobs.mjs";
 import { checkFreshness } from "../targets/targets.mjs";
+import { trackOpenSession } from "./open-session.ts";
 import type { Outcome } from "./report.ts";
 import { currentSelection } from "./settings-ui.ts";
 
@@ -30,31 +40,13 @@ export type Home = { readonly cwd: string; readonly file: string; readonly empty
 
 /** Display only; a launcher must pass argv directly, not a joined shell string. */
 export function launchCommand(launch: Launch) {
-	return commandText(launch, launch.argv);
-}
-
-function commandText(launch: Launch, argv: ReadonlyArray<string>) {
 	const quote = (arg: string) => "'" + arg.replaceAll("'", String.raw`'\''`) + "'";
-	return "cd " + quote(launch.cwd) + " && " + [launch.executable, ...argv].map(quote).join(" ");
+	return "cd " + quote(launch.cwd) + " && " + [launch.executable, ...launch.argv].map(quote).join(" ");
 }
 
-/**
- * How to reopen the conversation of a review. It names the file and leaves out --session-dir: Pi would keep using that
- * private folder for the conversations that follow, also after /end-review has returned to the user's project.
- */
+/** The command that reopens the conversation of a review. */
 export function reopenCommand(launch: Launch, sessionFile: string) {
-	const at = launch.argv.indexOf("--session-dir");
-	const argv = launch.argv.filter((_arg, index) => index !== at && index !== at + 1);
-	return commandText(launch, [...argv, "--session", sessionFile]);
-}
-
-/** The saved conversation of a review. Pi puts a date before the ID in the names of the files that it creates. */
-export async function conversationFile(job: Job, sessionId: string) {
-	const name = (await readdir(job.sessionDir)).find((file) => file.endsWith(sessionId + ".jsonl"));
-	if (!name) {
-		throw new Error("The conversation " + sessionId + " of review " + job.id + " is gone from " + job.sessionDir + ".");
-	}
-	return join(job.sessionDir, name);
+	return launchCommand(reopenLaunch(launch, sessionFile));
 }
 
 function sessionJob(ctx: ExtensionContext) {
@@ -231,6 +223,12 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 	let blocked = false;
 	let reply: { model: string; stopReason: string; text: string } | undefined;
 	pi.registerFlag("review-job", { type: "string", description: "Start a prepared pi-review job by absolute path." });
+	// First, so that the record exists before a review starts.
+	const tracker = trackOpenSession(pi, (event, ctx) => {
+		const flag = pi.getFlag("review-job");
+		const starts = event.reason === "startup" && !ctx.sessionManager.getEntries().some((e) => e.type === "message");
+		return sessionJob(ctx) ?? (starts && typeof flag === "string" ? flag : undefined);
+	});
 	pi.on("input", async () => (blocked ? { action: "handled" } : { action: "continue" }));
 	const adopt = async (ctx: ExtensionContext, job: Job) => {
 		current = job;
@@ -458,6 +456,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			await writeStatus(job, "accepted", {
 				pid: process.pid,
 				sessionId: ctx.sessionManager.getSessionId(),
+				tracksOpen: tracker.isRecorded(),
 				...selected,
 			});
 		},

@@ -40,17 +40,22 @@ If Pi asks whether to use project settings, check the file first. Decline to kee
 
 ## Reopen a review
 
-When you quit a review, Pi shows the command that resumes it. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session FILE`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
+If you have the job file, run `pi-review reopen JOB_FILE`. When you quit a review, Pi also shows the command that resumes it. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session FILE`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
 
 A saved conversation also opens after you change or commit files. Pi then reminds you to recheck the findings.
 
 ## Remove a finished worktree
 
-Removing a worktree can prevent you from reopening the review. Save any edits and commits first.
+To reopen the review later, you need its worktree again. `pi-review reopen` then shows how to restore it from the branch.
 
-1. Close the review session. Run `git worktree list` and identify the checkout.
+With the job file, run `pi-review end JOB_FILE` and then `pi-review clean JOB_FILE`. `clean` [refuses if work could be lost](cli.md#after-a-review-is-completed), but it deletes files that Git ignores. Without the job file:
+
+1. Save any edits and commits. Close the review session, and stop terminals and services that still run in the worktree. Run `git worktree list` and identify the checkout.
 2. In another checkout, run `git worktree remove PATH`. Don't force removal if Git reports unsaved work.
-3. If you no longer need the local branch, use `git branch -d BRANCH`.
-4. List the job's private refs with `git for-each-ref refs/pi-review/JOB_ID/`. Remove individual refs with `git update-ref -d REF_NAME EXPECTED_OID` only after you retire the job.
+
+Both ways keep the branch and private refs:
+
+1. If you no longer need the local branch, use `git branch -d BRANCH`.
+2. List the job's private refs with `git for-each-ref refs/pi-review/JOB_ID/`. Remove individual refs with `git update-ref -d REF_NAME EXPECTED_OID` only after you retire the job.
 
 Git does not remove private job records or conversations when you remove a worktree.

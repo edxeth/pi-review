@@ -10,6 +10,7 @@ import { home } from "../home.mjs";
 //   jobs/<id>/draft.json   the same without its snapshot, written before the worktree is made
 //   jobs/<id>/status/      journal of phases
 //   jobs/<id>/sessions/    Pi sessions of this job
+//   jobs/<id>/open/        which processes have the job open, see sessions.mjs
 //   keys/<digest>/         journal that binds a request or a resolved target to its newest job
 //   checkouts/<digest>.json  worktrees made for reviews, kept for good. Their project review settings are not used.
 //
@@ -185,6 +186,7 @@ export function pathsOf(state, id) {
 		draft: join(directory, "draft.json"),
 		status: join(directory, "status"),
 		sessionDir: join(directory, "sessions"),
+		open: join(directory, "open"),
 	};
 }
 

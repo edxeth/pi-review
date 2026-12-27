@@ -1,6 +1,7 @@
-import { mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createExclusive } from "./journal.mjs";
+import { workingDirectories } from "./process.mjs";
 import {
 	defaultWorktreeRoot,
 	digest,
@@ -182,38 +183,44 @@ export async function registerGitDir(state, job) {
 	await register(state, job.id, await linkedGitDir(job.checkout.root));
 }
 
-/** See jobs.d.mts. */
-export async function isUntrustedWorktree(cwd) {
+/** The record of the prepared worktree that a directory is in, or undefined when it is in none. */
+async function findRegistration(cwd) {
 	const states = await registries();
 	if (!states.length) {
-		return false;
+		return undefined;
 	}
-	const isRegistered = async (path) => {
-		if (!path) {
-			return false;
-		}
-		for (const state of states) {
-			if (await statOf(registration(state, path))) {
-				return true;
+	const recordOf = async (path) => {
+		for (const state of path ? states : []) {
+			const file = registration(state, path);
+			if (await statOf(file)) {
+				return file;
 			}
 		}
-		return false;
 	};
 	for (let directory = await canonical(resolve(cwd)); ; directory = dirname(directory)) {
-		if ((await isRegistered(directory)) || (await isRegistered(await linkedGitDir(directory)))) {
-			return true;
-		}
-		if (directory === dirname(directory)) {
-			return false;
+		const file = (await recordOf(directory)) ?? (await recordOf(await linkedGitDir(directory)));
+		if (file !== undefined || directory === dirname(directory)) {
+			return file;
 		}
 	}
+}
+
+/** See jobs.d.mts. */
+export async function isUntrustedWorktree(cwd) {
+	return (await findRegistration(cwd)) !== undefined;
+}
+
+/** See jobs.d.mts. */
+export async function worktreeJob(cwd) {
+	const file = await findRegistration(cwd);
+	return file && JSON.parse(await readFile(file, "utf8")).jobId;
 }
 
 /**
  * Whether Git has registered a directory as a linked worktree of a repository. `git worktree list` also reads all other
  * worktrees, and it fails while Git is still creating one of them, as in a batch of reviews.
  */
-async function isLinkedWorktree(root, commonDir) {
+export async function isLinkedWorktree(root, commonDir) {
 	const gitDir = await linkedGitDir(root);
 	if (!gitDir || dirname(gitDir) !== join(commonDir, "worktrees")) {
 		return false;
@@ -247,6 +254,75 @@ export async function verifyPlacement(job, { resume = false } = {}) {
 	if ((!resume && actual.head !== head) || actual.branch !== branch) {
 		fail("checkout-moved", `${root} is at another revision or branch than the job; prepare the review again`);
 	}
+}
+
+/** Other worktrees of the repository inside this one. Git does not list those in an ignored folder as changes. */
+async function worktreesInside(root, commonDir) {
+	const found = [];
+	for (const name of await readdir(join(commonDir, "worktrees"))) {
+		const gitDir = join(commonDir, "worktrees", name);
+		const file = join(gitDir, "gitdir");
+		if (!(await statOf(file))) {
+			continue;
+		}
+		const path = await canonical(dirname(resolve(gitDir, (await readFile(file, "utf8")).trimEnd())));
+		if (path !== root && isInside(root, path) && (await statOf(path))) {
+			found.push(path);
+		}
+	}
+	return found;
+}
+
+/** Refuse a worktree that is in use or holds work that exists nowhere else. */
+async function assertDisposable(job, refuse) {
+	const { root, commonDir } = job.checkout;
+	await verifyPlacement(job, { resume: true });
+	const users = (await workingDirectories()).filter(({ cwd }) => isInside(root, cwd)).map(({ pid }) => pid);
+	if (users.length) {
+		refuse("checkout-in-use", `These processes still run in ${root}: ${users.join(", ")}`);
+	}
+	const others = await worktreesInside(root, commonDir);
+	if (others.length) {
+		refuse("checkout-in-use", `${root} contains other worktrees: ${others.join(", ")}`);
+	}
+	if (!(await inspect(root)).clean) {
+		refuse("checkout-changed", `${root} has changed or untracked files. Save or remove them first`);
+	}
+	// The reviewed commit itself may never have been pushed, but it was there before the review.
+	const unpublished = ["rev-list", "--count", "HEAD", "--not", job.target.head, "--remotes"];
+	const count = Number(await git(root, unpublished));
+	if (count > 0) {
+		refuse("unpublished-commits", `${root} has ${count} commit(s) that no remote branch contains`);
+	}
+}
+
+/** Remove the job's own worktree, but only when nothing in it can be lost. Its branch and records stay. */
+export async function removeWorktree(job) {
+	const { root, commonDir } = job.checkout;
+	const refuse = (code, message, cause) => {
+		throw new JobError(code, message, { jobId: job.id, cause });
+	};
+	if (!hasOwnWorktree(job)) {
+		refuse("own-checkout", `${root} is your own checkout, not a worktree made for this review`);
+	}
+	// Git can fail while another worktree is only partly created. The checks come after the wait, which can be long.
+	await inTurn(commonDir, "git worktree remove", async (onExit) => {
+		await assertDisposable(job, refuse);
+		try {
+			// Not from the origin, which can be a worktree that is gone by now. Without --force, Git checks for changes again.
+			await git(commonDir, ["worktree", "remove", "--", root], { onExit });
+		} catch (error) {
+			// Git gives up a worktree even when it cannot delete all of its files, such as a read-only cache.
+			if (!(await isLinkedWorktree(root, commonDir))) {
+				refuse(
+					"worktree-incomplete",
+					`Git no longer has the worktree ${root}, but could not delete all of its files. What is left there was committed or ignored. Delete it yourself`,
+					error,
+				);
+			}
+			refuse("worktree-failed", `Git could not remove ${root}. It may be locked or contain submodules`, error);
+		}
+	});
 }
 
 /** Take the snapshot that a prepared job keeps. Refuse a new worktree with changes, and a user's checkout that moved on. */

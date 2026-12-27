@@ -43,6 +43,7 @@ The sections below cover what you need to coordinate jobs. The CLI's `--help`, R
 - `status` reports `status.phase`: `prepared`, `accepted`, `active`, then `completed`. `failed`, `cancelled` and `interrupted` are unfinished ends. `waiting` means Pi has a question open that needs a person: tell the user instead of polling on.
 - A launched job reports `prepared` (or `launched` after `resume`) until Pi has checked the target. If it stays there, tell the user where its terminal is: Pi may be asking whether to trust the worktree, or may not have loaded the extension.
 - Nothing announces completion, so check `status` at intervals. `result` on an unfinished job exits with code 2, as invalid arguments do.
+- A completed job stays open until you [retire it](#retire-a-finished-job).
 - `--instructions` applies to every target in the command. Run one command per target when their guidance differs.
 - `--model PROVIDER/MODEL`, `--thinking LEVEL` and `--profile ID` override the configured choice. `selection` and `profile` repeat what this command asked for. `modelSource: "pi"` means that no model is configured and Pi uses its default. Once Pi accepts the job, `status.detail` names the model and thinking level in use. Run `settings` only to find a profile ID, or the configured model before you investigate inline.
 - `--all` selects every open issue or PR; add `--drafts` for draft PRs. `--retry` retries an unfinished job. `--second-opinion` requests a separate review of the same target. `--cwd DIR` and `--repo HOST/OWNER/REPO` select the repository, and `--worktree-root DIR` places new worktrees.
@@ -72,6 +73,14 @@ The sections below cover what you need to coordinate jobs. The CLI's `--help`, R
 - Collect child results directly or use `node <skill-dir>/scripts/pi-review.mjs result JOB_FILE --json`. It checks job identity and refuses unfinished jobs, so skip a preliminary status call. Never scrape terminal screens. An answer without findings or a verdict is an incomplete handoff, not a clean verdict.
 - Compare independent reports to primary evidence. Verify disagreements; don't vote. Check for changed revisions before relying on findings. Mark incomplete or stale results explicitly.
 
+## Retire a finished job
+
+Once you have a job's result, its reviewer has nothing left to do, but its Pi and worktree stay until somebody removes them. The commands below take one completed job and never change its report. When one refuses, its message gives the reason. A refusal protects something the user may still need, so pass it on. Don't kill processes, force removal, delete files or push to get past it.
+
+- **Close the reviewer** with `node <skill-dir>/scripts/pi-review.mjs end JOB_FILE`. When you investigate and report back, do this without being asked for every job you launched, as soon as you have its result. The conversation is saved and can be reopened. Leave reviews open that the user is taking over or that you did not launch, unless the user names them.
+- **Remove the worktree** with `clean JOB_FILE`, after `end`, only when the user asks for cleanup. A fix or a reopened conversation needs the worktree, and `clean` also deletes files that Git ignores, such as a local `.env`. Otherwise, say in your report which worktrees remain and offer to remove them. A terminal that you opened there blocks removal until you close it.
+- **Continue a closed review** with `reopen JOB_FILE --prepare`. It returns a `launch` for the saved conversation, so nothing is investigated twice. Launch it like a new job and tell the user where it is. `result` always returns the original report, so the user reads later answers in that terminal.
+
 ## Hand back
 
-Lead with what to do first and why. Include coverage, evidence, uncertainty, blockers and next steps. In handoff mode, give target, revision, workspace, terminal or command and verified state per job. In consolidation mode, give one deduplicated action queue and note unresolved conflicts. For a backlog show the original order alongside the final order, what changed and which issues were not investigated. Derive counts from the listed IDs. Leave the user's checkouts, drafts and running sessions intact.
+Lead with what to do first and why. Include coverage, evidence, uncertainty, blockers and next steps. In handoff mode, give target, revision, workspace, terminal or command and verified state per job. In consolidation mode, give one deduplicated action queue and note unresolved conflicts. For a backlog show the original order alongside the final order, what changed and which issues were not investigated. Derive counts from the listed IDs. Name the reviewers you closed and the worktrees that remain. Leave the user's checkouts, drafts and own sessions intact.
