@@ -72,7 +72,7 @@ Use the bundled review skill in your normal Pi session. No separate triage skill
 
 The coordinator uses the project's tracker conventions or proposes a mapping. It can draft questions, prepare an implementation brief, or record a rejected enhancement. External pull requests enter the queue only when requested or configured.
 
-No label, comment, closure, or local file edit is approved by starting triage. Check the preview and approve the changes you want. The coordinator uses your session's available tools. If it cannot write, it hands back the proposed changes. These are instructions for the agent, not a permission system for third-party tools. See [the workflow](../skills/review/references/triage.md).
+No label, comment, closure, or local file edit is approved by starting triage. Check the preview and approve the changes you want. The coordinator uses your session's available tools, and can run project or submitted code to check a report without asking you. [Sandboxing is up to you](setup.md#review-a-project-you-trust). If it cannot write, it hands back the proposed changes. These are instructions for the agent, not a permission system for third-party tools. See [the workflow](../skills/review/references/triage.md).
 
 ## Settings
 

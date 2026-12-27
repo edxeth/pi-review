@@ -7,7 +7,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 ### Breaking Changes
 
 - Reviews of pull requests, commits, branches and issues now use Pi's normal tools and startup in their own worktree. The read-only `review_source` tool is gone. A review can run commands with your permissions, also on code from a fork, and it loads the project's `AGENTS.md`. See [Review a project you trust](docs/setup.md#review-a-project-you-trust).
-- `--reproduce` is gone from `/review` and the CLI, together with its Docker runs and their approval screen. An issue review now reproduces the problem however the agent judges best, with your permissions and without asking you. Run Pi in a container or virtual machine if you want a sandbox. A review that you prepared with `--reproduce` still opens, as a normal issue review.
+- `--reproduce` is gone from `/review` and the CLI, together with its Docker runs and their approval screen. `/end-review` no longer offers to prepare a reproduction session. An issue review now reproduces the problem however the agent judges best, with your permissions and without asking you. Run Pi in a container or virtual machine if you want a sandbox. A review that you prepared with `--reproduce` still opens, as a normal issue review.
 - pi-review no longer adds tools for the model. `review_reproduce` and `review_queue` are gone. `/skill:review` shows the first ranking of a backlog as a message.
 - `--dry-run` no longer reports `isolated`.
 

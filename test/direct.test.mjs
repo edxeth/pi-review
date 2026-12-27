@@ -143,7 +143,6 @@ function open(
 	let thinking = "medium";
 	const pi = {
 		registerCommand: (k, v) => (handlers[k] = v.handler),
-		registerTool() {},
 		registerFlag() {},
 		getFlag: () => launch?.jobFile,
 		getCommands: () => commands.map((name) => ({ name, source: "extension" })),
