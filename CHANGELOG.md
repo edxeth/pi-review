@@ -12,7 +12,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 ### Changed
 
 - `/review` now starts a pull request, commit or issue review in the same terminal. Before, it only showed a command to run in another terminal. Your earlier conversation stays saved; return to it with `/resume`.
-- New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`.
+- New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`. Their branches are named `review-pr-17` instead of `pi-review-pr-17-<hash>`.
 - A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
 
 ### Fixed
