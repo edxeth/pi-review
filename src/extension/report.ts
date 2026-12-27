@@ -3,8 +3,13 @@ import { generateBranchSummary } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Job } from "../jobs/jobs.mjs";
 
-/** How the review of a prepared job ended. It is kept in the conversation, because a retry replaces the job's status. */
-export type Outcome = { readonly phase: string; readonly code?: string; readonly freshness?: string };
+/** A saved review can have a warning on reopen even if it was interrupted before it recorded an outcome. */
+export type Outcome = {
+	readonly phase?: string;
+	readonly code?: string;
+	readonly freshness?: string;
+	readonly warning?: string;
+};
 
 /**
  * The reviewer's final answer, when it says everything that there is. An answer that was cut off is returned as it is.
@@ -58,7 +63,7 @@ export async function summarizeConversation(ctx: ExtensionContext, instructions:
  * @param complete - Whether the final answer is finished, or undefined when a new summary replaces it.
  */
 export function reportCaveat(outcome: Outcome | undefined, complete: boolean | undefined) {
-	const { phase, code, freshness } = outcome ?? {};
+	const { phase, code, freshness, warning } = outcome ?? {};
 	const notes = [
 		complete === false && "The reviewer's answer was cut off.",
 		code === "NO_SOURCE_READ" && "The agent answered without looking at the code.",
@@ -66,6 +71,7 @@ export function reportCaveat(outcome: Outcome | undefined, complete: boolean | u
 		// The user can stop a review and then let the agent finish it.
 		phase === "cancelled" && complete !== true && "This review was stopped before it was finished.",
 		freshness !== undefined && freshness !== "current" && "Review freshness: " + freshness + ". Verify before acting.",
+		warning,
 	].filter(Boolean);
 	return notes.length > 0 ? "**Warning:** " + notes.join(" ") : undefined;
 }

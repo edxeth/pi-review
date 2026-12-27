@@ -29,7 +29,7 @@ type Launch = Awaited<ReturnType<typeof launchFor>>;
 type SwitchOptions = NonNullable<Parameters<ExtensionCommandContext["switchSession"]>[1]>;
 
 /** The conversation in which the user ran /review. Its file does not exist when nothing was said there. */
-export type Home = { readonly cwd: string; readonly file: string };
+export type Home = { readonly cwd: string; readonly file: string; readonly empty?: boolean };
 
 /** Display only; a launcher must pass argv directly, not a joined shell string. */
 export function launchCommand(launch: Launch) {
@@ -106,6 +106,9 @@ async function saveSession(session: SessionManager, sessionDir: string) {
  */
 export async function returnHome(ctx: ExtensionCommandContext, home: Home, arrive: SwitchOptions["withSession"]) {
 	const saved = existsSync(home.file);
+	if (!saved && !home.empty) {
+		throw new Error("Cannot return to the earlier conversation. Its file is missing: " + home.file);
+	}
 	const sessionDir = dirname(home.file);
 	const file = saved ? home.file : await saveSession(SessionManager.create(home.cwd, sessionDir), sessionDir);
 	ctx.ui.setWidget("review", ["Returning to your earlier conversation..."]);
@@ -145,7 +148,7 @@ export async function switchToJob(ctx: ExtensionCommandContext, job: Job, launch
 	// Without a file, as with --no-session, Pi cannot come back. The review then ends in its own conversation.
 	const origin = ctx.sessionManager.getSessionFile();
 	if (origin) {
-		session.appendCustomEntry(homeMarker, { cwd: ctx.cwd, file: origin } satisfies Home);
+		session.appendCustomEntry(homeMarker, { cwd: ctx.cwd, file: origin, empty: !existsSync(origin) } satisfies Home);
 	}
 	const file = await saveSession(session, job.sessionDir);
 	ctx.ui.setWidget("review", ["Opening the review..."]);
@@ -238,7 +241,7 @@ export function managedReview(
 		progress = written.catch(() => {});
 		return written;
 	};
-	let reopened: Pick<Outcome, "freshness"> | undefined;
+	let reopened: Pick<Outcome, "freshness" | "warning"> = {};
 	let blocked = false;
 	let reply: { model: string; stopReason: string; text: string } | undefined;
 	pi.registerFlag("review-job", { type: "string", description: "Start a prepared pi-review job by absolute path." });
@@ -272,7 +275,9 @@ export function managedReview(
 			await verifyJob(job, { resume: true });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			ctx.ui.notify("Recheck the findings before acting: " + message, "warning");
+			const warning = "Recheck the findings before acting: " + message;
+			reopened = { ...reopened, warning };
+			ctx.ui.notify(warning, "warning");
 		}
 	};
 	pi.on("session_start", async (event, ctx) => {
@@ -482,9 +487,9 @@ export function managedReview(
 		/** The job of this session, or undefined outside a managed review. */
 		currentJob: () => current,
 		/** How the review in this conversation ended, with what was found out when it was reopened. */
-		outcome(ctx: ExtensionContext): Outcome | undefined {
+		outcome(ctx: ExtensionContext): Outcome {
 			const ended = ctx.sessionManager.getEntries().filter(isOutcomeEntry).at(-1)?.data;
-			return ended && { ...ended, ...reopened };
+			return { ...ended, ...reopened };
 		},
 	};
 }

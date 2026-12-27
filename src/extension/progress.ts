@@ -2,6 +2,7 @@
 import { DynamicBorder, keyText } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CancellableLoader, Container, Text } from "@earendil-works/pi-tui";
+import { TargetError } from "../targets/targets.mjs";
 
 type Progress = {
 	/** Aborted when the user presses Esc. */
@@ -27,8 +28,7 @@ function progressView(loader: CancellableLoader, border: (text: string) => strin
 /**
  * Show a message with a spinner while `work` runs.
  *
- * @returns What `work` returned, or undefined when the user cancelled. Then `work` has ended too, and its error is
- *   dropped: it is the result of the cancellation.
+ * @returns What `work` returned, or undefined after cancellation. Unrelated failures still propagate.
  */
 export async function withProgress<T>(
 	ctx: ExtensionContext,
@@ -67,7 +67,7 @@ export async function withProgress<T>(
 		});
 		return signal.aborted ? undefined : result;
 	} catch (error) {
-		if (signal.aborted) {
+		if (signal.aborted && (error === signal.reason || (error instanceof TargetError && error.code === "CANCELLED"))) {
 			return undefined;
 		}
 		throw error;

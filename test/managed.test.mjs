@@ -145,6 +145,7 @@ async function fixture({ repo, request, options, reproduction } = {}) {
 			closed: () => closed,
 			calls: () => calls,
 			currentJob: () => lifecycle.currentJob(),
+			outcome: () => lifecycle.outcome(ctx),
 		};
 	}
 	return { job, open, notices, entries };
@@ -300,6 +301,7 @@ for (const [name, change, notice] of [
 		await saved.start();
 		assert.deepEqual([saved.closed(), saved.calls()], [false, 0]);
 		assert.deepEqual(await saved.events.input(), { action: "continue" });
+		assert.match(saved.outcome()?.warning ?? "", notice);
 		assert.ok(
 			notices.some((text) => notice.test(text)),
 			notices.join("; "),

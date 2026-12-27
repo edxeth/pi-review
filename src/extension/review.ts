@@ -311,17 +311,25 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			{ pr: "pull request ", issue: "issue ", commit: "commit " }[request.kind as string] + (request.ref ?? "");
 		const remote = request.kind !== "commit";
 		const first = remote ? "Reading " + name + " from GitHub..." : "Preparing " + name + "...";
-		const prepared = await withProgress(ctx, first, ({ signal, update }) =>
-			prepareJob(cwd, request, {
+		let keptWorktree: string | undefined;
+		const prepared = await withProgress(ctx, first, async ({ signal, update }) => {
+			const result = await prepareJob(cwd, request, {
 				...options,
 				signal,
 				onStep: (step) =>
 					update(
 						step === "fetch" ? "Fetching the code for " + name + "..." : "Creating a worktree for " + name + "...",
 					),
-			}),
-		);
-		if (!prepared) {
+			});
+			// Once Git starts creating a worktree we let it finish, but Esc still stops the launch.
+			if (signal.aborted) {
+				keptWorktree = result.job.checkout.root;
+			}
+			return result;
+		});
+		if (keptWorktree) {
+			ctx.ui.notify(cancelled + " The worktree remains at " + keptWorktree + ".", "warning");
+		} else if (!prepared) {
 			ctx.ui.notify(cancelled, "info");
 		}
 		return prepared;

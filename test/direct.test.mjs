@@ -95,7 +95,7 @@ function open(
 				let view;
 				const closed = new Promise((resolve) => {
 					view = factory(
-						{ requestRender() {} },
+						{ requestRender: () => view && s.onProgressUpdate?.(view) },
 						{ fg: (_color, text) => text, bold: (text) => text },
 						undefined,
 						resolve,
@@ -966,6 +966,16 @@ test(
 	},
 );
 
+test("a missing saved conversation keeps the review open instead of starting a blank chat", withGitHub, async (t) => {
+	const { s, home } = await reviewedFromChat(t);
+	const file = home.ctx.sessionManager.getSessionFile();
+	rmSync(file);
+	s.choices.push("Return only");
+	await s.end();
+	assert.equal(s.switched.length, 0);
+	assert.ok(s.notices.at(-1).includes(file), s.notices.join("; "));
+});
+
 test("returning without a summary adds nothing to the earlier conversation", withGitHub, async (t) => {
 	const { s } = await reviewedFromChat(t);
 	s.choices.push("Return only");
@@ -1054,6 +1064,22 @@ test(
 		assert.equal(s.switched.length, 0);
 	},
 );
+
+test("a reopened review carries the changed worktree warning back with the report", withGitHub, async (t) => {
+	const { s, job } = await reviewedFromChat(t);
+	await settle(s, { usedTool: true });
+	writeFileSync(join(job.checkout.root, "local-edit"), "a change since the review");
+	const reopened = open(job.checkout.root, undefined, {
+		resumed: s.entries,
+		file: s.ctx.sessionManager.getSessionFile(),
+	});
+	await reopened.started;
+	reopened.choices.push("Return and summarize");
+	await reopened.end();
+	const [{ message }] = reopened.switched[0].messages;
+	assert.match(message.content, /Warning.*changed after/);
+	assert.ok(message.content.includes("[P1] The one finding"));
+});
 
 test("a report that pi-review could not accept says so in the earlier conversation", withGitHub, async (t) => {
 	const { s } = await reviewedFromChat(t);
@@ -1163,6 +1189,38 @@ test("Esc during a new summary stops the model and stays in the review", withGit
 	assert.equal(stopped, true);
 	assert.equal(s.switched.length, 0);
 	assert.match(s.notices.at(-1), /still in the review/);
+});
+
+test("Esc does not hide a failure while leaving a local review", async (t) => {
+	const s = open(session(t).ctx.cwd);
+	await s.run("folder .");
+	let progress;
+	s.ctx.navigateTree = async () => {
+		progress.handleInput("\u001b");
+		throw new Error("Cannot write the session");
+	};
+	s.ctx.abort = () => {};
+	s.onProgress = (view) => (progress = view);
+	s.choices.push("Return and summarize");
+	await s.end();
+	assert.equal(s.notices.at(-1), "Cannot write the session");
+});
+
+test("Esc during worktree creation reports the retained worktree and starts nothing", withGitHub, async (t) => {
+	session(t);
+	const { root } = published();
+	const s = open(root);
+	s.onProgressUpdate = (view) => {
+		if (view.render(120).join("\n").includes("Creating a worktree")) {
+			view.handleInput("\u001b");
+		}
+	};
+	await s.run("pr 7");
+	assert.equal(s.switched.length, 0);
+	const [, worktree] = sh(root, "worktree", "list", "--porcelain").split("\n\nworktree ");
+	assert.ok(worktree);
+	const path = worktree.split("\n")[0];
+	assert.ok(s.notices.at(-1).includes(path), s.notices.join("; "));
 });
 
 test("Esc while a pull request is read starts nothing and leaves nothing behind", withGitHub, async (t) => {
