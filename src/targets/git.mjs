@@ -387,7 +387,7 @@ export async function mergeBase(cwd, head, base) {
 		throw new TargetError(
 			"AMBIGUOUS_MERGE_BASE",
 			`The revisions have ${bases.length} merge bases (${bases.join(", ")}). Replace BASE_SHA with one of them to preview a branch comparison:\n` +
-				`node '${cli.replaceAll("'", String.raw`'\''`)}' ${args}\n` +
+				`bun '${cli.replaceAll("'", String.raw`'\''`)}' ${args}\n` +
 				`Or, if pi-review is on PATH:\npi-review ${args}`,
 		);
 	}

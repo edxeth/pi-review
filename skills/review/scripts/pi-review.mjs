@@ -1,6 +1,4 @@
-#!/usr/bin/env node
-// Run this file through Node, including from a symlinked skill. Node resolves
-// module imports from the real script, not from the symlink's parent.
+#!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

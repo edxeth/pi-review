@@ -1,5 +1,5 @@
 // Runs one operation of src/jobs/jobs.mjs in its own process, for tests of concurrency and crashes.
-// Usage: node jobs-worker.mjs <operation as JSON> [stop], with one of these operations:
+// Usage: bun jobs-worker.mjs <operation as JSON> [stop], with one of these operations:
 //   {"prepare": [cwd, request, options]}   prepares and verifies the job
 //   {"status": [job, phase]}
 //   {"untrusted": [path, ...]}
