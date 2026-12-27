@@ -1,4 +1,4 @@
-import { listRemotes } from "./git.mjs";
+import { isOid, listRemotes } from "./git.mjs";
 import { run, TargetError } from "./process.mjs";
 
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -294,7 +294,6 @@ function quote(text) {
 	return lines.map((line) => `> ${line}`).join("\n");
 }
 
-const isOid = (value) => typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 const isInRepository = (data, repo, type) =>
 	String(data.html_url).toLowerCase() === `https://${formatRepository(repo)}/${type}/${data.number}`.toLowerCase();
 

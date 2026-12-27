@@ -265,6 +265,19 @@ test("a checkout is identified when its path has a line break or another ref is 
 	assert.deepEqual(await identify(linked), { root: linked, commonDir: path.join(root, ".git"), head, branch: "side" });
 });
 
+test("an ambiguous HEAD cannot turn part of the Git directory into the checkout commit", async () => {
+	const root = newPath("checkout");
+	const prefix = newPath("git");
+	const commonDir = `${prefix}\n${"a".repeat(40)}`;
+	mkdirSync(root);
+	mkdirSync(prefix);
+	sh(root, "init", "-q", "--separate-git-dir", commonDir);
+	const head = commit(root, { "file.txt": "one\n" });
+	sh(root, "update-ref", "refs/heads/HEAD", head);
+
+	assert.deepEqual(await identify(root), { root, commonDir, head, branch: "main" });
+});
+
 test("a checkout that core.worktree names is described by its own repository", async () => {
 	const outer = newRepo();
 	const inner = path.join(outer, "inner");

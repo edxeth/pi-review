@@ -37,7 +37,6 @@ const HOOK_FREE = new Set([
 	"status",
 	"symbolic-ref",
 ]);
-const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const DIFF_COMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "log", "show"]);
 
 /** @param {ReadonlyArray<readonly [string, string]>} overrides */
@@ -220,6 +219,9 @@ async function commitId(cwd, revision) {
 	return result.exitCode === 0 ? withoutFinalNewline(result.stdout) : null;
 }
 
+/** Whether a value is a full SHA-1 or SHA-256 Git object ID. */
+export const isOid = (value) => typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+
 /** Whether a commit is present without contacting a remote. */
 export const hasCommit = async (cwd, oid) => (await commitId(cwd, oid)) !== null;
 
@@ -236,8 +238,8 @@ async function stateInOneCall(cwd) {
 	]);
 	const lines = withoutFinalNewline(stdout).split("\n");
 	const [top, common, head, name] = lines;
-	// Not clear: there is no commit, a path has a line break, another ref is also called HEAD, or Git reports an error.
-	if (exitCode !== 0 || lines.length !== 4 || !OID.test(head)) {
+	// An ambiguous HEAD can omit the ref while a newline in a path restores the line count.
+	if (exitCode !== 0 || lines.length !== 4 || !isOid(head) || (name !== "HEAD" && !name.startsWith("refs/"))) {
 		return null;
 	}
 	const [root, commonDir] = await Promise.all([realpath(top), realpath(common)]);
@@ -253,11 +255,8 @@ async function stateInOneCall(cwd) {
 async function checkoutState(cwd) {
 	const here = await stateInOneCall(cwd);
 	const root = here?.root ?? (await toplevel(cwd));
-	if (here && root === (await realpath(cwd))) {
-		return here;
-	}
 	// The root answers for itself: with core.worktree it can belong to another repository than cwd, or to none.
-	const atRoot = await stateInOneCall(root);
+	const atRoot = root === (await realpath(cwd)) ? here : await stateInOneCall(root);
 	if (atRoot?.root === root) {
 		return atRoot;
 	}
