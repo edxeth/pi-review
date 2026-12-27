@@ -18,7 +18,7 @@ Pi prepares a separate worktree for a commit, pull request, or issue. Both `--ch
 
 Worktrees have short names, such as `~/.local/state/pi-review/worktrees/my-app/pr-17`. A second review of the same pull request gets `pr-17-2`. Use the CLI option `--worktree-root` to choose another folder.
 
-An issue doesn't need a patch. For a bug, the agent traces the reported behavior and describes how to reproduce it. For a suggestion, it assesses the need and alternatives. A static diagnosis isn't a live reproduction.
+An issue doesn't need a patch. For a bug, the agent reproduces the reported behavior however it judges best, traces the cause, and says what it did not run. For a suggestion, it assesses the need and alternatives.
 
 ## End a review
 
@@ -32,7 +32,7 @@ A review of a pull request, commit, or issue has its own conversation. Returning
 
 The findings are the reviewer's report as written. If you continued the conversation after the report, or if there is no report yet, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete, cut off or out of date, Pi adds a warning to the findings.
 
-For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started without `--reproduce`, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision. Pi shows the command that starts it in another terminal.
+For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue.
 
 ## Follow-up reviews
 

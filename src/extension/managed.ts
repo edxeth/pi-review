@@ -13,7 +13,6 @@ import { JobError, readStatus, loadJob, verifyJob, writeStatus, launchFor } from
 import type { Job } from "../jobs/jobs.mjs";
 import { checkFreshness } from "../targets/targets.mjs";
 import type { Outcome } from "./report.ts";
-import type { registerReproduction, RunEvidence } from "./reproduction.ts";
 import { currentSelection } from "./settings-ui.ts";
 
 const marker = "pi-review-job";
@@ -21,8 +20,6 @@ const homeMarker = "pi-review-home";
 const outcomeMarker = "pi-review-outcome";
 /** A target that was read from GitHub this recently needs no second look before its review. The result gets one. */
 const RECENT_MS = 60_000;
-/** Runs kept in a result. The total is stored beside them. */
-const RUN_LIMIT = 50;
 
 type Launch = Awaited<ReturnType<typeof launchFor>>;
 
@@ -187,45 +184,34 @@ async function isPrepared(file: string) {
 }
 
 /** What a result covers. IDs and names only: guidance and the earlier report stay in the private job. */
-function provenance({ followUp, full, reproduce, selection: { profile } }: Job) {
+function provenance({ followUp, full, selection: { profile } }: Job) {
 	return {
-		mode: followUp?.mode ?? (full ? "full" : reproduce ? "reproduce" : undefined),
+		mode: followUp?.mode ?? (full ? "full" : undefined),
 		from: followUp?.from,
 		previousId: followUp?.previousId,
 		profile: profile && { id: profile.id, name: profile.name },
 	};
 }
 
-/** Tell the user when a review covers less than its target, or can ask to run something. */
-function scopeNotice({ followUp, reproduce, target }: Job) {
+/** Tell the user when a review covers less than its target. */
+function scopeNotice({ followUp, target }: Job) {
 	if (followUp) {
 		const range = followUp.from.slice(0, 12) + " to " + target.head.slice(0, 12);
 		return followUp.mode === "since"
 			? "Reviewing only the changes from " + range + ", not the full pull request."
 			: "Following up on review " + followUp.previousId + ": its findings and the changes from " + range + ".";
 	}
-	if (reproduce) {
-		return "Reproduction in Docker is available. Each container run needs your approval.";
-	}
 }
 
 /**
  * Managed sessions start from an authenticated local job, never a slash command pasted as chat. The job comes from the
  * launch flag in a new terminal, or from the session that switchToJob made in this one.
- *
- * @param reproduction - Registers review_reproduce. Tests replace it, because the real one needs Docker.
  */
-export function managedReview(
-	pi: ExtensionAPI,
-	begin: (ctx: ExtensionContext, job: Job) => Promise<void>,
-	reproduction?: typeof registerReproduction,
-) {
+export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, job: Job) => Promise<void>) {
 	let current: Job | undefined;
 	let pending = false;
 	let started = false;
 	let usedTool = false;
-	let canReproduce = false;
-	const runs: Array<RunEvidence> = [];
 	let progress = Promise.resolve();
 	// Pi does not wait for prompt handlers. Keep their writes in order, and never after the final phase.
 	const report = (phase: "active" | "waiting") => {
@@ -248,14 +234,6 @@ export function managedReview(
 	pi.on("input", async () => (blocked ? { action: "handled" } : { action: "continue" }));
 	const adopt = async (ctx: ExtensionContext, job: Job) => {
 		current = job;
-		if (job.target.kind === "issue" && job.reproduce) {
-			// This only offers the tool. Each run still needs its own approval, also after a resume.
-			const register = reproduction ?? (await import("./reproduction.ts")).registerReproduction;
-			register(pi, job, (run) => {
-				runs.push(run);
-			});
-			canReproduce = true;
-		}
 		const notice = scopeNotice(job);
 		if (notice) {
 			ctx.ui.notify(notice, "info");
@@ -448,7 +426,6 @@ export function managedReview(
 				base: job.target.base,
 				...provenance(job),
 				...detail,
-				...(canReproduce && { runs: runs.slice(-RUN_LIMIT), runCount: runs.length }),
 				answer: reply.text,
 			};
 			if (!reply.text.trim()) {

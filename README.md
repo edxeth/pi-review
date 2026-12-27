@@ -29,7 +29,7 @@ For commits, pull requests, and issues, Pi prepares a separate worktree and star
 
 If you started Pi with `--approve`, or your conversation isn't saved, Pi stays where it is and shows a command to start the review in another terminal. `--approve` would also trust the code under review.
 
-Issue reviews compare the report with the code. To try a [live reproduction](docs/setup.md#reproduce-an-issue), use `/review issue 42 --reproduce`. You choose the environment and approve each run. Pi doesn't post to GitHub.
+Issue reviews compare the report with the code. The agent can also run commands to reproduce the problem, with your permissions and [without a sandbox](docs/setup.md#review-a-project-you-trust). Pi doesn't post to GitHub.
 
 After the author updates a pull request, use `/review pr 17 --follow-up` to check previous findings and review the new changes.
 

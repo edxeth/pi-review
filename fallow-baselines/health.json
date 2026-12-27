@@ -19,8 +19,37 @@
       }
     },
     "identity_finding_counts": {
-      "src/extension/arguments.ts\u0000parseReview": {
+      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000display": {
         "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000main": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000options": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000start": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
           "count": 1
         }
       },
@@ -34,8 +63,105 @@
           "count": 1
         }
       },
+      "src/extension/managed.ts\u0000pi.on(\"agent_settled\")": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/managed.ts\u0000pi.on(\"session_start\")": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/review.ts\u0000direct": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/review.ts\u0000finish": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/review.ts\u0000pi.on(\"session_tree\")": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/extension/review.ts\u0000start": {
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "src/extension/selector.ts\u0000showReviewSelector": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/settings-ui.ts\u0000configureSettings": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/settings-ui.ts\u0000describeChoice": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/settings-ui.ts\u0000editScope": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "src/extension/settings-ui.ts\u0000switchTo": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
       "src/jobs/follow-up.mjs\u0000readReport": {
         "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/jobs/jobs.mjs\u0000checkOptions": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "src/jobs/jobs.mjs\u0000prepareJob": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "src/jobs/jobs.mjs\u0000reuse": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
           "count": 1
         }
       },
@@ -57,43 +183,6 @@
           "count": 1
         },
         "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/jobs/jobs.mjs\u0000checkOptions": {
-        "complexity_high": {
-          "count": 1
-        },
-        "crap_high": {
-          "count": 1
-        }
-      },
-      "src/jobs/jobs.mjs\u0000prepareJob": {
-        "complexity_high": {
-          "count": 1
-        },
-        "crap_high": {
-          "count": 1
-        }
-      },
-      "src/jobs/jobs.mjs\u0000reuse": {
-        "complexity_high": {
-          "count": 1
-        },
-        "crap_high": {
-          "count": 1
-        }
-      },
-      "src/reproduce.mjs\u0000assertSandboxed": {
-        "crap_high": {
-          "count": 1
-        }
-      },
-      "src/reproduce.mjs\u0000exportCommit": {
-        "complexity_high": {
-          "count": 1
-        },
-        "crap_high": {
           "count": 1
         }
       },
@@ -142,127 +231,6 @@
           "count": 1
         }
       },
-      "src/extension/managed.ts\u0000pi.on(\"agent_settled\")": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/managed.ts\u0000pi.on(\"session_start\")": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/reproduction.ts\u0000execute": {
-        "complexity_high": {
-          "count": 1
-        },
-        "crap_high": {
-          "count": 1
-        }
-      },
-      "src/extension/review.ts\u0000direct": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/review.ts\u0000finish": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/review.ts\u0000pi.on(\"session_tree\")": {
-        "crap_moderate": {
-          "count": 1
-        }
-      },
-      "src/extension/review.ts\u0000start": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/selector.ts\u0000showReviewSelector": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/settings-ui.ts\u0000configureSettings": {
-        "complexity_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/settings-ui.ts\u0000describeChoice": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/settings-ui.ts\u0000editScope": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "src/extension/settings-ui.ts\u0000switchTo": {
-        "crap_moderate": {
-          "count": 1
-        }
-      },
-      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
-        "crap_high": {
-          "count": 1
-        }
-      },
-      "skills/review/scripts/pi-review.mjs\u0000display": {
-        "complexity_moderate": {
-          "count": 1
-        }
-      },
-      "skills/review/scripts/pi-review.mjs\u0000main": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "skills/review/scripts/pi-review.mjs\u0000options": {
-        "complexity_critical": {
-          "count": 1
-        },
-        "crap_critical": {
-          "count": 1
-        }
-      },
-      "skills/review/scripts/pi-review.mjs\u0000start": {
-        "complexity_high": {
-          "count": 1
-        },
-        "crap_high": {
-          "count": 1
-        }
-      },
       "test/settings.test.mjs\u0000test(\"a selected profile takes each field from...\")": {
         "complexity_moderate": {
           "count": 1
@@ -270,10 +238,30 @@
       }
     },
     "anchors": {
-      "src/extension/arguments.ts\u0000parseReview": {
-        "cyclomatic": 19,
-        "cognitive": 17,
-        "lines": 86
+      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
+        "cyclomatic": 12,
+        "cognitive": 11,
+        "lines": 27
+      },
+      "skills/review/scripts/pi-review.mjs\u0000display": {
+        "cyclomatic": 9,
+        "cognitive": 18,
+        "lines": 24
+      },
+      "skills/review/scripts/pi-review.mjs\u0000main": {
+        "cyclomatic": 67,
+        "cognitive": 93,
+        "lines": 190
+      },
+      "skills/review/scripts/pi-review.mjs\u0000options": {
+        "cyclomatic": 41,
+        "cognitive": 38,
+        "lines": 124
+      },
+      "skills/review/scripts/pi-review.mjs\u0000start": {
+        "cyclomatic": 17,
+        "cognitive": 22,
+        "lines": 52
       },
       "src/extension/arguments.ts\u0000request": {
         "cyclomatic": 12,
@@ -285,10 +273,80 @@
         "cognitive": 20,
         "lines": 47
       },
+      "src/extension/managed.ts\u0000pi.on(\"agent_settled\")": {
+        "cyclomatic": 23,
+        "cognitive": 20,
+        "lines": 59
+      },
+      "src/extension/managed.ts\u0000pi.on(\"session_start\")": {
+        "cyclomatic": 39,
+        "cognitive": 39,
+        "lines": 99
+      },
+      "src/extension/review.ts\u0000direct": {
+        "cyclomatic": 40,
+        "cognitive": 53,
+        "lines": 132
+      },
+      "src/extension/review.ts\u0000finish": {
+        "cyclomatic": 24,
+        "cognitive": 26,
+        "lines": 66
+      },
+      "src/extension/review.ts\u0000pi.on(\"session_tree\")": {
+        "cyclomatic": 10,
+        "cognitive": 6,
+        "lines": 15
+      },
+      "src/extension/review.ts\u0000start": {
+        "cyclomatic": 15,
+        "cognitive": 12,
+        "lines": 55
+      },
+      "src/extension/selector.ts\u0000showReviewSelector": {
+        "cyclomatic": 22,
+        "cognitive": 35,
+        "lines": 129
+      },
+      "src/extension/settings-ui.ts\u0000configureSettings": {
+        "cyclomatic": 24,
+        "cognitive": 45,
+        "lines": 81
+      },
+      "src/extension/settings-ui.ts\u0000describeChoice": {
+        "cyclomatic": 22,
+        "cognitive": 16,
+        "lines": 17
+      },
+      "src/extension/settings-ui.ts\u0000editScope": {
+        "cyclomatic": 20,
+        "cognitive": 35,
+        "lines": 68
+      },
+      "src/extension/settings-ui.ts\u0000switchTo": {
+        "cyclomatic": 11,
+        "cognitive": 13,
+        "lines": 40
+      },
       "src/jobs/follow-up.mjs\u0000readReport": {
         "cyclomatic": 12,
         "cognitive": 7,
         "lines": 26
+      },
+      "src/jobs/jobs.mjs\u0000checkOptions": {
+        "cyclomatic": 13,
+        "cognitive": 14,
+        "lines": 29
+      },
+      "src/jobs/jobs.mjs\u0000prepareJob": {
+        "cyclomatic": 32,
+        "cognitive": 32,
+        "lines": 99
+      },
+      "src/jobs/jobs.mjs\u0000reuse": {
+        "cyclomatic": 15,
+        "cognitive": 17,
+        "lines": 36
       },
       "src/jobs/process.mjs\u0000startOf": {
         "cyclomatic": 13,
@@ -301,39 +359,14 @@
         "lines": 37
       },
       "src/jobs/state.mjs\u0000parseJob": {
-        "cyclomatic": 41,
-        "cognitive": 31,
-        "lines": 56
-      },
-      "src/jobs/jobs.mjs\u0000checkOptions": {
-        "cyclomatic": 15,
-        "cognitive": 16,
-        "lines": 32
-      },
-      "src/jobs/jobs.mjs\u0000prepareJob": {
         "cyclomatic": 32,
-        "cognitive": 32,
-        "lines": 99
-      },
-      "src/jobs/jobs.mjs\u0000reuse": {
-        "cyclomatic": 15,
-        "cognitive": 17,
-        "lines": 36
-      },
-      "src/reproduce.mjs\u0000assertSandboxed": {
-        "cyclomatic": 15,
-        "cognitive": 3,
-        "lines": 23
-      },
-      "src/reproduce.mjs\u0000exportCommit": {
-        "cyclomatic": 15,
-        "cognitive": 27,
-        "lines": 70
+        "cognitive": 22,
+        "lines": 49
       },
       "src/targets/git.mjs\u0000resolveRevision": {
         "cyclomatic": 20,
         "cognitive": 24,
-        "lines": 51
+        "lines": 50
       },
       "src/targets/github.mjs\u0000api": {
         "cyclomatic": 11,
@@ -371,94 +404,9 @@
         "lines": 35
       },
       "src/targets/targets.mjs\u0000pr": {
-        "cyclomatic": 13,
-        "cognitive": 12,
-        "lines": 58
-      },
-      "src/extension/managed.ts\u0000pi.on(\"agent_settled\")": {
-        "cyclomatic": 25,
-        "cognitive": 22,
-        "lines": 60
-      },
-      "src/extension/managed.ts\u0000pi.on(\"session_start\")": {
-        "cyclomatic": 39,
-        "cognitive": 39,
-        "lines": 99
-      },
-      "src/extension/reproduction.ts\u0000execute": {
-        "cyclomatic": 15,
-        "cognitive": 16,
-        "lines": 63
-      },
-      "src/extension/review.ts\u0000direct": {
-        "cyclomatic": 40,
-        "cognitive": 54,
-        "lines": 132
-      },
-      "src/extension/review.ts\u0000finish": {
-        "cyclomatic": 24,
-        "cognitive": 26,
-        "lines": 70
-      },
-      "src/extension/review.ts\u0000pi.on(\"session_tree\")": {
-        "cyclomatic": 10,
-        "cognitive": 6,
-        "lines": 15
-      },
-      "src/extension/review.ts\u0000start": {
-        "cyclomatic": 22,
-        "cognitive": 19,
-        "lines": 65
-      },
-      "src/extension/selector.ts\u0000showReviewSelector": {
-        "cyclomatic": 22,
-        "cognitive": 35,
-        "lines": 135
-      },
-      "src/extension/settings-ui.ts\u0000configureSettings": {
-        "cyclomatic": 24,
-        "cognitive": 45,
-        "lines": 81
-      },
-      "src/extension/settings-ui.ts\u0000describeChoice": {
-        "cyclomatic": 22,
-        "cognitive": 16,
-        "lines": 17
-      },
-      "src/extension/settings-ui.ts\u0000editScope": {
-        "cyclomatic": 20,
-        "cognitive": 35,
-        "lines": 68
-      },
-      "src/extension/settings-ui.ts\u0000switchTo": {
-        "cyclomatic": 11,
-        "cognitive": 13,
-        "lines": 40
-      },
-      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
-        "cyclomatic": 14,
-        "cognitive": 13,
-        "lines": 30
-      },
-      "skills/review/scripts/pi-review.mjs\u0000display": {
-        "cyclomatic": 9,
-        "cognitive": 18,
-        "lines": 24
-      },
-      "skills/review/scripts/pi-review.mjs\u0000main": {
-        "cyclomatic": 69,
-        "cognitive": 97,
-        "lines": 195
-      },
-      "skills/review/scripts/pi-review.mjs\u0000options": {
-        "cyclomatic": 41,
-        "cognitive": 38,
-        "lines": 125
-      },
-      "skills/review/scripts/pi-review.mjs\u0000start": {
-        "cyclomatic": 18,
-        "cognitive": 23,
-        "lines": 52
+        "cyclomatic": 12,
+        "cognitive": 11,
+        "lines": 55
       },
       "test/settings.test.mjs\u0000test(\"a selected profile takes each field from...\")": {
         "cyclomatic": 7,

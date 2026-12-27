@@ -6,7 +6,6 @@ import type {
 	ExtensionContext,
 	ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
-import { registerQueue } from "./queue.ts";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
@@ -148,16 +147,14 @@ function describeJob(job: Job) {
 	if (from) {
 		return "follow-up review from " + from;
 	}
-	if (job.reproduce) {
-		return "issue reproduction (asks before every run)";
-	}
 	return job.target.kind + " review";
 }
 
-/** How to open a job that this terminal does not open itself, and why it does not when the user expected it to. */
-function openingNotice({ job, launch, reused }: Prepared, reason?: string) {
+/** How to open a job that this terminal does not open itself, and why it does not. */
+function openingNotice({ job, launch, reused }: Prepared, reason: string) {
 	return (
-		(reason ? reason + "\n" : "") +
+		reason +
+		"\n" +
 		(reused ? "Existing " : "Prepared ") +
 		describeJob(job) +
 		": " +
@@ -184,7 +181,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	let navigating = false;
 	/** The report that takes the place of a new summary while /end-review navigates. */
 	let carried: string | undefined;
-	registerQueue(pi);
 	pi.on("session_before_tree", ({ preparation }) => {
 		if (carried && preparation.userWantsSummary) {
 			return { summary: { summary: carried } };
@@ -266,7 +262,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const prompt = await instructions(destination.root, target, guidance, {
 			profile: selection.profile,
 			followUp: job?.followUp,
-			reproduce: job?.reproduce,
 		});
 		if (!originId && mode === "branch") {
 			originId = originHere(ctx);
@@ -300,20 +295,14 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	}
 
 	/** Returns undefined, and says so, when the user cancels. */
-	async function prepareWithProgress(
-		ctx: ExtensionContext,
-		cwd: string,
-		request: Request,
-		options: PrepareOptions,
-		cancelled: string,
-	) {
+	async function prepareWithProgress(ctx: ExtensionContext, request: Request, options: PrepareOptions) {
 		const name =
 			{ pr: "pull request ", issue: "issue ", commit: "commit " }[request.kind as string] + (request.ref ?? "");
 		const remote = request.kind !== "commit";
 		const first = remote ? "Reading " + name + " from GitHub..." : "Preparing " + name + "...";
 		let keptWorktree: string | undefined;
 		const prepared = await withProgress(ctx, first, async ({ signal, update }) => {
-			const result = await prepareJob(cwd, request, {
+			const result = await prepareJob(ctx.cwd, request, {
 				...options,
 				signal,
 				onStep: (step) =>
@@ -328,22 +317,16 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			return result;
 		});
 		if (keptWorktree) {
-			ctx.ui.notify(cancelled + " The worktree remains at " + keptWorktree + ".", "warning");
+			ctx.ui.notify(CANCELLED_START + " The worktree remains at " + keptWorktree + ".", "warning");
 		} else if (!prepared) {
-			ctx.ui.notify(cancelled, "info");
+			ctx.ui.notify(CANCELLED_START, "info");
 		}
 		return prepared;
 	}
 
 	/** Prepare a job with its own worktree. Returns undefined when the user keeps an existing one or cancels. */
-	async function prepare(
-		ctx: ExtensionContext,
-		cwd: string,
-		request: Request,
-		options: PrepareOptions,
-		cancelled = CANCELLED_START,
-	) {
-		let prepared = await prepareWithProgress(ctx, cwd, request, options, cancelled);
+	async function prepare(ctx: ExtensionContext, request: Request, options: PrepareOptions) {
+		let prepared = await prepareWithProgress(ctx, request, options);
 		if (!prepared) {
 			return undefined;
 		}
@@ -370,11 +353,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				return undefined;
 			}
 			if (!choice) {
-				ctx.ui.notify(cancelled, "info");
+				ctx.ui.notify(CANCELLED_START, "info");
 				return undefined;
 			}
 			const again = { ...options, retry: choice === "Retry", secondOpinion: choice === "Start a second opinion" };
-			prepared = await prepareWithProgress(ctx, cwd, request, again, cancelled);
+			prepared = await prepareWithProgress(ctx, request, again);
 			if (!prepared) {
 				return undefined;
 			}
@@ -434,7 +417,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 		const settings = readSettings(project);
 		let { profile } = parsed.overrides;
-		let { followUp, since, full, reproduce }: ReviewMode = parsed;
+		let { followUp, since, full }: ReviewMode = parsed;
 		// A command that names its target asks nothing: its flags say everything.
 		if (!parsed.request) {
 			if (profile === undefined) {
@@ -454,7 +437,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			if (!mode) {
 				return cancel();
 			}
-			({ followUp, since, full, reproduce } = mode);
+			({ followUp, since, full } = mode);
 		}
 		const guidance = [custom, parsed.instructions].filter(Boolean).join("\n\n") || undefined;
 		const selection = resolveSettings(
@@ -467,13 +450,12 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			if (parsed.checkout) {
 				ctx.ui.notify("Checking out this PR in a separate worktree, not over your current branch.", "info");
 			}
-			const prepared = await prepare(ctx, ctx.cwd, request, {
+			const prepared = await prepare(ctx, request, {
 				selection,
 				instructions: guidance,
 				followUp,
 				since,
 				full,
-				reproduce,
 			});
 			if (!prepared) {
 				return;
@@ -533,16 +515,13 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 	/**
 	 * Reopen the conversation in which the user ran /review. The review stays active in its own conversation, so that the
-	 * user can reopen it and return again.
-	 *
-	 * @returns False when Pi is still in the review. After true, `ctx` belongs to a closed session.
+	 * user can reopen it and return again. Afterwards `ctx` belongs to a closed session, unless Pi is still in the review.
 	 */
 	async function goHome(
 		ctx: ExtensionCommandContext,
 		home: Home,
 		kind: Request["kind"] | undefined,
 		summarize: boolean,
-		notice?: string,
 	) {
 		const job = managed.currentJob();
 		let report: string | undefined;
@@ -553,7 +532,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				(await withProgress(ctx, SUMMARIZING, ({ signal }) => summarizeConversation(ctx, summaryPrompt(kind), signal)));
 			if (!report) {
 				ctx.ui.notify(CANCELLED_END, "info");
-				return false;
+				return;
 			}
 			const caveat = reportCaveat(managed.outcome(ctx), final?.complete);
 			const title = job && "## " + reportTitle(job);
@@ -565,16 +544,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				await next.sendMessage({ customType: REPORT_TYPE, content, display: true }, { triggerTurn: false });
 				suggestNextStep(next, kind);
 			}
-			// Not an info notice: Pi replaces that with its own "Resumed session".
-			if (notice) {
-				next.ui.notify(notice, "warning");
-			}
 		});
 		if (!returned) {
 			setReviewWidget(ctx, !!active);
 			ctx.ui.notify("Another extension kept Pi in the review.", "warning");
 		}
-		return returned;
 	}
 
 	/** Go to an entry of this conversation. Returns undefined when the user pressed Esc during a summary. */
@@ -663,7 +637,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const issue = isIssue(kind);
 		const only = "Return only";
 		const summary = issue ? "Return with investigation summary" : "Return and summarize";
-		const reproduce = "Prepare a reproduction session";
 		// With an earlier conversation to return to, work on the result stays here: this folder holds the reviewed code.
 		const work = home
 			? {
@@ -688,41 +661,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (state && issue) {
 			options.push(work.draft, work.plan);
 		}
-		if (state && issue && job && !job.reproduce) {
-			options.push(reproduce);
-		}
 		const choice = await ctx.ui.select(issue ? "Finish issue investigation:" : "Finish review:", options);
 		if (!choice) {
 			return ctx.ui.notify(CANCELLED_END, "info");
-		}
-		// Prepared before leaving, so that a failure keeps the investigation open. The user opens the new session.
-		if (choice === reproduce && job && state) {
-			const prepared = await prepare(
-				ctx,
-				job.origin.root,
-				// The same revision as the investigation, not wherever the default branch is now.
-				{ ...job.request, base: job.target.head },
-				{ selection: job.selection, instructions: job.instructions ?? job.extra, reproduce: true },
-				"Cancelled. The investigation is still open.",
-			);
-			if (!prepared) {
-				return;
-			}
-			const notice = openingNotice(prepared);
-			let wentHome = false;
-			try {
-				if (home) {
-					wentHome = await goHome(ctx, home, kind, true, notice);
-				} else {
-					await leave(ctx, state, true);
-				}
-			} finally {
-				// Navigation redraws the screen without earlier notices. The job exists even when leaving fails.
-				if (!wentHome) {
-					ctx.ui.notify(notice, "info");
-				}
-			}
-			return;
 		}
 		if (home && (choice === only || choice === summary)) {
 			await goHome(ctx, home, kind, choice === summary);

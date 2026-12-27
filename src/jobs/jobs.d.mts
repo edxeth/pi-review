@@ -28,8 +28,6 @@ export type Job = {
 	readonly followUp?: FollowUp;
 	/** PRs only: a full review was asked for explicitly. */
 	readonly full?: boolean;
-	/** Issues only: a reproduction may be proposed. It permits no command: each run needs its own approval. */
-	readonly reproduce?: boolean;
 	/** Private directory for the Pi sessions of this job, outside the checkout. */
 	readonly sessionDir: string;
 };
@@ -84,8 +82,6 @@ export type PrepareOptions = {
 	readonly since?: string;
 	/** PRs only: start a fresh full review, also when one exists. At most one of followUp, since and full. */
 	readonly full?: boolean;
-	/** Issues only: allow the reviewer to propose a reproduction. It permits no command. */
-	readonly reproduce?: boolean;
 	/** Absolute directory for new worktrees, one folder per repository. Default: `~/.local/state/pi-review/worktrees`. */
 	readonly worktreeRoot?: string;
 	/** Ask for a separate review of a target that already has one. */

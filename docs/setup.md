@@ -28,26 +28,15 @@ If the repository has multiple remotes, add `--repo OWNER/REPO` to the review co
 
 ## Review a project you trust
 
-Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. A review uses Pi's normal tools and loads the `AGENTS.md` of the reviewed change. Pi's own [project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) setting decides whether extensions and settings in that change load too. With `defaultProjectTrust` set to `always`, they load without a question. If settings in the change choose a default model, pi-review uses the review's model or the default in your own Pi settings instead. If you have neither, the review does not start.
+Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. A review uses Pi's normal tools, can run commands from the project or an issue report without asking you, and loads the `AGENTS.md` of the reviewed change. Pi's own [project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) setting decides whether extensions and settings in that change load too. With `defaultProjectTrust` set to `always`, they load without a question. If settings in the change choose a default model, pi-review uses the review's model or the default in your own Pi settings instead. If you have neither, the review does not start.
+
+Sandboxing is up to you. To limit what a review can reach, run Pi itself in a container or virtual machine.
 
 1. Open `/review settings project` in your development checkout.
 2. Choose a target and change its model or thinking level.
 3. Select **Save**. Check the changes in `.pi/pi-review.json` before sharing the file.
 
 If Pi asks whether to use project settings, check the file first. Decline to keep global settings for this review.
-
-## Reproduce an issue
-
-By default, the reviewer investigates with Pi's normal tools. Use `--reproduce` to have it run the reported case in a Docker container, where you approve each run. A suggestion or usability question does not need a test run.
-
-This mode requires the interactive Pi terminal and a local Docker daemon. Use an image with `/bin/sh`, `cp`, and the tools your check needs. An image can contain its own credentials or other sensitive files. Only choose an image you trust.
-
-1. Run `/review issue 42 --reproduce`.
-2. Select a local Docker image you trust. Pi does not pull an image for you.
-3. Check the revision, environment, and proposed command. Approve only the exact run you want. Declining a run does not approve any later attempt.
-4. Compare the observed output with the reported behavior. A missing dependency, a timeout, or an unavailable environment is not proof that the report is wrong.
-
-Each command starts with a fresh copy of the committed files. The container runs as a non-root user without host mounts or network access. The time limit is two minutes. Submodule contents and Git LFS objects are not included. The reviewer receives bounded output, which can reach the model provider. A visual bug may still need a separate check on the affected device. Issue reviews do not publish replies, open pull requests, or close issues.
 
 ## Reopen a review
 

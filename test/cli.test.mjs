@@ -178,7 +178,6 @@ test("scope options that would be ignored or contradict each other are refused",
 		["pr", "7", "--follow-up", "--full"],
 		["pr", "7", "--follow-up", "--since", "abcdef1"],
 		["pr", "7", "--since", "abcdef1", "--full"],
-		["pr", "7", "--reproduce"],
 		["issue", "42", "--follow-up"],
 		["commit", "HEAD", "--since", "abcdef1"],
 		["branch", "feature", "--base", "main", "--full"],
@@ -250,7 +249,6 @@ test(
 		advance(full, "failed");
 		const retried = await review("pr", "7", "--full", "--retry", "--prepare", "--compact");
 		assert.deepEqual([retried.id, retried.phase, retried.mode], [full.id, "prepared", "full"]);
-		assert.equal((await review("issue", "42", "--reproduce", "--prepare", "--compact")).mode, "reproduce");
 
 		const history = await run("history", "pr", url + "/pull/7");
 		assert.equal(history.exit, 0, history.stdout);

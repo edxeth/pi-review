@@ -372,7 +372,6 @@ test("a job file is refused when it is elsewhere, linked or altered", async (t) 
 			{ instructions: 1 },
 			{ instructions: "new", extra: "old" },
 			{ full: true },
-			{ reproduce: "yes" },
 			{ followUp: { mode: "since", from: job.target.head } },
 		],
 	};

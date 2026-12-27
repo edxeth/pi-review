@@ -34,7 +34,6 @@ Options:
   --follow-up        PR: check the findings of the last completed review and the changes since then
   --since SHA        One PR: review only the changes after this commit
   --full             PR: start a fresh review of the whole pull request
-  --reproduce        Issue: offer reproduction runs. Each run still needs your approval in Pi.
   --all [--drafts]   All PRs (excluding drafts unless requested) or open issues
   --dry-run          Read metadata without preparing a checkout
   --prepare          Return launch descriptions without starting Pi
@@ -68,7 +67,6 @@ function options() {
 	const switches = [
 		"follow-up",
 		"full",
-		"reproduce",
 		"all",
 		"drafts",
 		"dry-run",
@@ -194,9 +192,6 @@ function checkScope(kind, refs, values) {
 	if (modes.length && kind !== "pr") {
 		invalid("--" + modes[0] + " applies to new pull request reviews only.");
 	}
-	if (values.reproduce && kind !== "issue") {
-		invalid("--reproduce applies to new issue investigations only.");
-	}
 	if (values.since === undefined) {
 		return;
 	}
@@ -209,21 +204,18 @@ function checkScope(kind, refs, values) {
 }
 
 /** What a review covers, for output. The report of the previous review and all guidance stay private. */
-function scopeOf({ followUp, full, reproduce }) {
+function scopeOf({ followUp, full }) {
 	if (followUp) {
 		return { mode: followUp.mode, from: followUp.from, previousId: followUp.previousId };
 	}
-	if (full) {
-		return { mode: "full" };
-	}
-	return reproduce ? { mode: "reproduce" } : {};
+	return full ? { mode: "full" } : {};
 }
 
 /** The scope that a preparation would get. A dry run fetches nothing, so the checkpoint may stay unchecked. */
 async function plannedScope(cwd, target, values) {
-	const { "follow-up": followUp, since, full, reproduce } = values;
+	const { "follow-up": followUp, since, full } = values;
 	if (!followUp && since === undefined) {
-		return scopeOf({ full, reproduce });
+		return scopeOf({ full });
 	}
 	if (target.unresolved.length) {
 		return {
@@ -472,7 +464,6 @@ async function main() {
 				followUp: values["follow-up"],
 				since: values.since,
 				full: values.full,
-				reproduce: values.reproduce,
 				worktreeRoot: values["worktree-root"],
 				retry: values.retry,
 				secondOpinion: values["second-opinion"],

@@ -20,7 +20,6 @@ delete process.env.PI_CODING_AGENT_DIR;
 
 const selection = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
 const pr = { kind: "pr", ref: "7" };
-const issue = { kind: "issue", ref: "42" };
 const rejectsWith = (promise, code) =>
 	assert.rejects(promise, (error) => assert.equal(error.code, code, error.stack) ?? true);
 
@@ -99,12 +98,12 @@ test("options that contradict each other or the target are refused before anythi
 	try {
 		const accepted = [];
 		for (const kind of ["issue", "pr", "branch", "commit", "uncommitted", "folder"]) {
-			for (let bits = 0; bits < 64; bits += 1) {
-				const values = { followUp: true, since: "abcdef1", full: true, reproduce: true, instructions: "a", extra: "b" };
+			for (let bits = 0; bits < 32; bits += 1) {
+				const values = { followUp: true, since: "abcdef1", full: true, instructions: "a", extra: "b" };
 				const names = Object.keys(values).filter((_, i) => bits & (1 << i));
 				const options = { selection, ...Object.fromEntries(names.map((name) => [name, values[name]])) };
 				const modes = names.filter((name) => name !== "instructions" && name !== "extra");
-				const allowed = { pr: ["followUp", "since", "full"], issue: ["reproduce"] }[kind] ?? [];
+				const allowed = kind === "pr" ? ["followUp", "since", "full"] : [];
 				const valid =
 					names.length - modes.length < 2 && modes.length < 2 && modes.every((mode) => allowed.includes(mode));
 				if (valid) {
@@ -124,7 +123,7 @@ test("options that contradict each other or the target are refused before anythi
 			await rejectsWith(prepareJob(outside, pr, { selection, ...wrong }), "invalid-options");
 		}
 		assert.equal(existsSync(process.env.HOME), false);
-		assert.equal(accepted.length, 6 * 3 + 3 * 3 + 3);
+		assert.equal(accepted.length, 6 * 3 + 3 * 3);
 		for (const [request, options] of accepted) {
 			await rejectsWith(prepareJob(outside, request, options), "NOT_A_REPOSITORY");
 		}
@@ -244,7 +243,6 @@ test("a retry reopens the unfinished job of its own mode", needsGh, async () => 
 		[pr, { followUp: true }],
 		[pr, { since: from }],
 		[pr, { full: true }],
-		[issue, { reproduce: true }],
 	]) {
 		const { job } = await prepareJob(root, request, { selection, ...mode });
 		await writeStatus(job, "launched");
@@ -256,14 +254,6 @@ test("a retry reopens the unfinished job of its own mode", needsGh, async () => 
 		assert.notEqual(plain.id, job.id);
 		assert.equal((await readStatus(plain)).attempt, 1);
 	}
-});
-
-test("reproduction is recorded only for the job that asked for it", needsGh, async () => {
-	const { root } = published("acme/reproduce");
-	const plain = (await prepareJob(root, issue, { selection, reproduce: false })).job;
-	const { job } = await prepareJob(root, issue, { selection, reproduce: true });
-	assert.notEqual(job.id, plain.id);
-	assert.deepEqual([(await loadJob(job.file)).reproduce, plain.reproduce], [true, undefined]);
 });
 
 test(
@@ -301,7 +291,6 @@ test("a stored follow-up with an altered scope is refused", needsGh, async () =>
 		{ followUp: { mode: "follow-up", from } },
 		{ followUp: { mode: "since", from, report: "text" } },
 		{ full: true },
-		{ reproduce: true },
 	]) {
 		writeFileSync(job.file, JSON.stringify({ ...job, ...change }));
 		await rejectsWith(loadJob(job.file), "job-invalid");

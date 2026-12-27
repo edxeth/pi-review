@@ -61,7 +61,7 @@ export async function verifyJob(job, options) {
 }
 
 /** Refuse options that contradict each other or the target, before anything is stored or fetched. */
-function checkOptions(kind, { instructions, extra, followUp, since, full, reproduce }) {
+function checkOptions(kind, { instructions, extra, followUp, since, full }) {
 	const refuse = (message) => {
 		throw new JobError("invalid-options", message);
 	};
@@ -70,7 +70,7 @@ function checkOptions(kind, { instructions, extra, followUp, since, full, reprod
 			refuse(`The option ${name} must be text`);
 		}
 	}
-	for (const [name, value] of Object.entries({ followUp, full, reproduce })) {
+	for (const [name, value] of Object.entries({ followUp, full })) {
 		if (value !== undefined && typeof value !== "boolean") {
 			refuse(`The option ${name} must be true or false`);
 		}
@@ -88,9 +88,6 @@ function checkOptions(kind, { instructions, extra, followUp, since, full, reprod
 	}
 	if (scopes > 0 && kind !== "pr") {
 		refuse("followUp, since and full apply to pull requests only");
-	}
-	if (reproduce && kind !== "issue") {
-		refuse("reproduce applies to issues only");
 	}
 }
 
@@ -258,7 +255,7 @@ function codeOf(error) {
  * Stored keys depend on the names and their order: `extra` holds the guidance under either name, and fields added
  * later are left undefined when unused, so that jobs of earlier versions are still found.
  */
-function variantOf({ selection, instructions, extra, secondOpinion = false, full, reproduce }) {
+function variantOf({ selection, instructions, extra, secondOpinion = false, full }) {
 	const { model, thinking, profile } = selection;
 	return {
 		model,
@@ -268,7 +265,6 @@ function variantOf({ selection, instructions, extra, secondOpinion = false, full
 		// The name and description are labels for people; a new label is not a new review.
 		profile: profile && { id: profile.id, instructions: profile.instructions },
 		full: full || undefined,
-		reproduce: reproduce || undefined,
 	};
 }
 
@@ -290,7 +286,7 @@ function targetKeyOf(origin, target, variant, followUp) {
 /** See jobs.d.mts. */
 export async function prepareJob(cwd, request, options) {
 	const { selection, instructions, extra, worktreeRoot, secondOpinion = false, retry = false } = options;
-	const { followUp: wantsFollowUp, since, full, reproduce, signal, onStep } = options;
+	const { followUp: wantsFollowUp, since, full, signal, onStep } = options;
 	if (!isKind(request?.kind)) {
 		throw new JobError("invalid-request", "The review request has no known target kind");
 	}
@@ -349,7 +345,6 @@ export async function prepareJob(cwd, request, options) {
 			...(extra !== undefined && { extra }),
 			...(followUp && { followUp }),
 			...(full && { full }),
-			...(reproduce && { reproduce }),
 			sessionDir,
 		};
 		await writeDraft(state, draft);

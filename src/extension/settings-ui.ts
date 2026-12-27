@@ -18,6 +18,7 @@ import {
 	updateSettings,
 } from "../settings.mjs";
 import type { Choice, Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
+import { listTheme } from "./list-theme.ts";
 
 /** The part of Pi's extension API that changes the session's model and thinking level. */
 type ModelControls = Pick<ExtensionAPI, "setModel" | "getThinkingLevel" | "setThinkingLevel">;
@@ -686,10 +687,7 @@ function pickInTerminal(
 					shown,
 					12,
 					{
-						selectedPrefix: (text) => theme.fg("accent", text),
-						selectedText: (text) => theme.fg("accent", text),
-						description: (text) => theme.fg("muted", text),
-						scrollInfo: (text) => theme.fg("dim", text),
+						...listTheme(theme),
 						noMatch: () => theme.fg("warning", "  No matches"),
 					},
 					{ minPrimaryColumnWidth: 24, maxPrimaryColumnWidth: 60 },
