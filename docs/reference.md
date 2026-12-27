@@ -14,13 +14,21 @@
 
 Issues and pull requests also accept a GitHub URL. Use `--repo OWNER/REPO` to resolve an ambiguous repository.
 
-Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The isolated session reads pinned Git objects with `review_source`. By default it cannot run the application or see uncommitted edits. Use a trusted development checkout for local changes.
+Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The review opens in that worktree with Pi's normal tools, so it can also run tests. Nothing in Pi restricts a review of someone else's code: a command it runs has your permissions.
+
+Worktrees have short names, such as `~/.local/state/pi-review/worktrees/my-app/pr-17`. A second review of the same pull request gets `pr-17-2`. Use the CLI option `--worktree-root` to choose another folder.
 
 An issue doesn't need a patch. For a bug, the agent traces the reported behavior and describes how to reproduce it. For a suggestion, it assesses the need and alternatives. A static diagnosis isn't a live reproduction.
 
-## End an investigation
+## End a review
 
-Use `/end-review` to return, keep a summary, draft a reply, or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started a static investigation, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision.
+Use `/end-review` to choose what happens next:
+
+- **Return only** goes back without a summary.
+- **Return and fix findings** summarizes the review and starts on the fixes. For a pull request or commit, they are made in the review's worktree. Pi doesn't push them.
+- **Return and summarize** keeps the findings in the conversation.
+
+For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started without `--reproduce`, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision.
 
 ## Follow-up reviews
 
@@ -42,7 +50,7 @@ Use `--instructions "check retry behavior"` for one review. The previous `--extr
 
 In an existing conversation, **Empty branch** separates the review from earlier messages. **Current session** keeps the conversation. These are conversation choices, not Git branches.
 
-`/end-review` restores the previous model and thinking level. You can return with a summary from a separate conversation branch. Pi offers local fixes only in an eligible checkout. A change to the files, branch, or revision blocks the handoff.
+`/end-review` restores the previous model and thinking level. You can return with a summary from a separate conversation branch.
 
 `/skill:review` runs only when invoked. It can rank a backlog, plan reviews, or coordinate investigations. An advice request doesn't start new jobs. A request to review the backlog includes linked pull requests and investigates three issues unless you specify another scope.
 

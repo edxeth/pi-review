@@ -9,9 +9,8 @@ import { randomUUID } from "node:crypto";
 import { parseReview, type ReviewMode } from "./arguments.ts";
 import { chooseMode, selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
-import { type Request, type Resolved, type Identity, identify, snapshot, resolveTarget } from "./lib/targets.mjs";
+import { type Request, type Resolved, identify, snapshot, resolveTarget } from "./lib/targets.mjs";
 import {
-	assertLocalReviewAllowed,
 	isUntrustedWorktree,
 	prepareJob,
 	readStatus,
@@ -49,8 +48,6 @@ type ReviewSessionState = {
 	mode?: "current" | "branch";
 	original?: ReturnType<typeof currentSelection>;
 	selection?: Selection;
-	destination?: Identity;
-	snapshot?: string;
 	kind?: Request["kind"];
 	jobId?: string;
 };
@@ -116,17 +113,11 @@ function describeJob(job: Job) {
 	return job.target.kind + " review";
 }
 
-async function canFix(ctx: ExtensionContext, state: ReviewSessionState) {
-	const before = state.destination;
-	if (!before?.branch || !state.snapshot) return false;
-	const now = await identify(ctx.cwd);
-	return (
-		before.root === now.root &&
-		before.commonDir === now.commonDir &&
-		before.branch === now.branch &&
-		before.head === now.head &&
-		state.snapshot === (await snapshot(ctx.cwd))
-	);
+/** Tell the agent where the fixes of a prepared review belong. The conversation that it returns to does not say. */
+function fixLocation({ checkout, target }: Job) {
+	const place = "\n\nWork in " + checkout.root + (checkout.branch ? ", on its local branch " + checkout.branch : "") + ".";
+	if (target.kind !== "pr") return place;
+	return place + " It holds pull request #" + target.number + " from " + target.source + ". Ask before pushing there.";
 }
 
 /** Install one pair of commands, with state scoped to this Pi instance. */
@@ -178,7 +169,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const original = currentSelection(ctx, pi);
 		const before = await snapshot(destination.root);
 		if (target.snapshot && target.snapshot !== before) throw new Error("The requested snapshot changed. Start again.");
-		const prompt = await instructions(destination.root, target, job?.isolated ?? false, guidance, {
+		const prompt = await instructions(destination.root, target, guidance, {
 			profile: selection.profile,
 			followUp: job?.followUp,
 			reproduce: job?.reproduce,
@@ -203,8 +194,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				mode,
 				originId,
 				kind: target.kind,
-				destination,
-				snapshot: before,
 				jobId: job?.id,
 			});
 			ctx.ui.notify("Starting " + target.kind + " review at " + target.head.slice(0, 12), "info");
@@ -216,7 +205,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	/** Prepare an isolated job. Returns how to open it, or undefined when the user keeps an existing one or cancels. */
+	/** Prepare a job with its own worktree. Returns how to open it, or undefined when the user keeps an existing one or cancels. */
 	async function prepare(ctx: ExtensionContext, cwd: string, request: Request, options: PrepareOptions) {
 		let prepared = await prepareJob(cwd, request, options);
 		const status = await readStatus(prepared.job);
@@ -237,8 +226,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 		const { job, launch, reused } = prepared;
 		return (
-			(reused ? "Existing" : "Prepared") +
-			" isolated " +
+			(reused ? "Existing " : "Prepared ") +
 			describeJob(job) +
 			": " +
 			job.checkout.root +
@@ -250,7 +238,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	async function direct(ctx: ExtensionCommandContext, args: string) {
 		if (active) throw new Error("Already reviewing. Use /end-review first.");
 		if (args.trim() === "settings") return configureSettings(pi, ctx);
-		if (managed.isolated()) throw new Error("Start a separate session for another review.");
 		// Use the caller's trusted checkout only. Never let a PR select the provider
 		// that will receive its code, even when Pi normally trusts every project.
 		const editingProject = args.trim() === "settings project";
@@ -308,9 +295,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			currentSelection(ctx, pi),
 		);
 		if (request.kind === "pr" || request.kind === "issue" || request.kind === "commit") {
-			// A checkout of submitted code always belongs in the registered review workspace.
 			if (parsed.checkout)
-				ctx.ui.notify("Checking out this PR in an isolated worktree, not over your current branch.", "info");
+				ctx.ui.notify("Checking out this PR in a separate worktree, not over your current branch.", "info");
 			const opening = await prepare(ctx, ctx.cwd, request, {
 				selection,
 				instructions: guidance,
@@ -322,7 +308,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			if (opening) ctx.ui.notify(opening, "info");
 			return;
 		}
-		if (request.kind === "folder" || request.kind === "uncommitted") await assertLocalReviewAllowed(ctx.cwd);
 		const target = await resolveTarget(ctx.cwd, request, { jobId: randomUUID() });
 		const entries = ctx.sessionManager.getEntries();
 		const first = entries.find((e) => e.type === "message" && e.message.role === "user");
@@ -373,7 +358,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (!state) throw new Error("Not in a review. Use /review first.");
 		const issue = state.kind === "issue";
 		const branch = state.mode !== "current";
-		const options = ["Return only"];
+		const fix = issue ? "Return and implement proposal" : "Return and fix findings";
+		const options = ["Return only", fix];
 		if (branch) options.push(issue ? "Return with investigation summary" : "Return and summarize");
 		const draft = "Return and draft a reply";
 		const plan = "Return and plan a fix";
@@ -381,8 +367,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const job = managed.currentJob();
 		if (issue) options.push(draft, plan);
 		if (issue && job && !job.reproduce) options.push(reproduce);
-		const fix = issue ? "Return and implement proposal" : "Return and fix findings";
-		if (!managed.isolated() && (await canFix(ctx, state))) options.push(fix);
 		const choice = await ctx.ui.select(issue ? "Finish issue investigation:" : "Finish review:", options);
 		if (!choice) return;
 		// Prepared before leaving, so that a failure keeps the investigation open. The user opens the new session.
@@ -407,14 +391,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (choice === draft) pi.sendUserMessage(DRAFT_REPLY_PROMPT, { deliverAs: "followUp" });
 		if (choice === plan) pi.sendUserMessage(PLAN_FIX_PROMPT, { deliverAs: "followUp" });
 		if (choice === fix) {
-			if (managed.isolated() || !(await canFix(ctx, state)))
-				throw new Error("Checkout changed. No implementation was queued.");
-			pi.sendUserMessage(
-				issue
-					? "Implement the verified proposal locally. Do not write to the tracker or publish."
-					: REVIEW_FIX_FINDINGS_PROMPT,
-				{ deliverAs: "followUp" },
-			);
+			const request = issue
+				? "Implement the verified proposal locally. Do not write to the tracker or publish."
+				: REVIEW_FIX_FINDINGS_PROMPT;
+			pi.sendUserMessage(request + (job ? fixLocation(job) : ""), { deliverAs: "followUp" });
 		}
 	}
 

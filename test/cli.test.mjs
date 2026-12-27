@@ -141,8 +141,7 @@ test("a failed revision does not discard another prepared job or duplicate it on
 	assert.equal(items[1].head, head);
 	assert.equal(git("rev-parse", "HEAD"), base);
 	const launch = items[1].launch;
-	assert.notEqual(launch.cwd, items[1].checkout);
-	assert.ok(launch.argv.includes("--no-approve") && launch.argv.includes("--no-context-files"));
+	assert.equal(launch.cwd, items[1].checkout);
 	assert.equal(launch.argv[launch.argv.indexOf("--review-job") + 1], items[1].jobFile);
 	const again = run(...args).items[1];
 	assert.equal(again.decision, "existing");

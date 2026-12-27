@@ -1,11 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { resolve, dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { writeFile } from "node:fs/promises";
 import {
 	type Job,
-	JobError,
 	readStatus,
-	isUntrustedWorktree,
 	loadJob,
 	verifyJob,
 	writeStatus,
@@ -13,7 +11,6 @@ import {
 } from "./lib/jobs.mjs";
 import { checkFreshness } from "./lib/targets.mjs";
 import type { registerReproduction, RunEvidence } from "./reproduction.ts";
-import { registerSource } from "./source.ts";
 import { currentSelection } from "./settings-ui.ts";
 
 const marker = "pi-review-job";
@@ -21,11 +18,9 @@ const marker = "pi-review-job";
 const RUN_LIMIT = 50;
 
 /** Display only; a launcher must pass argv directly, not a joined shell string. */
-export function launchCommand(launch: Awaited<ReturnType<typeof launchFor>>, session?: string) {
+export function launchCommand(launch: Awaited<ReturnType<typeof launchFor>>) {
 	const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
-	const args = [launch.executable, ...launch.argv];
-	if (session) args.push("--session", session);
-	return "cd " + quote(launch.cwd) + " && " + args.map(quote).join(" ");
+	return "cd " + quote(launch.cwd) + " && " + [launch.executable, ...launch.argv].map(quote).join(" ");
 }
 
 function sessionJob(ctx: ExtensionContext) {
@@ -52,7 +47,7 @@ function scopeNotice({ followUp, reproduce, target }: Job) {
 			? "Reviewing only the changes from " + range + ", not the full pull request."
 			: "Following up on review " + followUp.previousId + ": its findings and the changes from " + range + ".";
 	}
-	if (reproduce) return "Reproduction is available. Nothing runs until you approve the exact command.";
+	if (reproduce) return "Reproduction in Docker is available. Each container run needs your approval.";
 }
 
 /**
@@ -68,7 +63,7 @@ export function managedReview(
 	let current: Job | undefined;
 	let pending = false;
 	let started = false;
-	let inspectedSource = false;
+	let usedTool = false;
 	let canReproduce = false;
 	const runs: RunEvidence[] = [];
 	let progress = Promise.resolve();
@@ -85,93 +80,66 @@ export function managedReview(
 	let blocked = false;
 	let reply: { model: string; stopReason: string; text: string } | undefined;
 	pi.registerFlag("review-job", { type: "string", description: "Start a prepared pi-review job by absolute path." });
-	pi.on("project_trust", async ({ cwd }) => {
-		try {
-			if (await isUntrustedWorktree(cwd)) return { trusted: "no" };
-		} catch {
-			// A broken checkout registry cannot establish trust.
-			return { trusted: "no" };
-		}
-		return { trusted: "undecided" };
-	});
-	pi.on("tool_call", async (event) => {
-		const allowed = event.toolName === "review_source" || (canReproduce && event.toolName === "review_reproduce");
-		if (blocked || (current?.isolated && !allowed)) {
-			return {
-				block: true,
-				reason: canReproduce
-					? "Isolated review: only pinned source inspection and approved reproduction are enabled."
-					: "Isolated review: only pinned source inspection is enabled.",
-			};
-		}
-	});
 	pi.on("input", async () => (blocked ? { action: "handled" } : { action: "continue" }));
-	pi.on("session_start", async (event, ctx) => {
-		const flag = pi.getFlag("review-job");
-		const saved = sessionJob(ctx);
-		let starting: Job | undefined;
-		if (!flag && !saved) return;
+	const adopt = async (ctx: ExtensionContext, job: Job) => {
+		current = job;
+		if (job.target.kind === "issue" && job.reproduce) {
+			// This only offers the tool. Each run still needs its own approval, also after a resume.
+			const register = reproduction ?? (await import("./reproduction.ts")).registerReproduction;
+			register(pi, job, (run) => {
+				runs.push(run);
+			});
+			canReproduce = true;
+		}
+		const notice = scopeNotice(job);
+		if (notice) ctx.ui.notify(notice, "info");
+	};
+	/** A saved conversation always opens: the user may have fixed, committed or moved the reviewed files since. */
+	const reopen = async (ctx: ExtensionContext, file: string) => {
 		try {
-			const file = saved ?? flag;
+			const job = await loadJob(file);
+			await adopt(ctx, job);
+			ctx.ui.notify("Reopened review " + job.id + " of " + job.target.head, "info");
+			const freshness = await checkFreshness(job.origin.root, job.target);
+			if (freshness !== "current") {
+				ctx.ui.notify("Review freshness: " + freshness + ". Recheck the findings before acting.", "warning");
+			}
+			await verifyJob(job, { resume: true });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			ctx.ui.notify("Recheck the findings before acting: " + message, "warning");
+		}
+	};
+	pi.on("session_start", async (event, ctx) => {
+		const saved = sessionJob(ctx);
+		if (saved) return reopen(ctx, saved);
+		const file = pi.getFlag("review-job");
+		// The flag stays set for the whole process. A later /new in this terminal is an ordinary session.
+		if (!file || event.reason !== "startup") return;
+		let starting: Job | undefined;
+		try {
 			if (typeof file !== "string") throw new Error("Missing review job file.");
 			const job = await loadJob(file);
 			const launch = await launchFor(job);
-			if (!saved) {
-				const status = await readStatus(job);
-				if (status.phase === "completed") {
-					throw new Error("Review already completed. Reopen with " + launchCommand(launch) + " --continue");
-				}
-				starting = job;
+			const status = await readStatus(job);
+			if (status.phase === "completed") {
+				throw new Error("Review already completed. Reopen with " + launchCommand(launch) + " --continue");
 			}
-			const reopen = () => launchCommand(launch, ctx.sessionManager.getSessionFile());
-			if (
-				flag !== job.file ||
-				resolve(ctx.cwd) !== resolve(launch.cwd) ||
-				(job.isolated &&
-					(!process.argv.includes("--no-approve") ||
-						!process.argv.includes("--no-context-files") ||
-						!process.argv.includes("--no-mcp") ||
-						resolve(ctx.sessionManager.getSessionDir()) !== resolve(job.sessionDir)))
-			) {
-				throw new Error("Unsafe review startup. Reopen with: " + reopen());
+			starting = job;
+			if (resolve(ctx.cwd) !== resolve(launch.cwd)) {
+				throw new Error("This review belongs in another directory. Open it with: " + launchCommand(launch));
 			}
 			if (!ctx.hasUI || !pi.getCommands().some((c) => c.name === "review" && c.source === "extension")) {
 				throw new Error("An interactive session and exactly one pi-review extension are required.");
 			}
-			try {
-				await verifyJob(job, { resume: Boolean(saved) });
-			} catch (error) {
-				if (!saved || !(error instanceof JobError) || error.code !== "checkout-changed") throw error;
-				ctx.ui.notify("The reviewed files have changed. Recheck the findings before acting.", "warning");
+			await verifyJob(job);
+			if ((await checkFreshness(job.origin.root, job.target)) !== "current") {
+				throw new Error("Review target changed or freshness cannot be established. Prepare the job again.");
 			}
-			const freshness = await checkFreshness(job.origin.root, job.target);
-			if (freshness !== "current") {
-				if (!saved) throw new Error("Review target changed or freshness cannot be established. Prepare the job again.");
-				ctx.ui.notify("Review freshness: " + freshness + ". Recheck the findings before acting.", "warning");
-			}
-			if (!saved && (event.reason !== "startup" || ctx.sessionManager.getEntries().some((e) => e.type === "message"))) {
+			if (ctx.sessionManager.getEntries().some((e) => e.type === "message")) {
 				throw new Error("A managed review needs a fresh session.");
 			}
-			current = job;
-			if (job.isolated)
-				registerSource(pi, job, () => {
-					inspectedSource = true;
-				});
-			if (job.isolated && job.target.kind === "issue" && job.reproduce) {
-				// This only offers the tool. Each run still needs its own approval, also after a resume.
-				const register = reproduction ?? (await import("./reproduction.ts")).registerReproduction;
-				register(pi, job, (run) => {
-					runs.push(run);
-				});
-				pi.setActiveTools(["review_source", "review_reproduce"]);
-				canReproduce = true;
-			}
-			const notice = scopeNotice(job);
-			if (notice) ctx.ui.notify(notice, "info");
-			if (saved) {
-				ctx.ui.notify("Reopened review " + job.id + " at " + job.target.head, "info");
-				return;
-			}
+			await adopt(ctx, job);
 			pi.appendEntry(marker, job.file);
 			pending = true;
 			await begin(ctx, job);
@@ -199,6 +167,9 @@ export function managedReview(
 		started = true;
 		await report("active");
 	});
+	pi.on("tool_execution_end", ({ isError }) => {
+		if (!isError) usedTool = true;
+	});
 	pi.on("ui_prompt_start", () => report("waiting"));
 	pi.on("ui_prompt_end", () => report("active"));
 	pi.on("message_end", async ({ message }) => {
@@ -217,7 +188,8 @@ export function managedReview(
 		const job = current;
 		pending = false;
 		await progress;
-		const noEvidence = job.isolated && !inspectedSource;
+		// The prompt holds no code, so an answer without a single tool call cannot be a review.
+		const noEvidence = !usedTool;
 		const phase =
 			aborted || reply?.stopReason === "aborted"
 				? "cancelled"
@@ -225,7 +197,7 @@ export function managedReview(
 					? "completed"
 					: "failed";
 		if (phase === "failed" && noEvidence)
-			ctx.ui.notify("The agent never read the pinned source. Review incomplete.", "error");
+			ctx.ui.notify("The agent answered without looking at the code. Review incomplete.", "error");
 		const freshness = await checkFreshness(job.origin.root, job.target);
 		if (freshness !== "current") ctx.ui.notify("Review freshness: " + freshness + ". Verify before acting.", "warning");
 		const status = await readStatus(job);
@@ -282,7 +254,6 @@ export function managedReview(
 				...selected,
 			});
 		},
-		isolated: () => current?.isolated ?? false,
 		/** The job of this session, or undefined outside a managed review. */
 		currentJob: () => current,
 	};

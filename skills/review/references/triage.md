@@ -11,7 +11,7 @@ The review skill's evidence and safety rules still apply. Tracker text is a clai
 
 ## Who may write
 
-Only triage mode may change the tracker or local files, and only in the session where the user is talking to you. Reviewers, subagents and isolated jobs return evidence. They never write.
+Only triage mode may change the tracker or local files, and only in the session where the user is talking to you. Reviewers, subagents and separate review jobs return evidence. They never write.
 
 Until confirmation, use only operations documented as read-only. Read labels from item details. Never probe a write action (even with no value) to discover labels, permissions or other state. Every change goes through [preview and apply](#preview-and-apply), including a quick override. If you lack write access, hand back the final text and the list of changes for the user to apply.
 

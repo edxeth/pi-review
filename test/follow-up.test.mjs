@@ -47,14 +47,14 @@ let clock = 0;
 async function review(root, target, { followUp, report = "[P1] Finding", phase = "completed" } = {}) {
 	const state = await openState();
 	const id = await createJob(state);
-	const { file, sessionDir, launchDir } = pathsOf(state, id);
+	const { file, sessionDir } = pathsOf(state, id);
 	const origin = await identify(root);
 	const job = await commitJob(state, {
 		schema: 1, id, file, createdAt: new Date(Date.UTC(2026, 0, 1) + 1000 * clock++).toISOString(), origin,
 		request: { kind: target.kind, ref: String(target.number) }, target,
 		checkout: { ...origin, root: newPath("worktree"), head: target.head, branch: "pi-review-x" }, snapshot: "v1-x",
 		selection: { modelSource: "pi", thinkingSource: "pi", strictThinking: false, model: "example/selected" },
-		...(followUp && { followUp }), isolated: true, sessionDir, launchDir,
+		...(followUp && { followUp }), sessionDir,
 	});
 	for (const next of ["fetched", "prepared"]) await advance(state, id, await lastStatus(state, id), next);
 	await writeStatus(job, "accepted");

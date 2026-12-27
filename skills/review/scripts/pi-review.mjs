@@ -12,7 +12,7 @@ import { identify, listTargets, resolveTarget } from "../../../lib/targets.mjs";
 import { readSettings, resolveSettings } from "../../../lib/settings.mjs";
 import { listCheckpoints, resolveFollowUp } from "../../../lib/follow-up.mjs";
 import {
-	assertLocalReviewAllowed,
+	isUntrustedWorktree,
 	prepareJob,
 	loadJob,
 	retryJob,
@@ -199,10 +199,10 @@ async function start(job, launch) {
 		(error) => ({ error }),
 	);
 	// Wait for the extension, not for a terminal title or Pi's exit code.
+	// There is no time limit: Pi may first ask the user whether to trust the project.
 	let accepted = false;
-	const deadline = job.isolated ? Date.now() + 60000 : Infinity;
 	try {
-		while (Date.now() < deadline) {
+		for (;;) {
 			const phase = (await readStatus(job)).phase;
 			if (["accepted", "active", "waiting", "completed"].includes(phase)) {
 				accepted = true;
@@ -246,7 +246,8 @@ function display(result, json) {
 
 async function configuration(cwd, project) {
 	if (!project) return readSettings();
-	await assertLocalReviewAllowed(cwd);
+	if (await isUntrustedWorktree(cwd))
+		invalid("Run --project-settings from your own checkout. A review worktree cannot choose the reviewing model.");
 	return readSettings((await identify(cwd)).root);
 }
 
@@ -345,7 +346,6 @@ async function main() {
 		try {
 			const selection = resolveSettings(config, kind, settings);
 			if (values["dry-run"]) {
-				if (kind === "folder" || kind === "uncommitted") await assertLocalReviewAllowed(cwd);
 				const target = await resolveTarget(cwd, request, { jobId: randomUUID(), dryRun: true });
 				items.push({
 					target: request,
@@ -357,7 +357,6 @@ async function main() {
 					unresolved: target.unresolved,
 					...(await plannedScope(cwd, target, values)),
 					...publicSelection(selection),
-					isolated: !["folder", "uncommitted"].includes(kind),
 				});
 				continue;
 			}

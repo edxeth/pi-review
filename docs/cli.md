@@ -37,7 +37,7 @@ The CLI takes a **source** branch and requires `--base`. In contrast, `/review b
 | --- | --- |
 | `--cwd DIR` | Starts in the supplied directory. |
 | `--repo HOST/OWNER/REPO` | Selects the GitHub repository. The host defaults to `github.com`. |
-| `--worktree-root DIR` | Places new worktrees under this absolute path. |
+| `--worktree-root DIR` | Places new worktrees in a folder per repository under this absolute path. |
 | `--all` | Selects all open issues or all open pull requests. Add `--drafts` to include draft pull requests. |
 | `--project-settings` | Reads the starting checkout's project overrides. Use this only for trusted projects. |
 | `--model`, `--thinking`, `--profile`, `--instructions` | Apply [review settings and guidance](reference.md) to this request. The old `--extra` spelling is still accepted. |
@@ -77,4 +77,4 @@ JSON responses use schema 1. Check each element of `items` in a batch. A failed 
 
 ## Private state
 
-New installations keep job records, sessions, results, and default worktrees under `~/.local/state/pi-review/`, separate from preferences. Existing registries with jobs or tracked worktrees stay in place to preserve their paths and trust checks. Keep this data private.
+New installations keep job records, sessions, results, and default worktrees under `~/.local/state/pi-review/`, separate from preferences. Existing registries with jobs or tracked worktrees stay in place to preserve their paths. Keep this data private.

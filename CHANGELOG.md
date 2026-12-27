@@ -2,6 +2,23 @@
 
 Changes since this project branched from [Earendil Works' pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb).
 
+## [Unreleased]
+
+### Breaking Changes
+
+- Reviews of pull requests, commits, branches and issues now use Pi's normal tools and startup in their own worktree. The read-only `review_source` tool is gone. A review can run commands with your permissions, also on code from a fork, and it loads the project's `AGENTS.md`. See [Review a project you trust](docs/setup.md#review-a-project-you-trust).
+- `--dry-run` no longer reports `isolated`.
+
+### Changed
+
+- New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`.
+- A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
+
+### Fixed
+
+- `/end-review` always offers **Return and fix findings** for a code review. Before, it was missing for pull requests and commits, and after any file change.
+- You can review uncommitted changes and folders inside a review worktree.
+
 ## [0.1.0] - 2026-12-27
 
 ### New Features

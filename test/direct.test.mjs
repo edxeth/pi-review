@@ -164,17 +164,17 @@ test("exiting through /tree also restores model controls, without restoring work
 	assert.equal(s.pi.getThinkingLevel(), "medium");
 });
 
-test("a late edit while returning from review prevents a fix request", async (t) => {
+test("ending a review offers to fix or summarize, also after files changed", async (t) => {
 	const s = session(t);
 	await s.run("folder .");
-	s.choices.push("Return and fix findings");
-	s.ctx.navigateTree = async () => {
-		writeFileSync(join(s.ctx.cwd, "new work"), "unrelated");
-		return { cancelled: false };
-	};
+	writeFileSync(join(s.ctx.cwd, "test output"), "left by a test run");
+	s.choices.push((options) => {
+		assert.deepEqual(options, ["Return only", "Return and fix findings", "Return and summarize"]);
+		return "Return and fix findings";
+	});
 	await s.end();
-	assert.equal(s.prompts.length, 1, s.notices.join("; "));
-	assert.ok(s.notices.some((n) => n.includes("Checkout changed")));
+	assert.equal(s.prompts.length, 2, s.notices.join("; "));
+	assert.match(s.prompts[1], /^Implement the findings/);
 });
 
 test("a cancelled return keeps the active review and its thinking level", async (t) => {
@@ -324,7 +324,7 @@ for (const [name, request, reviews, answers, expected] of [
 	],
 	["cancelling the commit list cancels the review", { kind: "pr", ref: "7" }, checkpoints, [offered("Only the changes"), undefined], undefined],
 	["cancelling the PR question cancels the review", { kind: "pr", ref: "7" }, checkpoints, [undefined], undefined],
-	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("Read the code only")], {}],
+	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("normal tools")], {}],
 	["an issue can opt in to reproduction", { kind: "issue", ref: "4" }, [], [offered("reproduction")], { reproduce: true }],
 	["cancelling the issue question cancels the investigation", { kind: "issue", ref: "4" }, [], [undefined], undefined],
 ]) {
@@ -383,14 +383,11 @@ function published() {
 	return { server, root, at };
 }
 
-/** Finish the investigation of issue 42 in its managed session, up to /end-review. */
-async function investigation(t, options) {
+/** Finish the investigation of issue 42, or another request, in its managed session, up to /end-review. */
+async function investigation(t, options, request = { kind: "issue", ref: "42" }) {
 	session(t);
 	const { server, root, at } = published();
-	const { job, launch } = await prepareJob(root, { kind: "issue", ref: "42" }, { selection, ...options });
-	const argv = process.argv;
-	process.argv = [...argv, ...launch.argv];
-	t.after(() => (process.argv = argv));
+	const { job, launch } = await prepareJob(root, request, { selection, ...options });
 	const s = open(launch.cwd, launch);
 	await s.started;
 	assert.equal(s.prompts.length, 1, s.notices.join("; "));
@@ -463,10 +460,23 @@ for (const [option, request] of [
 		assert.equal(s.pi.getThinkingLevel(), "medium");
 		assert.equal(s.prompts.length, 2, s.notices.join("; "));
 		assert.match(s.prompts[1], request);
-		assert.ok((await s.handlers.tool_call({ toolName: "bash" })).block, "the session stays isolated");
 		assert.equal(github.requests.length, requests, "nothing goes to the tracker");
 	});
 }
+
+test("the findings of a pull request are fixed in its worktree, and the result can be reviewed there", withGitHub, async (t) => {
+	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+	s.choices.push(offered("fix findings"));
+	await s.end();
+	assert.deepEqual(s.visits, [true]);
+	assert.match(s.prompts[1], /^Implement the findings/);
+	for (const fact of [s.job.checkout.root, s.job.checkout.branch, "#7", "acme:topic"]) {
+		assert.ok(s.prompts[1].includes(fact), fact);
+	}
+	writeFileSync(join(s.ctx.cwd, "topic.txt"), "fixed");
+	await s.run("uncommitted");
+	assert.equal(s.prompts.length, 3, s.notices.join("; "));
+});
 
 test("a cancelled return queues no draft", withGitHub, async (t) => {
 	const s = await investigation(t);

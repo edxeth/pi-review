@@ -205,8 +205,6 @@ test("without its earlier report a follow-up cannot be launched or retried, but 
 	// Reopening skips no other check. A resumed session accepts "checkout-changed", so that must not hide an altered report.
 	write(job.checkout.root, { "topic.txt": "edited" });
 	await rejectsWith(verifyJob(job, { resume: true }), "checkout-changed");
-	mkdirSync(path.join(job.launchDir, ".pi"));
-	await rejectsWith(verifyJob(job, { resume: true }), "unsafe-location");
 	writeFileSync(resultOf(first), report.replace("PRIVATE", "ALTERED"), { mode: 0o600 });
 	await rejectsWith(verifyJob(job, { resume: true }), "follow-up-unreliable");
 });
