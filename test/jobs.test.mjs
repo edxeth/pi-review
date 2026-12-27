@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -162,6 +163,26 @@ test("a batch of different targets can be prepared at the same time", async (t) 
 		jobs.map(({ job }) => git(job.checkout.root, "rev-parse", "HEAD")),
 		commits,
 	);
+});
+
+test("a job can be checked while Git is still creating the worktree of another one", async (t) => {
+	const { repo, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, options);
+	// Git creates this file empty and fills it a moment later. Until then `git worktree list` fails.
+	const unfinished = join(repo, ".git", "worktrees", "unfinished");
+	await mkdir(unfinished);
+	await writeFile(join(unfinished, "gitdir"), join(repo, "elsewhere", ".git") + "\n");
+	await writeFile(join(unfinished, "commondir"), "");
+	assert.throws(() => execFileSync("git", ["worktree", "list"], { cwd: repo, stdio: "ignore" }));
+	await verifyJob(job);
+});
+
+test("a copy of a prepared worktree is not taken for the registered one", async (t) => {
+	const { base, repo, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, options);
+	const root = join(base, "copy");
+	await cp(job.checkout.root, root, { recursive: true });
+	await rejectsWith(verifyJob({ ...job, checkout: { ...job.checkout, root } }), "checkout-missing");
 });
 
 test("only one of several launchers may start a job, and only one Pi process may accept it", async (t) => {

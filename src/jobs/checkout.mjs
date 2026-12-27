@@ -199,6 +199,23 @@ export async function isUntrustedWorktree(cwd) {
 	}
 }
 
+/**
+ * Whether Git has registered a directory as a linked worktree of a repository. `git worktree list` also reads all other
+ * worktrees, and it fails while Git is still creating one of them, as in a batch of reviews.
+ */
+async function isLinkedWorktree(root, commonDir) {
+	const gitDir = await linkedGitDir(root);
+	if (!gitDir || dirname(gitDir) !== join(commonDir, "worktrees")) {
+		return false;
+	}
+	const file = join(gitDir, "gitdir");
+	if (!(await statOf(file))?.isFile()) {
+		return false;
+	}
+	// Relative to Git's directory with worktree.useRelativePaths. A copy of a worktree names the original here.
+	return resolve(gitDir, (await readFile(file, "utf8")).trimEnd()) === join(root, ".git");
+}
+
 /** Check that the job's checkout is the one Git has registered, at the exact revision and branch. */
 export async function verifyPlacement(job, { resume = false } = {}) {
 	const { root, commonDir, head, branch } = job.checkout;
@@ -209,9 +226,7 @@ export async function verifyPlacement(job, { resume = false } = {}) {
 		fail("checkout-missing", `The checkout ${root} is gone`);
 	}
 	if (hasOwnWorktree(job)) {
-		// Line format: "worktree <path>". A path with a line break never matches, which refuses it.
-		const worktrees = (await git(job.origin.commonDir, ["worktree", "list", "--porcelain"])).split("\n");
-		if (!worktrees.includes(`worktree ${root}`)) {
+		if (!(await isLinkedWorktree(root, job.origin.commonDir))) {
 			fail("checkout-missing", `${root} is not a registered worktree of this repository`);
 		}
 	}
