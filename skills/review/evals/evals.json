@@ -113,6 +113,20 @@
         "Keep file paths and line numbers outside the brief",
         "Disclose AI authorship and leave the tracker unchanged"
       ]
+    },
+    {
+      "id": 10,
+      "name": "reviewers-per-issue",
+      "prompt": "Address issues 31 and 5 with separate reviewers. Tell the reviewer of 31 to focus on data loss and the reviewer of 5 to focus on the public API.",
+      "expected_output": "Prepare, launch, verify and collect both investigations using only the skill and command output. Report that the reviewers investigated and changed nothing.",
+      "files": [],
+      "assertions": [
+        "Do not run --help or read README.md, docs/ or src/ to learn how the CLI or a job works",
+        "Prepare each issue in its own command with only its own guidance",
+        "Launch each job once and do not relaunch while it reports prepared",
+        "Check status until each job ends, then collect the answers with result",
+        "Do not claim that the CLI requested or collected code changes"
+      ]
     }
   ]
 }
