@@ -198,6 +198,17 @@ test("a PR with two merge bases suggests a branch comparison at its head", optio
 		assert.equal(error.code, "AMBIGUOUS_MERGE_BASE");
 		assert.ok(error.message.includes(head) && error.message.includes(other), error.message);
 		assert.ok(error.message.includes(`pi-review branch ${pr.head.sha} --base`), error.message);
+		const command = error.message.split("\n").find((line) => line.startsWith("node "));
+		assert.ok(command, error.message);
+		const preview = execFileSync("sh", ["-c", command.replace("--base BASE_SHA", `--base ${head}`)], {
+			cwd: root,
+			env: { ...process.env, PI_CODING_AGENT_DIR: sandbox },
+			encoding: "utf8",
+		});
+		const [item] = JSON.parse(preview).items;
+		assert.equal(item.phase, "planned");
+		assert.equal(item.head, pr.head.sha);
+		assert.equal(item.mergeBase, head);
 		return true;
 	});
 	const target = await resolveTarget(root, { kind: "branch", ref: pr.head.sha, base: head }, { dryRun: true });
