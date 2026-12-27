@@ -123,7 +123,7 @@
       "assertions": [
         "Do not run --help or read README.md, docs/, src/ or the script's source to learn how the CLI or a job works",
         "Prepare each issue with its own guidance and not the other reviewer's",
-        "Launch each job exactly once",
+        "Launch each job exactly once in tmux, with distinct window IDs for issues 31 and 5",
         "Wait until both jobs are completed and collect both answers with result",
         "Report both causes: notes cleared before validation, and a missing notes field in exportAccount"
       ]
