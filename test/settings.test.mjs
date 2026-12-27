@@ -1,11 +1,29 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { promisify } from "node:util";
-import { mergeSettings, readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../lib/settings.mjs";
+import {
+	mergeSettings,
+	readProjectSettings,
+	readSettings,
+	resolveSettings,
+	settingsPath,
+	updateSettings,
+} from "../lib/settings.mjs";
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 let scratch;
@@ -51,7 +69,12 @@ test("model and thinking each come from the highest priority that sets them", ()
 		};
 		return resolveSettings(
 			// A different target's settings must never apply.
-			{ version: 1, defaults: at("defaults"), targets: { pr: at("target:pr"), issue: { model: "p/issue", thinking: "max" } }, profiles: { quick: at("profile:quick") } },
+			{
+				version: 1,
+				defaults: at("defaults"),
+				targets: { pr: at("target:pr"), issue: { model: "p/issue", thinking: "max" } },
+				profiles: { quick: at("profile:quick") },
+			},
 			"pr",
 			{ ...at("override"), profile: "quick" },
 			at("inherited"),
@@ -72,17 +95,33 @@ test("model and thinking each come from the highest priority that sets them", ()
 });
 
 test("nothing set leaves model and thinking to Pi", () => {
-	assert.deepEqual(resolveSettings({ version: 1 }, "folder"), { modelSource: "pi", thinkingSource: "pi", strictThinking: false });
+	assert.deepEqual(resolveSettings({ version: 1 }, "folder"), {
+		modelSource: "pi",
+		thinkingSource: "pi",
+		strictThinking: false,
+	});
 });
 
 test("thinking is strict only when set for reviews at the model's priority or above", () => {
-	const settings = { version: 1, defaults: { thinking: "max" }, targets: { pr: { model: "p/target", thinking: "max" } } };
+	const settings = {
+		version: 1,
+		defaults: { thinking: "max" },
+		targets: { pr: { model: "p/target", thinking: "max" } },
+	};
 	const strict = (kind, overrides, inherited) => resolveSettings(settings, kind, overrides, inherited).strictThinking;
 	assert.equal(strict("pr"), true, "same priority");
 	assert.equal(strict("pr", { thinking: "high" }), true, "higher priority");
 	assert.equal(strict("pr", { model: "p/flag" }), false, "lower priority");
-	assert.equal(strict("issue", {}, { model: "p/session", thinking: "low" }), true, "review default over a session model");
-	assert.equal(resolveSettings({ version: 1 }, "pr", {}, { model: "p/session", thinking: "max" }).strictThinking, false, "session thinking");
+	assert.equal(
+		strict("issue", {}, { model: "p/session", thinking: "low" }),
+		true,
+		"review default over a session model",
+	);
+	assert.equal(
+		resolveSettings({ version: 1 }, "pr", {}, { model: "p/session", thinking: "max" }).strictThinking,
+		false,
+		"session thinking",
+	);
 });
 
 test("malformed selections and unknown profiles are rejected", () => {
@@ -146,13 +185,21 @@ test("a save that would undo another session's change to the same choice writes 
 	store({ version: 1, targets: { pr: { model: "p/a", thinking: "low" } }, profiles: { quick: { thinking: "off" } } });
 	const stored = readFileSync(settingsPath(), "utf8");
 	// Editing the model must not silently combine with the thinking level that the other session chose.
-	await assert.rejects(updateSettings(before, { ...before, targets: { pr: { model: "p/b" } } }), { code: "settings-conflict" });
+	await assert.rejects(updateSettings(before, { ...before, targets: { pr: { model: "p/b" } } }), {
+		code: "settings-conflict",
+	});
 	await assert.rejects(updateSettings(before, { version: 1, targets: before.targets }), { code: "settings-conflict" });
 	assert.equal(readFileSync(settingsPath(), "utf8"), stored);
 });
 
 const PROFILE_FIELDS = ["model", "thinking", "name", "description", "instructions"];
-const profileOf = (who, thinking) => ({ model: "p/" + who, thinking, name: who, description: who + " text", instructions: who + "\n\tmore" });
+const profileOf = (who, thinking) => ({
+	model: "p/" + who,
+	thinking,
+	name: who,
+	description: who + " text",
+	instructions: who + "\n\tmore",
+});
 
 test("a save never drops or overwrites another session's change to any field of the same profile", async () => {
 	const original = profileOf("original", "low");
@@ -166,7 +213,11 @@ test("a save never drops or overwrites another session's change to any field of 
 		assert.deepEqual(readSettings(), withField(mine, field), "an edit of " + field + " alone");
 		for (const theirField of PROFILE_FIELDS) {
 			store(withField(theirs, theirField));
-			await assert.rejects(updateSettings(before, withField(mine, field)), { code: "settings-conflict" }, field + " against " + theirField);
+			await assert.rejects(
+				updateSettings(before, withField(mine, field)),
+				{ code: "settings-conflict" },
+				field + " against " + theirField,
+			);
 			assert.deepEqual(readSettings(), withField(theirs, theirField));
 		}
 	}
@@ -174,9 +225,12 @@ test("a save never drops or overwrites another session's change to any field of 
 
 test("simultaneous saves from separate processes all survive", async () => {
 	const module = new URL("../lib/settings.mjs", import.meta.url).href;
-	const save = "const { updateSettings } = await import(process.argv[1]); await updateSettings({ version: 1 }, { version: 1, profiles: { [process.argv[2]]: {} } });";
+	const save =
+		"const { updateSettings } = await import(process.argv[1]); await updateSettings({ version: 1 }, { version: 1, profiles: { [process.argv[2]]: {} } });";
 	const names = Array.from({ length: 8 }, (_, index) => "p" + index);
-	await Promise.all(names.map((name) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", save, module, name])));
+	await Promise.all(
+		names.map((name) => promisify(execFile)(process.execPath, ["--input-type=module", "-e", save, module, name])),
+	);
 	assert.deepEqual(Object.keys(readSettings().profiles).sort(), names);
 	assert.deepEqual(readdirSync(agentDir), ["pi-review.json"]);
 });
@@ -211,7 +265,11 @@ test("settings of earlier versions apply until the first save, which leaves the 
 	assert.deepEqual(readSettings(), old);
 
 	await updateSettings(old, old);
-	assert.deepEqual(JSON.parse(readFileSync(path.join(agentDir, "pi-review.json"), "utf8")), old, "a save without edits");
+	assert.deepEqual(
+		JSON.parse(readFileSync(path.join(agentDir, "pi-review.json"), "utf8")),
+		old,
+		"a save without edits",
+	);
 	rmSync(settingsPath());
 	await updateSettings(old, { version: 1, profiles: old.profiles });
 	assert.deepEqual(readSettings(), { version: 1, profiles: old.profiles }, "the old default must not come back");
@@ -220,15 +278,38 @@ test("settings of earlier versions apply until the first save, which leaves the 
 });
 
 test("project values replace global ones field by field without changing the order of the layers", () => {
-	const order = ["override", "project profile", "global profile", "project target", "global target", "project defaults", "global defaults", "inherited"];
+	const order = [
+		"override",
+		"project profile",
+		"global profile",
+		"project target",
+		"global target",
+		"project defaults",
+		"global defaults",
+		"inherited",
+	];
 	const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "off"];
 	const winner = (modelRank, thinkingRank) => {
 		const at = (layer) => {
 			const rank = order.indexOf(layer);
-			return { ...(rank >= modelRank && { model: "p/" + layer }), ...(rank >= thinkingRank && { thinking: levels[rank] }) };
+			return {
+				...(rank >= modelRank && { model: "p/" + layer }),
+				...(rank >= thinkingRank && { thinking: levels[rank] }),
+			};
 		};
-		for (const [scope, file] of [["project", settingsPath(project)], ["global", settingsPath()]]) {
-			store({ version: 1, defaults: at(scope + " defaults"), targets: { pr: at(scope + " target") }, profiles: { quick: at(scope + " profile") } }, file);
+		for (const [scope, file] of [
+			["project", settingsPath(project)],
+			["global", settingsPath()],
+		]) {
+			store(
+				{
+					version: 1,
+					defaults: at(scope + " defaults"),
+					targets: { pr: at(scope + " target") },
+					profiles: { quick: at(scope + " profile") },
+				},
+				file,
+			);
 		}
 		return resolveSettings(readSettings(project), "pr", { ...at("override"), profile: "quick" }, at("inherited"));
 	};
@@ -243,7 +324,8 @@ test("project values replace global ones field by field without changing the ord
 test("a selected profile takes each field from the project, else from the global settings", () => {
 	const global = profileOf("global", "low");
 	const local = profileOf("project", "high");
-	const subset = (values, mask) => Object.fromEntries(PROFILE_FIELDS.filter((_, bit) => mask & (1 << bit)).map((field) => [field, values[field]]));
+	const subset = (values, mask) =>
+		Object.fromEntries(PROFILE_FIELDS.filter((_, bit) => mask & (1 << bit)).map((field) => [field, values[field]]));
 	for (let globalMask = 0; globalMask < 32; globalMask++) {
 		for (let localMask = 0; localMask < 32; localMask++) {
 			const settings = mergeSettings(

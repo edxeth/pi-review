@@ -73,7 +73,10 @@ export async function fakeDocker(t, control = {}) {
 	await new Promise((resolve) => server.listen(socket, () => resolve(undefined)));
 	t.after(() => server.close());
 	const set = (value) =>
-		writeFileSync(path.join(home, "control.json"), JSON.stringify({ images: [{ id: imageId, name: "fixture:1" }], ...value }));
+		writeFileSync(
+			path.join(home, "control.json"),
+			JSON.stringify({ images: [{ id: imageId, name: "fixture:1" }], ...value }),
+		);
 	set(control);
 	const log = path.join(home, "calls.jsonl");
 	return {
@@ -81,7 +84,10 @@ export async function fakeDocker(t, control = {}) {
 		set,
 		calls: () =>
 			existsSync(log)
-				? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+				? readFileSync(log, "utf8")
+						.trim()
+						.split("\n")
+						.map((line) => JSON.parse(line))
 				: [],
 		containers: () => readdirSync(path.join(home, "containers")),
 	};

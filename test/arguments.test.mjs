@@ -28,12 +28,14 @@ test("mode flags reject every other target and every combination", () => {
 	const scopes = ["--follow-up", "--since abc1234", "--full"];
 	const targets = ["", "uncommitted", "branch main", "commit abc1234", "folder .", "issue 4", "pr 7"];
 	for (const target of targets) {
-		if (target !== "pr 7") for (const flag of scopes) assert.throws(() => parseReview(target + " " + flag), /PRs only/, target + flag);
+		if (target !== "pr 7")
+			for (const flag of scopes) assert.throws(() => parseReview(target + " " + flag), /PRs only/, target + flag);
 		if (target !== "issue 4") assert.throws(() => parseReview(target + " --reproduce"), /issues only/, target);
 	}
 	for (const first of scopes)
 		for (const second of scopes)
-			if (first !== second) assert.throws(() => parseReview("pr 7 " + first + " " + second), /Choose one/, first + second);
+			if (first !== second)
+				assert.throws(() => parseReview("pr 7 " + first + " " + second), /Choose one/, first + second);
 });
 test("direct commands reject ambiguous actions and incomplete values", () => {
 	for (const command of [

@@ -20,13 +20,7 @@ import {
 } from "./lib/jobs.mjs";
 import { listCheckpoints } from "./lib/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings, type Selection } from "./lib/settings.mjs";
-import {
-	applySelection,
-	chooseProfile,
-	configureSettings,
-	currentSelection,
-	restoreSelection,
-} from "./settings-ui.ts";
+import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "./settings-ui.ts";
 import { managedReview, launchCommand } from "./managed.ts";
 
 const REVIEW_STATE_TYPE = "review-session";

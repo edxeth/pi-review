@@ -82,8 +82,7 @@ export function registerSource(pi: ExtensionAPI, job: Job, onRead?: () => void) 
 			const end = offset + 16000;
 			const page = raw.slice(offset, end);
 			// For a commit without changes, the diff still has a header. git() returns "(no matches)" for an empty search.
-			const found =
-				action === "diff" ? /^(diff|Submodule) /m.test(raw) : action !== "search" || raw !== "(no matches)";
+			const found = action === "diff" ? /^(diff|Submodule) /m.test(raw) : action !== "search" || raw !== "(no matches)";
 			if (page && found) onRead?.();
 			const text = page + (raw.length > end ? "\n[more at offset " + end + "]" : "");
 			return { content: [{ type: "text", text: text || "(empty)" }], details: { action } };

@@ -20,7 +20,7 @@ Object.assign(process.env, {
 });
 writeFileSync(
 	path.join(sandbox, "gitconfig"),
-	"[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n",
+	'[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n[protocol "file"]\n\tallow = always\n',
 );
 
 let counter = 0;
@@ -28,7 +28,8 @@ let counter = 0;
 export const newPath = (label) => path.join(sandbox, `${label} é ${counter++}`);
 
 /** Run plain Git, independent of the code under test. */
-export const sh = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
+export const sh = (cwd, ...args) =>
+	execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trimEnd();
 
 /** Write files below a directory. */
 export function write(root, files) {

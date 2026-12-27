@@ -51,7 +51,20 @@ function invalid(message) {
 }
 
 function options() {
-	const strings = ["cwd", "repo", "worktree-root", "model", "thinking", "profile", "instructions", "extra", "since", "base", "limit", "offset"];
+	const strings = [
+		"cwd",
+		"repo",
+		"worktree-root",
+		"model",
+		"thinking",
+		"profile",
+		"instructions",
+		"extra",
+		"since",
+		"base",
+		"limit",
+		"offset",
+	];
 	const switches = [
 		"follow-up",
 		"full",
@@ -129,7 +142,12 @@ function options() {
 	checkScope(kind, refs, values);
 	if (values.retry && values["second-opinion"]) invalid("Choose either --retry or --second-opinion.");
 	if (values["dry-run"] && kind === "resume") invalid("Use status to inspect a job.");
-	if (values.json && !values.prepare && !values["dry-run"] && !["settings", "list", "history", "status", "result"].includes(kind))
+	if (
+		values.json &&
+		!values.prepare &&
+		!values["dry-run"] &&
+		!["settings", "list", "history", "status", "result"].includes(kind)
+	)
 		invalid("Use --prepare with --json to keep Pi interactive.");
 	return { kind, refs, cwd, settings, values };
 }

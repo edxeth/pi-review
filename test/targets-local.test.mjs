@@ -1,10 +1,27 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	unlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { run } from "../lib/target-process.mjs";
 import {
-	assertSafeCheckout, checkFreshness, git, identify, isClean, listTargets, resolveTarget, snapshot,
+	assertSafeCheckout,
+	checkFreshness,
+	git,
+	identify,
+	isClean,
+	listTargets,
+	resolveTarget,
+	snapshot,
 } from "../lib/targets.mjs";
 import { commit, newPath, newRepo, sandbox, sh, tripwire, write } from "./support/target-repos.mjs";
 
@@ -21,7 +38,10 @@ test("identify finds the checkout from a nested directory of a linked worktree",
 	mkdirSync(path.join(linked, "deep/er"), { recursive: true });
 	const head = sh(root, "rev-parse", "HEAD");
 	assert.deepEqual(await identify(path.join(linked, "deep/er")), {
-		root: linked, commonDir: path.join(root, ".git"), head, branch: "topic",
+		root: linked,
+		commonDir: path.join(root, ".git"),
+		head,
+		branch: "topic",
 	});
 	sh(linked, "checkout", "-q", "--detach");
 	assert.equal((await identify(linked)).branch, null);
@@ -51,7 +71,10 @@ test("a branch is compared from its merge base with the named base, and base dri
 	const target = await resolveTarget(root, { kind: "branch", ref: "topic", base: "main" }, job);
 	assert.deepEqual([target.head, target.base, target.mergeBase], [head, fork, fork]);
 	assert.match(target.notices.join(), /refs\/heads\/main is behind 1/);
-	assert.equal((await resolveTarget(root, { kind: "branch", ref: "topic", base: "origin/main" }, job)).base, remoteOnly);
+	assert.equal(
+		(await resolveTarget(root, { kind: "branch", ref: "topic", base: "origin/main" }, job)).base,
+		remoteOnly,
+	);
 	await assert.rejects(resolveTarget(root, { kind: "branch", base: "origin/main" }, job), code("NO_CHANGES"));
 });
 
@@ -86,7 +109,11 @@ test("a name with two meanings is refused, and a full ref name selects one", asy
 test("revision names that are options, ranges, paths or searches are refused", async () => {
 	const root = newRepo();
 	for (const ref of ["--all", "main..main", "^main", ":/first", "main:file.txt", "", "main\nmain", "missing"]) {
-		await assert.rejects(resolveTarget(root, { kind: "commit", ref }, job), (error) => /^(INVALID_REF|REF_NOT_FOUND)$/.test(error.code), ref);
+		await assert.rejects(
+			resolveTarget(root, { kind: "commit", ref }, job),
+			(error) => /^(INVALID_REF|REF_NOT_FOUND)$/.test(error.code),
+			ref,
+		);
 	}
 });
 
@@ -95,7 +122,10 @@ test("an upstream expression is pinned to the ref that it names", async () => {
 	const root = newPath("clone");
 	sh(sandbox, "clone", "-q", upstream, root);
 	commit(root, { "a.txt": "a" });
-	assert.equal((await resolveTarget(root, { kind: "branch", base: "@{upstream}" }, job)).baseRef, "refs/remotes/origin/main");
+	assert.equal(
+		(await resolveTarget(root, { kind: "branch", base: "@{upstream}" }, job)).baseRef,
+		"refs/remotes/origin/main",
+	);
 });
 
 test("a commit is compared with its first parent, and a root commit with the empty tree", async () => {
@@ -145,7 +175,7 @@ test("the snapshot changes with every kind of local drift, returns with the old 
 	write(root, { "hidden.txt": "h", ".gitignore": "ignored\n" });
 	commit(root, {}, "setup");
 	sh(root, "update-index", "--assume-unchanged", "hidden.txt");
-	write(root, { "untracked.txt": "u", "ignored": "i" });
+	write(root, { "untracked.txt": "u", ignored: "i" });
 	mkdirSync(path.join(root, "nested"));
 	sh(path.join(root, "nested"), "init", "-q");
 	commit(path.join(root, "nested"), { "n.txt": "n" });
@@ -160,8 +190,14 @@ test("the snapshot changes with every kind of local drift, returns with the old 
 		"file marked assume-unchanged": edit("hidden.txt", "h", "i"),
 		"file in a submodule": edit("sub/file.txt", "one\n", "two\n"),
 		"file in a nested repository": edit("nested/n.txt", "n", "o"),
-		"executable bit": [() => chmodSync(path.join(root, "file.txt"), 0o755), () => chmodSync(path.join(root, "file.txt"), 0o644)],
-		"intent to add": [() => sh(root, "add", "-N", "untracked.txt"), () => sh(root, "rm", "-q", "--cached", "untracked.txt")],
+		"executable bit": [
+			() => chmodSync(path.join(root, "file.txt"), 0o755),
+			() => chmodSync(path.join(root, "file.txt"), 0o644),
+		],
+		"intent to add": [
+			() => sh(root, "add", "-N", "untracked.txt"),
+			() => sh(root, "rm", "-q", "--cached", "untracked.txt"),
+		],
 		"staged file": [() => sh(root, "add", "untracked.txt"), () => sh(root, "rm", "-q", "--cached", "untracked.txt")],
 		branch: [() => sh(root, "checkout", "-q", "-b", "elsewhere"), () => sh(root, "checkout", "-q", "main")],
 	};
@@ -233,21 +269,34 @@ test("folder paths start at the working directory and must stay in the checkout"
 	write(root, { "src/lib/a.js": "a", "docs/b.md": "b", ".gitignore": "secret\n", secret: "s" });
 	symlinkSync(sandbox, path.join(root, "escape"));
 	const cwd = path.join(root, "src");
-	const target = await resolveTarget(cwd, { kind: "folder", paths: ["lib", "../docs/", path.join(root, "src/lib"), "..", "../secret"] }, job);
+	const target = await resolveTarget(
+		cwd,
+		{ kind: "folder", paths: ["lib", "../docs/", path.join(root, "src/lib"), "..", "../secret"] },
+		job,
+	);
 	assert.deepEqual(target.paths, ["src/lib", "docs", ".", "secret"]);
 	assert.match(target.notices.join(), /ignores secret/);
 	for (const [input, expected] of [
-		["../..", "PATH_OUTSIDE_REPOSITORY"], ["../escape", "PATH_OUTSIDE_REPOSITORY"], ["../escape/gitconfig", "PATH_OUTSIDE_REPOSITORY"],
-		["../.git/config", "INVALID_PATH"], ["missing", "PATH_NOT_FOUND"],
-	]) await assert.rejects(resolveTarget(cwd, { kind: "folder", paths: [input] }, job), code(expected), input);
+		["../..", "PATH_OUTSIDE_REPOSITORY"],
+		["../escape", "PATH_OUTSIDE_REPOSITORY"],
+		["../escape/gitconfig", "PATH_OUTSIDE_REPOSITORY"],
+		["../.git/config", "INVALID_PATH"],
+		["missing", "PATH_NOT_FOUND"],
+	])
+		await assert.rejects(resolveTarget(cwd, { kind: "folder", paths: [input] }, job), code(expected), input);
 });
 
 test("a request field that would be ignored is refused", async () => {
 	const root = newRepo();
 	for (const request of [
-		{ kind: "commit", ref: "HEAD", base: "main" }, { kind: "pr", ref: "1", base: "main" }, { kind: "branch", ref: "main" },
-		{ kind: "uncommitted", paths: ["src"] }, { kind: "folder", paths: [] }, { kind: "branch", base: "main", repo: "a/b" },
-	]) await assert.rejects(resolveTarget(root, request, job), code("INVALID_REQUEST"), JSON.stringify(request));
+		{ kind: "commit", ref: "HEAD", base: "main" },
+		{ kind: "pr", ref: "1", base: "main" },
+		{ kind: "branch", ref: "main" },
+		{ kind: "uncommitted", paths: ["src"] },
+		{ kind: "folder", paths: [] },
+		{ kind: "branch", base: "main", repo: "a/b" },
+	])
+		await assert.rejects(resolveTarget(root, request, job), code("INVALID_REQUEST"), JSON.stringify(request));
 	await assert.rejects(resolveTarget(root, { kind: "toString" }, job), code("INVALID_KIND"));
 	await assert.rejects(resolveTarget(root, { kind: "commit", ref: "HEAD" }, { jobId: "../x" }), code("INVALID_JOB_ID"));
 });
@@ -261,9 +310,17 @@ test("branches and commits are listed with references that resolve", async () =>
 	sh(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 	const branches = await listTargets(root, "branch");
 	assert.deepEqual(branches.map(({ ref, head }) => [ref, head]).sort(), [
-		["refs/heads/main", second], ["refs/heads/topic", first], ["refs/remotes/origin/main", first],
+		["refs/heads/main", second],
+		["refs/heads/topic", first],
+		["refs/remotes/origin/main", first],
 	]);
-	assert.deepEqual((await listTargets(root, "commit")).map(({ ref, title }) => [ref, title]), [[second, "second"], [first, "first"]]);
+	assert.deepEqual(
+		(await listTargets(root, "commit")).map(({ ref, title }) => [ref, title]),
+		[
+			[second, "second"],
+			[first, "first"],
+		],
+	);
 	assert.equal((await listTargets(root, "commit", { limit: 1 })).length, 1);
 });
 
@@ -348,7 +405,10 @@ test("a program that hangs is stopped with its children", async () => {
 	// Reap sleep before the shell exits. Otherwise an orphan can remain a zombie
 	// until the runner's init process reaps it, and kill(pid, 0) still succeeds.
 	const script = `trap 'wait "$child"; exit' TERM; sleep 60 & child=$!; echo "$child" > "$1"; wait "$child"`;
-	await assert.rejects(run("sh", ["-c", script, "fixture", pidFile], { cwd: sandbox, env: process.env, timeoutMs: 500 }), code("TIMEOUT"));
+	await assert.rejects(
+		run("sh", ["-c", script, "fixture", pidFile], { cwd: sandbox, env: process.env, timeoutMs: 500 }),
+		code("TIMEOUT"),
+	);
 	const pid = Number(readFileSync(pidFile, "utf8"));
 	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });

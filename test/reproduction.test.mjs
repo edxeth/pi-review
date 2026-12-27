@@ -41,7 +41,11 @@ async function issueJob(files = { "code.txt": "pinned" }) {
 }
 
 /** A terminal user who picks the first image and presses the given keys at each consent dialog. */
-function session(job, docker, { keys = [], pick = (options) => options[0], mode = "tui", rows = 50, columns = 100 } = {}) {
+function session(
+	job,
+	docker,
+	{ keys = [], pick = (options) => options[0], mode = "tui", rows = 50, columns = 100 } = {},
+) {
 	const runs = [];
 	const notices = [];
 	const frames = [];
@@ -118,7 +122,11 @@ test("an approved command runs on the exact committed files, without host data i
 	const seen = JSON.parse(result.output.slice(2));
 	assert.deepEqual(
 		seen.filter(([, content]) => content !== "dir").sort(),
-		[...Object.entries(files).map(([name, content]) => [name, content, name.endsWith(".sh")]), ["file.txt", "one\n", false], ["link", "/etc/passwd", true]].sort(),
+		[
+			...Object.entries(files).map(([name, content]) => [name, content, name.endsWith(".sh")]),
+			["file.txt", "one\n", false],
+			["link", "/etc/passwd", true],
+		].sort(),
 	);
 	assert.equal(existsSync(join(sandbox, "filter-ran")), false);
 	assert.deepEqual(docker.containers(), []);
@@ -126,7 +134,16 @@ test("an approved command runs on the exact committed files, without host data i
 	const calls = docker.calls();
 	const { args } = calls.find(({ args }) => args[0] === "create");
 	const options = args.slice(0, args.indexOf(imageId)).join(" ");
-	for (const expected of ["--pull never", "--network none", "--read-only", "--user 65534:65534", "--cap-drop ALL", "no-new-privileges", "--memory ", "--pids-limit "]) {
+	for (const expected of [
+		"--pull never",
+		"--network none",
+		"--read-only",
+		"--user 65534:65534",
+		"--cap-drop ALL",
+		"no-new-privileges",
+		"--memory ",
+		"--pids-limit ",
+	]) {
 		assert.ok(options.includes(expected), expected);
 	}
 	assert.doesNotMatch(options, /--privileged|--volume|type=bind|--device/);
@@ -171,8 +188,14 @@ for (const [name, options, outcome] of [
 		const docker = await fakeDocker(t);
 		const s = session(job, docker, options);
 		await s.propose(["true"]).catch((error) => assert.match(error.message, /user at the terminal/));
-		assert.deepEqual(s.runs.map((run) => run.outcome), [outcome]);
-		assert.equal(docker.calls().some(({ args }) => args[0] === "create"), false);
+		assert.deepEqual(
+			s.runs.map((run) => run.outcome),
+			[outcome],
+		);
+		assert.equal(
+			docker.calls().some(({ args }) => args[0] === "create"),
+			false,
+		);
 	});
 }
 
@@ -182,7 +205,7 @@ test("the consent dialog shows every argument completely and unambiguously at an
 	const argv = [
 		"node",
 		"",
-		"   5  \"rm\"",
+		'   5  "rm"',
 		"a\\u{e9} é \u3164 \u00a0 😀",
 		" ".repeat(150) + "hidden tail",
 		"x".repeat(300) + "Image     other:1",
@@ -196,14 +219,24 @@ test("the consent dialog shows every argument completely and unambiguously at an
 		const frame = dialog.render(columns);
 		assert.ok(frame.every((line) => line.length <= columns));
 		const lines = frame.slice(frame.findIndex((line) => line.startsWith("Command")) + 1, -4);
-		assert.ok(lines.every((line) => /^[\x20-\x7e]*$/.test(line)), "look-alike and blank characters are escaped");
+		assert.ok(
+			lines.every((line) => /^[\x20-\x7e]*$/.test(line)),
+			"look-alike and blank characters are escaped",
+		);
 		const shown = [];
 		for (const line of lines) {
 			if (/^ {2,3}\d+ {2}/.test(line)) shown.push(line.slice(6));
 			else if (line.startsWith("    | ")) shown.push(shown.pop() + line.slice(6));
 		}
 		const decoded = shown.map((text) =>
-			JSON.parse(text.trimEnd().replace(/(\\\\)|\\u\{([0-9a-f]+)\}/g, (_all, slash, hex) => slash ?? String.fromCodePoint(parseInt(hex, 16)))),
+			JSON.parse(
+				text
+					.trimEnd()
+					.replace(
+						/(\\\\)|\\u\{([0-9a-f]+)\}/g,
+						(_all, slash, hex) => slash ?? String.fromCodePoint(parseInt(hex, 16)),
+					),
+			),
 		);
 		assert.deepEqual(decoded, argv, "width " + columns);
 		assert.ok(frame.some((line) => line.includes(job.target.head.slice(0, 20))));
@@ -221,9 +254,24 @@ test("a command that cannot be shown exactly is refused before the user is asked
 	const docker = await fakeDocker(t);
 	const s = session(job, docker, { keys: RUN });
 	await assert.rejects(s.propose(["echo", "a\rb"]), { code: "INVALID_COMMAND" });
-	assert.deepEqual(s.runs.map(({ outcome, code }) => [outcome, code]), [["failed", "INVALID_COMMAND"]]);
+	assert.deepEqual(
+		s.runs.map(({ outcome, code }) => [outcome, code]),
+		[["failed", "INVALID_COMMAND"]],
+	);
 	assert.equal(s.frames.length, 0);
-	for (const argv of [[], [""], ["-c", "x"], ["a", 1], ["a\nb"], ["a", "\u202e"], ["a", "\u200b"], ["a", "\0"], ["a", "\ud800"], Array(65).fill("a"), ["a".repeat(4001)]]) {
+	for (const argv of [
+		[],
+		[""],
+		["-c", "x"],
+		["a", 1],
+		["a\nb"],
+		["a", "\u202e"],
+		["a", "\u200b"],
+		["a", "\0"],
+		["a", "\ud800"],
+		Array(65).fill("a"),
+		["a".repeat(4001)],
+	]) {
 		assert.throws(() => parseCommand(argv), { code: "INVALID_COMMAND" }, JSON.stringify(argv).slice(0, 40));
 	}
 });
@@ -268,8 +316,14 @@ test("cancelling during the consent dialog runs nothing and is recorded", async 
 	await until(() => s.frames.length === 1);
 	abort.abort();
 	await rejected;
-	assert.deepEqual(s.runs.map((run) => run.outcome), ["cancelled"]);
-	assert.equal(docker.calls().some(({ args }) => args[0] === "create"), false);
+	assert.deepEqual(
+		s.runs.map((run) => run.outcome),
+		["cancelled"],
+	);
+	assert.equal(
+		docker.calls().some(({ args }) => args[0] === "create"),
+		false,
+	);
 });
 
 for (const [name, control, code] of [
@@ -282,7 +336,10 @@ for (const [name, control, code] of [
 		const docker = await fakeDocker(t, control);
 		const s = session(job, docker, { keys: RUN });
 		await assert.rejects(s.propose(["true"]), { code });
-		assert.deepEqual(s.runs.map((run) => [run.outcome, run.code]), [["failed", code]]);
+		assert.deepEqual(
+			s.runs.map((run) => [run.outcome, run.code]),
+			[["failed", code]],
+		);
 		assert.equal(started(docker), control.start === "refused");
 		assert.deepEqual(docker.containers(), []);
 	});
@@ -304,11 +361,23 @@ test("an unconfirmed cleanup is recorded and shown to the user", async (t) => {
 test("the container is removed after Pi is killed during a run", async (t) => {
 	const repo = newRepo("killed");
 	const docker = await fakeDocker(t, { start: "hang" });
-	const options = { root: repo, revision: sh(repo, "rev-parse", "HEAD"), image: imageId, argv: ["true"], limits: { ...limits, orphanMs: 3000 } };
+	const options = {
+		root: repo,
+		revision: sh(repo, "rev-parse", "HEAD"),
+		image: imageId,
+		argv: ["true"],
+		limits: { ...limits, orphanMs: 3000 },
+	};
 	const module = new URL("../lib/reproduce.mjs", import.meta.url).href;
 	const source =
-		"const { runCommand } = await import(" + JSON.stringify(module) + ");" +
-		"await runCommand(" + JSON.stringify(docker.location) + ", { ..." + JSON.stringify(options) + ", signal: new AbortController().signal });";
+		"const { runCommand } = await import(" +
+		JSON.stringify(module) +
+		");" +
+		"await runCommand(" +
+		JSON.stringify(docker.location) +
+		", { ..." +
+		JSON.stringify(options) +
+		", signal: new AbortController().signal });";
 	const host = spawn(process.execPath, ["--input-type=module", "-e", source], {
 		stdio: "ignore",
 		env: { ...process.env, TMPDIR: sandbox },
@@ -329,7 +398,14 @@ test("a tree that writes through its own symlink is refused", async (t) => {
 	writeFileSync(file, Buffer.concat([entry("120000", blob), entry("40000", inner)]));
 	const tree = sh(repo, "hash-object", "-t", "tree", "--literally", "-w", file);
 	const revision = sh(repo, "commit-tree", tree, "-m", "hostile");
-	const run = runCommand(docker.location, { root: repo, revision, image: imageId, argv: ["true"], signal: new AbortController().signal, limits });
+	const run = runCommand(docker.location, {
+		root: repo,
+		revision,
+		image: imageId,
+		argv: ["true"],
+		signal: new AbortController().signal,
+		limits,
+	});
 	await assert.rejects(run, { code: "SOURCE_REFUSED" });
 	assert.deepEqual(docker.calls(), []);
 });

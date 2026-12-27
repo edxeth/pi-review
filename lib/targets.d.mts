@@ -109,13 +109,53 @@ export type TargetListItem = {
 
 /** Stable codes of expected failures. */
 export type TargetErrorCode =
-	| "AMBIGUOUS_MERGE_BASE" | "AMBIGUOUS_REF" | "AMBIGUOUS_REPO" | "BASE_NOT_FOUND" | "FETCH_FAILED" | "GH_NOT_FOUND" | "GH_TOO_OLD"
-	| "GITHUB_AUTH" | "GITHUB_REFUSED" | "GITHUB_UNAVAILABLE" | "GITHUB_UNEXPECTED" | "GIT_FAILED" | "GIT_NOT_FOUND" | "GIT_TOO_OLD"
-	| "INVALID_ARGUMENT" | "INVALID_CWD" | "INVALID_ENVIRONMENT" | "INVALID_JOB_ID" | "INVALID_KIND" | "INVALID_PATH" | "INVALID_REF"
-	| "INVALID_REFERENCE" | "INVALID_REPOSITORY" | "INVALID_REQUEST" | "KILLED" | "KIND_MISMATCH" | "MISSING_HISTORY" | "NOT_A_CHECKOUT"
-	| "NOT_A_REPOSITORY" | "NOT_FOUND" | "NO_CHANGES" | "NO_COMMITS" | "NO_GITHUB_REMOTE" | "NO_MERGE_BASE" | "OUTPUT_TOO_LARGE"
-	| "PATH_NOT_FOUND" | "PATH_OUTSIDE_REPOSITORY" | "REF_NOT_FOUND" | "REMOTE_UNAVAILABLE" | "REPO_MISMATCH" | "REPO_UNVERIFIED"
-	| "REVISION_CHANGED" | "SPAWN_FAILED" | "TIMEOUT" | "UNREADABLE_PATH" | "UNSAFE_CHECKOUT" | "UNTRUSTED_REPOSITORY";
+	| "AMBIGUOUS_MERGE_BASE"
+	| "AMBIGUOUS_REF"
+	| "AMBIGUOUS_REPO"
+	| "BASE_NOT_FOUND"
+	| "FETCH_FAILED"
+	| "GH_NOT_FOUND"
+	| "GH_TOO_OLD"
+	| "GITHUB_AUTH"
+	| "GITHUB_REFUSED"
+	| "GITHUB_UNAVAILABLE"
+	| "GITHUB_UNEXPECTED"
+	| "GIT_FAILED"
+	| "GIT_NOT_FOUND"
+	| "GIT_TOO_OLD"
+	| "INVALID_ARGUMENT"
+	| "INVALID_CWD"
+	| "INVALID_ENVIRONMENT"
+	| "INVALID_JOB_ID"
+	| "INVALID_KIND"
+	| "INVALID_PATH"
+	| "INVALID_REF"
+	| "INVALID_REFERENCE"
+	| "INVALID_REPOSITORY"
+	| "INVALID_REQUEST"
+	| "KILLED"
+	| "KIND_MISMATCH"
+	| "MISSING_HISTORY"
+	| "NOT_A_CHECKOUT"
+	| "NOT_A_REPOSITORY"
+	| "NOT_FOUND"
+	| "NO_CHANGES"
+	| "NO_COMMITS"
+	| "NO_GITHUB_REMOTE"
+	| "NO_MERGE_BASE"
+	| "OUTPUT_TOO_LARGE"
+	| "PATH_NOT_FOUND"
+	| "PATH_OUTSIDE_REPOSITORY"
+	| "REF_NOT_FOUND"
+	| "REMOTE_UNAVAILABLE"
+	| "REPO_MISMATCH"
+	| "REPO_UNVERIFIED"
+	| "REVISION_CHANGED"
+	| "SPAWN_FAILED"
+	| "TIMEOUT"
+	| "UNREADABLE_PATH"
+	| "UNSAFE_CHECKOUT"
+	| "UNTRUSTED_REPOSITORY";
 
 /** An expected failure. The message is safe to show and carries no command output. */
 export class TargetError extends Error {
@@ -135,9 +175,21 @@ export function identify(cwd: string): Promise<Identity>;
  * @param options.jobId - Letters, digits, "-" and "_". Optional for a dry run.
  * @param options.dryRun - Read metadata only. Creates no refs, objects or files.
  */
-export function resolveTarget(cwd: string, request: Request, options: { readonly jobId?: string; readonly dryRun: true }): Promise<DryRunResolved>;
-export function resolveTarget(cwd: string, request: Request, options: { readonly jobId: string; readonly dryRun?: false }): Promise<Resolved>;
-export function resolveTarget(cwd: string, request: Request, options: { readonly jobId: string; readonly dryRun?: boolean }): Promise<Resolved | DryRunResolved>;
+export function resolveTarget(
+	cwd: string,
+	request: Request,
+	options: { readonly jobId?: string; readonly dryRun: true },
+): Promise<DryRunResolved>;
+export function resolveTarget(
+	cwd: string,
+	request: Request,
+	options: { readonly jobId: string; readonly dryRun?: false },
+): Promise<Resolved>;
+export function resolveTarget(
+	cwd: string,
+	request: Request,
+	options: { readonly jobId: string; readonly dryRun?: boolean },
+): Promise<Resolved | DryRunResolved>;
 
 /**
  * Check whether a target still is what its source refers to.

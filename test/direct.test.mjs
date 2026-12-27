@@ -295,7 +295,13 @@ const checkpoints = [
 ];
 for (const [name, request, reviews, answers, expected] of [
 	["a PR without earlier reviews is reviewed in full without a question", { kind: "pr", ref: "7" }, [], [], {}],
-	["a reviewed PR can get a new full review", { kind: "pr", ref: "7" }, checkpoints, [offered("whole PR")], { full: true }],
+	[
+		"a reviewed PR can get a new full review",
+		{ kind: "pr", ref: "7" },
+		checkpoints,
+		[offered("whole PR")],
+		{ full: true },
+	],
 	[
 		"a PR with only partial reviews cannot get a follow-up, but can be reviewed in full",
 		{ kind: "pr", ref: "7" },
@@ -308,7 +314,13 @@ for (const [name, request, reviews, answers, expected] of [
 		],
 		{ full: true },
 	],
-	["a reviewed PR can get a follow-up", { kind: "pr", ref: "7" }, checkpoints, [offered("Follow up")], { followUp: true }],
+	[
+		"a reviewed PR can get a follow-up",
+		{ kind: "pr", ref: "7" },
+		checkpoints,
+		[offered("Follow up")],
+		{ followUp: true },
+	],
 	[
 		"a commit reviewed twice is offered once, and the chosen one is passed as a full ID",
 		{ kind: "pr", ref: "7" },
@@ -322,10 +334,22 @@ for (const [name, request, reviews, answers, expected] of [
 		],
 		{ since: older },
 	],
-	["cancelling the commit list cancels the review", { kind: "pr", ref: "7" }, checkpoints, [offered("Only the changes"), undefined], undefined],
+	[
+		"cancelling the commit list cancels the review",
+		{ kind: "pr", ref: "7" },
+		checkpoints,
+		[offered("Only the changes"), undefined],
+		undefined,
+	],
 	["cancelling the PR question cancels the review", { kind: "pr", ref: "7" }, checkpoints, [undefined], undefined],
 	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("Read the code only")], {}],
-	["an issue can opt in to reproduction", { kind: "issue", ref: "4" }, [], [offered("reproduction")], { reproduce: true }],
+	[
+		"an issue can opt in to reproduction",
+		{ kind: "issue", ref: "4" },
+		[],
+		[offered("reproduction")],
+		{ reproduce: true },
+	],
 	["cancelling the issue question cancels the investigation", { kind: "issue", ref: "4" }, [], [undefined], undefined],
 ]) {
 	test("mode picker: " + name, async () => {
@@ -372,7 +396,14 @@ function published() {
 	sh(root, "config", "url." + server + ".insteadOf", url + ".git");
 	const at = "github.com/repos/" + name;
 	const person = { user: { login: "ann" }, author_association: "NONE", created_at: "2026-01-02T03:04:05Z" };
-	const issue = { number: 42, title: "Crash", body: "It fails", state: "open", comments: 0, html_url: url + "/issues/42" };
+	const issue = {
+		number: 42,
+		title: "Crash",
+		body: "It fails",
+		state: "open",
+		comments: 0,
+		html_url: url + "/issues/42",
+	};
 	github.routes.set(at, { full_name: name, default_branch: "main", fork: false });
 	github.routes.set(at + "/issues/42", { ...issue, ...person });
 	github.routes.set(at + "/issues/42/timeline?per_page=100", { pages: [[]] });
@@ -453,19 +484,23 @@ for (const [option, request] of [
 	["draft a reply", /^Draft a reply[^]*Do not post/],
 	["plan a fix", /^Plan the smallest fix[^]*Do not change files/],
 ]) {
-	test("an investigation can " + option + " in the conversation, with its summary and the earlier model settings", withGitHub, async (t) => {
-		const s = await investigation(t);
-		const requests = github.requests.length;
-		s.choices.push(offered(option));
-		await s.end();
-		assert.deepEqual(s.visits, [true]);
-		assert.equal(s.reviewing(), false);
-		assert.equal(s.pi.getThinkingLevel(), "medium");
-		assert.equal(s.prompts.length, 2, s.notices.join("; "));
-		assert.match(s.prompts[1], request);
-		assert.ok((await s.handlers.tool_call({ toolName: "bash" })).block, "the session stays isolated");
-		assert.equal(github.requests.length, requests, "nothing goes to the tracker");
-	});
+	test(
+		"an investigation can " + option + " in the conversation, with its summary and the earlier model settings",
+		withGitHub,
+		async (t) => {
+			const s = await investigation(t);
+			const requests = github.requests.length;
+			s.choices.push(offered(option));
+			await s.end();
+			assert.deepEqual(s.visits, [true]);
+			assert.equal(s.reviewing(), false);
+			assert.equal(s.pi.getThinkingLevel(), "medium");
+			assert.equal(s.prompts.length, 2, s.notices.join("; "));
+			assert.match(s.prompts[1], request);
+			assert.ok((await s.handlers.tool_call({ toolName: "bash" })).block, "the session stays isolated");
+			assert.equal(github.requests.length, requests, "nothing goes to the tracker");
+		},
+	);
 }
 
 test("a cancelled return queues no draft", withGitHub, async (t) => {
