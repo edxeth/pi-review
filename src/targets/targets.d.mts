@@ -117,6 +117,8 @@ export type TargetErrorCode =
 	| "BASE_NOT_FOUND"
 	| "CANCELLED"
 	| "FETCH_FAILED"
+	/** Linux only: the program flock is missing. */
+	| "FLOCK_NOT_FOUND"
 	| "GH_NOT_FOUND"
 	| "GH_TOO_OLD"
 	| "GITHUB_AUTH"
@@ -151,11 +153,15 @@ export type TargetErrorCode =
 	| "PATH_OUTSIDE_REPOSITORY"
 	| "REF_NOT_FOUND"
 	| "REMOTE_UNAVAILABLE"
+	/** Other Git commands of pi-review kept the turn in this repository for 30 minutes. */
+	| "REPOSITORY_BUSY"
 	| "REPO_MISMATCH"
 	| "REPO_UNVERIFIED"
 	| "REVISION_CHANGED"
 	| "SPAWN_FAILED"
 	| "TIMEOUT"
+	/** The turn in this repository could not be taken for another reason. */
+	| "TURN_FAILED"
 	| "UNREADABLE_PATH"
 	| "UNSAFE_CHECKOUT"
 	| "UNTRUSTED_REPOSITORY";
@@ -238,8 +244,24 @@ export function listTargets(
  * external diff, textconv or submodule recursion. Checkout filters still run: call `assertSafeCheckout` first.
  *
  * @param args - The subcommand first; global Git options are refused.
+ * @param options - `onExit` is called when Git has ended, also while its descendants still keep this call waiting.
  */
-export function git(cwd: string, args: ReadonlyArray<string>): Promise<string>;
+export function git(
+	cwd: string,
+	args: ReadonlyArray<string>,
+	options?: { readonly onExit?: () => void },
+): Promise<string>;
+
+/**
+ * Do `work` while no other pi-review process of this machine does so in the same common Git directory. `git worktree add`
+ * and `git fetch` need this: both fail on the registration of a worktree that another Git process has only partly written.
+ *
+ * Check what must be true when Git starts inside `work`, because the wait for the turn can take up to 30 minutes. Pass
+ * `endTurn` to `git` as `onExit`. The turn also ends with this process: when it is killed, its Git can go on without it.
+ *
+ * @throws TargetError `REPOSITORY_BUSY`, `FLOCK_NOT_FOUND`, `TURN_FAILED` or `CANCELLED` when `work` was not started.
+ */
+export function inTurn<T>(commonDir: string, operation: string, work: (endTurn: () => void) => Promise<T>): Promise<T>;
 
 /**
  * Refuse a checkout that would run a configured Git filter, such as Git LFS.

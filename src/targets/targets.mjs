@@ -26,6 +26,7 @@ import { TargetError } from "./process.mjs";
 
 export { assertSafeCheckout, git, identify, inspect, snapshot } from "./git.mjs";
 export { cancellation, TargetError } from "./process.mjs";
+export { inTurn } from "./turn.mjs";
 
 const DEFAULT_COMMIT_LIMIT = 200;
 

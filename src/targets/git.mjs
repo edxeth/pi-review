@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, open, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { run, TargetError } from "./process.mjs";
+import { inTurn } from "./turn.mjs";
 
 const LOCAL_TIMEOUT_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 60_000;
@@ -132,10 +133,11 @@ function requireSupportedGit(cwd) {
  *
  * @param {string} cwd - Directory to run in.
  * @param {readonly string[]} args - Subcommand and its arguments.
- * @param {{input?: Buffer | string, timeoutMs?: number, lazyFetch?: boolean}} [options] - Execution options.
+ * @param {{input?: Buffer | string, timeoutMs?: number, lazyFetch?: boolean, onExit?: () => void}} [options] - Execution
+ *   options. `onExit` is called when this Git process has ended.
  * @returns {Promise<{exitCode: number, stdout: Buffer, stderr: string}>} The result.
  */
-export async function tryGit(cwd, args, { input, timeoutMs = LOCAL_TIMEOUT_MS, lazyFetch = false } = {}) {
+export async function tryGit(cwd, args, { input, timeoutMs = LOCAL_TIMEOUT_MS, lazyFetch = false, onExit } = {}) {
 	const [command, ...rest] = args;
 	if (!command || command.startsWith("-")) {
 		throw new TargetError("INVALID_ARGUMENT", "The first Git argument must be a subcommand.");
@@ -148,6 +150,7 @@ export async function tryGit(cwd, args, { input, timeoutMs = LOCAL_TIMEOUT_MS, l
 		env: gitEnv([...SAFE_CONFIG, ...hooks], { lazyFetch }),
 		timeoutMs,
 		input,
+		onExit,
 	});
 }
 
@@ -174,8 +177,8 @@ const withoutFinalNewline = (buffer) => buffer.toString("utf8").replace(/\r?\n$/
 const gitLine = async (cwd, args, options) => withoutFinalNewline(await gitRaw(cwd, args, options));
 
 /** Implements the exported `git`; see targets.d.mts. */
-export async function git(cwd, args) {
-	const result = await tryGit(cwd, args, { lazyFetch: true });
+export async function git(cwd, args, { onExit } = {}) {
+	const result = await tryGit(cwd, args, { lazyFetch: true, onExit });
 	if (result.exitCode !== 0) {
 		throw gitFailure(args, result);
 	}
@@ -737,25 +740,24 @@ export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
 		await assertRefName(cwd, ref);
 	}
 	try {
-		const fetched = await tryGit(
-			cwd,
-			[
-				"fetch",
-				"--quiet",
-				"--atomic",
-				"--no-tags",
-				"--no-prune",
-				"--no-prune-tags",
-				"--no-write-fetch-head",
-				"--no-recurse-submodules",
-				"--no-auto-maintenance",
-				"--no-write-commit-graph",
-				"--refmap=",
-				"--end-of-options",
-				source,
-				...pins.map(({ ref, incoming }) => `${ref}:${incoming}`),
-			],
-			{ lazyFetch: true },
+		const args = [
+			"fetch",
+			"--quiet",
+			"--atomic",
+			"--no-tags",
+			"--no-prune",
+			"--no-prune-tags",
+			"--no-write-fetch-head",
+			"--no-recurse-submodules",
+			"--no-auto-maintenance",
+			"--no-write-commit-graph",
+			"--refmap=",
+			"--end-of-options",
+			source,
+			...pins.map(({ ref, incoming }) => `${ref}:${incoming}`),
+		];
+		const fetched = await inTurn(await commonDirectory(cwd), "git fetch", (onExit) =>
+			tryGit(cwd, args, { lazyFetch: true, onExit }),
 		);
 		if (fetched.exitCode !== 0) {
 			throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
