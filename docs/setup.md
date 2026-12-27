@@ -48,12 +48,17 @@ A saved conversation also opens after you change or commit files. Pi then remind
 
 To reopen the review later, you need its worktree again. `pi-review reopen` then shows how to restore it from the branch.
 
-With the job file, run `pi-review end JOB_FILE` and then `pi-review clean JOB_FILE`. `clean` [refuses if work could be lost](cli.md#after-a-review-is-completed), but it deletes files that Git ignores. Without the job file:
+Save your work, including any ignored files you need. End the review with `pi-review end JOB_FILE` or close the review session yourself. Close every terminal open in the worktree and stop its services. If your project manages those services, use its cleanup command so it can also remove their records.
 
-1. Save any edits and commits. Close the review session, and stop terminals and services that still run in the worktree. Run `git worktree list` and identify the checkout.
-2. In another checkout, run `git worktree remove PATH`. Don't force removal if Git reports unsaved work.
+Run `git worktree list` to check the path. From another checkout, use the first option that applies:
 
-Both ways keep the branch and private refs:
+1. If your project or terminal app manages the worktree, use its removal command.
+2. Otherwise, if you have the job file, run `pi-review clean JOB_FILE`. It [checks for work you could lose](cli.md#after-a-review-is-completed), but deletes ignored files.
+3. If neither applies, run `git worktree remove PATH`.
+
+If removal fails, resolve the reported problem. Don't force removal or switch tools to bypass a refusal.
+
+Neither `pi-review clean` nor `git worktree remove` deletes the branch or private refs:
 
 1. If you no longer need the local branch, use `git branch -d BRANCH`.
 2. List the job's private refs with `git for-each-ref refs/pi-review/JOB_ID/`. Remove individual refs with `git update-ref -d REF_NAME EXPECTED_OID` only after you retire the job.

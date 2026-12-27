@@ -77,6 +77,8 @@ A completed review stays open in Pi, and its worktree stays on disk. These comma
 - `end` asks the Pi that shows the review to quit, and waits until it has. It refuses with `session-busy` while Pi is working, runs a command that you started with `!`, has a question open or holds an unsent message. It also refuses when you started the review with `/review`, because that would close your own Pi. `wasOpen` tells whether there was anything to close.
 - `clean` removes the review's worktree and reports `removed` and `keptBranch`. The branch, report and conversation stay.
 
+Before running `clean`, close every terminal open in the worktree and stop its services. The process check can't clear service records kept by another tool. If your project or terminal app manages the worktree or its services, [follow its cleanup procedure](setup.md#remove-a-finished-worktree).
+
 `clean` refuses in these cases:
 
 | Code | Reason |
