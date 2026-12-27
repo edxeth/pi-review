@@ -26,7 +26,7 @@ import {
 	currentSelection,
 	restoreSelection,
 } from "./settings-ui.ts";
-import { managedReview, launchCommand } from "./managed.ts";
+import { managedReview, launchCommand, switchToJob } from "./managed.ts";
 
 const REVIEW_STATE_TYPE = "review-session";
 const REVIEW_ANCHOR_TYPE = "review-anchor";
@@ -51,6 +51,8 @@ type ReviewSessionState = {
 	kind?: Request["kind"];
 	jobId?: string;
 };
+
+type Prepared = Awaited<ReturnType<typeof prepareJob>>;
 
 type ReviewSettingsState = {
 	customInstructions?: string;
@@ -111,6 +113,18 @@ function describeJob(job: Job) {
 	if (from) return "follow-up review from " + from;
 	if (job.reproduce) return "issue reproduction (asks before every run)";
 	return job.target.kind + " review";
+}
+
+/** How to open a job that this terminal does not open itself. */
+function openingNotice({ job, launch, reused }: Prepared) {
+	return (
+		(reused ? "Existing " : "Prepared ") +
+		describeJob(job) +
+		": " +
+		job.checkout.root +
+		"\nIt has not started. To start it, run this command in another terminal:\n" +
+		launchCommand(launch)
+	);
 }
 
 /** Tell the agent where the fixes of a prepared review belong. The conversation that it returns to does not say. */
@@ -205,7 +219,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	/** Prepare a job with its own worktree. Returns how to open it, or undefined when the user keeps an existing one or cancels. */
+	/** Prepare a job with its own worktree. Returns undefined when the user keeps an existing one or cancels. */
 	async function prepare(ctx: ExtensionContext, cwd: string, request: Request, options: PrepareOptions) {
 		let prepared = await prepareJob(cwd, request, options);
 		const status = await readStatus(prepared.job);
@@ -224,15 +238,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			});
 			if ((await readStatus(prepared.job)).phase !== "prepared") throw new Error("This review is not ready to launch.");
 		}
-		const { job, launch, reused } = prepared;
-		return (
-			(reused ? "Existing " : "Prepared ") +
-			describeJob(job) +
-			": " +
-			job.checkout.root +
-			"\n" +
-			launchCommand(launch)
-		);
+		return prepared;
 	}
 
 	async function direct(ctx: ExtensionCommandContext, args: string) {
@@ -297,7 +303,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (request.kind === "pr" || request.kind === "issue" || request.kind === "commit") {
 			if (parsed.checkout)
 				ctx.ui.notify("Checking out this PR in a separate worktree, not over your current branch.", "info");
-			const opening = await prepare(ctx, ctx.cwd, request, {
+			const prepared = await prepare(ctx, ctx.cwd, request, {
 				selection,
 				instructions: guidance,
 				followUp,
@@ -305,7 +311,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				full,
 				reproduce,
 			});
-			if (opening) ctx.ui.notify(opening, "info");
+			if (prepared && !(await switchToJob(ctx, prepared.job))) ctx.ui.notify(openingNotice(prepared), "warning");
 			return;
 		}
 		const target = await resolveTarget(ctx.cwd, request, { jobId: randomUUID() });
@@ -371,19 +377,19 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (!choice) return;
 		// Prepared before leaving, so that a failure keeps the investigation open. The user opens the new session.
 		if (choice === reproduce && job) {
-			const opening = await prepare(
+			const prepared = await prepare(
 				ctx,
 				job.origin.root,
 				// The same revision as the investigation, not wherever the default branch is now.
 				{ ...job.request, base: job.target.head },
 				{ selection: job.selection, instructions: job.instructions ?? job.extra, reproduce: true },
 			);
-			if (!opening) return;
+			if (!prepared) return;
 			try {
 				await leave(ctx, state, true);
 			} finally {
 				// Navigation redraws the screen without earlier notices. The job exists even when leaving fails.
-				ctx.ui.notify(opening, "info");
+				ctx.ui.notify(openingNotice(prepared), "info");
 			}
 			return;
 		}

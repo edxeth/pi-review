@@ -25,7 +25,7 @@ Run `/review` to choose a target, or name one directly.
 /review issue 42
 ```
 
-For commits, pull requests, and issues, Pi prepares a separate worktree. Run the command Pi shows you in another terminal. The other targets use your current checkout.
+For commits, pull requests, and issues, Pi prepares a separate worktree and starts the review there, in the same terminal. Your earlier conversation stays saved. To return to it, use `/resume` and press Tab to show all folders. The other targets use your current checkout.
 
 Issue reviews compare the report with the code. To try a [live reproduction](docs/setup.md#reproduce-an-issue), use `/review issue 42 --reproduce`. You choose the environment and approve each run. Pi doesn't post to GitHub.
 
