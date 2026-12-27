@@ -11,10 +11,10 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { home } from "./home.mjs";
 
 // Public types and behavior are documented in settings.d.mts.
 
@@ -133,13 +133,13 @@ function legacySettingsPath() {
 function agentDir() {
 	const configured = process.env.PI_CODING_AGENT_DIR;
 	if (!configured) {
-		return path.join(homedir(), ".pi", "agent");
+		return path.join(home(), ".pi", "agent");
 	}
 	if (configured === "~") {
-		return homedir();
+		return home();
 	}
 	if (configured.startsWith("~/")) {
-		return path.join(homedir(), configured.slice(2));
+		return path.join(home(), configured.slice(2));
 	}
 	return path.resolve(configured.startsWith("file://") ? fileURLToPath(configured) : configured);
 }

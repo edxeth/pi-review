@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { append, createExclusive, readLast } from "./journal.mjs";
 import { currentProcess, isSameProcess, processState } from "./process.mjs";
+import { home } from "../home.mjs";
 
 // Private state, below ~/.local/state/pi-review/<agent directory hash>:
 //   jobs/<id>/job.json     the immutable job, present once it is prepared
@@ -87,7 +87,7 @@ export function agentDirOverride() {
 	if (!value) {
 		return undefined;
 	}
-	return resolve(value === "~" || value.startsWith("~/") ? join(homedir(), value.slice(1)) : value);
+	return resolve(value === "~" || value.startsWith("~/") ? join(home(), value.slice(1)) : value);
 }
 
 function isPrivate(stats) {
@@ -96,9 +96,9 @@ function isPrivate(stats) {
 
 // The terminal host need not pass the preparer's XDG environment through.
 async function stateRoots() {
-	const configured = agentDirOverride() ?? join(homedir(), ".pi", "agent");
+	const configured = agentDirOverride() ?? join(home(), ".pi", "agent");
 	const agent = await canonical(configured);
-	return [join(homedir(), ".local", "state", "pi-review", digest(agent).slice(0, 20)), join(agent, "pi-review")];
+	return [join(home(), ".local", "state", "pi-review", digest(agent).slice(0, 20)), join(agent, "pi-review")];
 }
 
 async function canonical(path) {
@@ -114,12 +114,12 @@ async function canonical(path) {
 
 /** Where new worktrees go by default: a short path that all agent directories share. */
 export function defaultWorktreeRoot() {
-	return join(homedir(), ".local", "state", "pi-review", "worktrees");
+	return join(home(), ".local", "state", "pi-review", "worktrees");
 }
 
 /** Records of every worktree path ever handed out. All agent directories share them, as they share the default root. */
 export function worktreeNames() {
-	return join(homedir(), ".local", "state", "pi-review", "worktree-names");
+	return join(home(), ".local", "state", "pi-review", "worktree-names");
 }
 
 /** Check both registries even if a session running an earlier version writes a new record. */
