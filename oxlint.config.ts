@@ -12,7 +12,7 @@ export default defineConfig({
 		"eslint/no-control-regex": "off",
 		// Short helpers stay beside their only use.
 		"unicorn/consistent-function-scoping": "off",
-		// The Node test runner tracks the promise that a top-level test() returns.
+		// The Node test runner tracks the promise of a top-level test(). The exception also covers t.test(), which a test must await.
 		"typescript/no-floating-promises": [
 			"error",
 			{ allowForKnownSafeCalls: [{ from: "package", name: "test", package: "node:test" }] },
@@ -20,7 +20,7 @@ export default defineConfig({
 	},
 	overrides: [
 		{
-			// Plain JavaScript cannot annotate a callback parameter as unknown.
+			// Plain JavaScript would need a JSDoc annotation on every callback, and tsc does not check these files.
 			files: ["**/*.mjs"],
 			rules: { "typescript/use-unknown-in-catch-callback-variable": "off" },
 		},
