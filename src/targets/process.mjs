@@ -8,9 +8,10 @@ export class TargetError extends Error {
 	/**
 	 * @param {string} code - Stable machine-readable code.
 	 * @param {string} message - Safe text that names the operation and the remedy.
+	 * @param {ErrorOptions} [options] - The `cause`, when another failure came first.
 	 */
-	constructor(code, message) {
-		super(message);
+	constructor(code, message, options) {
+		super(message, options);
 		this.name = "TargetError";
 		this.code = code;
 	}

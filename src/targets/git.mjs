@@ -651,19 +651,22 @@ export async function assertSafeCheckout(cwd, revision) {
 	}
 }
 
+/** The URL that Git contacts for a remote, or an empty string when there is no such remote. */
+const remoteUrl = async (cwd, name) => withoutFinalNewline((await tryGit(cwd, ["remote", "get-url", name])).stdout);
+
 /** List remotes with the URL that Git contacts and the URL as configured. */
 export async function listRemotes(cwd) {
 	const names = (await gitLine(cwd, ["remote"])).split("\n").filter(Boolean);
 	return Promise.all(
 		names.map(async (name) => {
 			const [effective, configured, selected] = await Promise.all([
-				tryGit(cwd, ["remote", "get-url", name]),
+				remoteUrl(cwd, name),
 				tryGit(cwd, ["config", "-z", "--get-all", `remote.${name}.url`]),
 				tryGit(cwd, ["config", "--get", `remote.${name}.gh-resolved`]),
 			]);
 			return {
 				name,
-				urls: [withoutFinalNewline(effective.stdout), splitNul(configured.stdout)[0] ?? ""],
+				urls: [effective, splitNul(configured.stdout)[0] ?? ""],
 				ghResolved: withoutFinalNewline(selected.stdout) || undefined,
 			};
 		}),
@@ -720,14 +723,15 @@ async function checkFetched(cwd, { oid: expected, final, incoming }) {
  * Fetch exact remote refs and pin them below refs/pi-review/<jobId>/ in one transaction.
  *
  * @param {string} cwd - Repository directory.
- * @param {string} source - Remote name or URL.
+ * @param {{source: string, url?: string}} from - Remote name or URL. For a name, also the URL that Git contacted for it
+ *   when the repository was chosen: the fetch is refused when that has changed.
  * @param {string} jobId - Validated job ID.
  * @param {string} nonce - Unique ref component for this attempt.
  * @param {Readonly<Record<string, {ref: string, oid?: string}>>} wanted - Remote ref by pin name, with the commit that it
  *   must have when that is known.
  * @returns {Promise<Record<string, string>>} The pinned commit by pin name.
  */
-export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
+export async function pinRemoteRefs(cwd, { source, url }, jobId, nonce, wanted) {
 	const prefix = `refs/pi-review/${jobId}`;
 	const pins = Object.entries(wanted).map(([name, { ref, oid }]) => ({
 		name,
@@ -756,12 +760,19 @@ export async function pinRemoteRefs(cwd, source, jobId, nonce, wanted) {
 			source,
 			...pins.map(({ ref, incoming }) => `${ref}:${incoming}`),
 		];
-		const fetched = await inTurn(await commonDirectory(cwd), "git fetch", (onExit) =>
-			tryGit(cwd, args, { lazyFetch: true, onExit }),
-		);
-		if (fetched.exitCode !== 0) {
-			throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
-		}
+		await inTurn(await commonDirectory(cwd), "git fetch", async (onExit) => {
+			// The remote can have been changed during the wait. Its commits would then not belong to what was read from GitHub.
+			if (url !== undefined && (await remoteUrl(cwd, source)) !== url) {
+				throw new TargetError(
+					"REMOTE_CHANGED",
+					`The URL of the remote ${source} changed while this review was prepared. Try again.`,
+				);
+			}
+			const fetched = await tryGit(cwd, args, { lazyFetch: true, onExit });
+			if (fetched.exitCode !== 0) {
+				throw new TargetError("FETCH_FAILED", "Git could not fetch the target from the remote repository.");
+			}
+		});
 		let transaction = "";
 		/** @type {Record<string, string>} */
 		const pinned = {};

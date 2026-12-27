@@ -3,6 +3,7 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { createWorktree } from "../src/jobs/checkout.mjs";
 import { prepareJob } from "../src/jobs/jobs.mjs";
 import { inTurn, lock } from "../src/targets/turn.mjs";
@@ -197,6 +198,47 @@ test("no attempt to take the turn begins after the wait has ended", async (t) =>
 		attempts += 1;
 	});
 	assert.equal(attempts, 1);
+});
+
+/** A turn whose lock cannot be released. */
+const stuckTurn = async () => ({ close: () => Promise.reject(new Error("EIO: i/o error, close")) });
+
+test("a turn that cannot be given back is reported, also when Git has ended before the work", async () => {
+	const work = async (endTurn) => {
+		endTurn();
+		// Long enough for a rejection that nobody handles to be noticed.
+		await delay(10);
+		return "done";
+	};
+	await assert.rejects(inTurn("/repo/.git", ADD, work, { attempt: stuckTurn }), (error) => {
+		assert.equal(error.code, "TURN_NOT_RELEASED", error.stack);
+		assert.ok(error.message.includes("/repo/.git") && error.message.includes("EIO"), error.message);
+		return true;
+	});
+});
+
+test("a turn that cannot be given back does not hide an earlier failure", async () => {
+	const earlier = Object.assign(new Error("Git could not fetch"), { code: "FETCH_FAILED" });
+	const work = () => Promise.reject(earlier);
+	await assert.rejects(inTurn("/repo/.git", "git fetch", work, { attempt: stuckTurn }), (error) => {
+		assert.equal(error.code, "TURN_NOT_RELEASED", error.stack);
+		assert.equal(error.cause, earlier);
+		assert.ok(error.message.includes("EIO") && error.message.includes(earlier.message), error.message);
+		return true;
+	});
+});
+
+test("a turn that is taken too late and cannot be given back is reported", async () => {
+	let time = 0;
+	const attempt = () => {
+		time += 24 * 60 * 60_000;
+		return stuckTurn();
+	};
+	const work = () => assert.fail("the command was started");
+	await assert.rejects(inTurn("/repo/.git", "git fetch", work, { now: () => time, attempt }), (error) => {
+		assert.deepEqual([error.code, error.cause?.code], ["TURN_NOT_RELEASED", "REPOSITORY_BUSY"]);
+		return true;
+	});
 });
 
 test("a turn that cannot be taken is not reported as a failure of Git", async (t) => {

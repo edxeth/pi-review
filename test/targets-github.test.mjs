@@ -264,6 +264,22 @@ test("a fetch waits while the worktree of another review is created", options, a
 	assert.equal(await fetched, head);
 });
 
+test("a remote that changes while the fetch waits is refused", options, async (t) => {
+	const { root } = published("acme/before");
+	const { server } = published("acme/after");
+	const { started, untilWaiting, finish } = await heldWorktree(t, root);
+	const fetched = resolveTarget(root, { kind: "issue", ref: "42" }, newJob()).then(
+		(target) => `pinned ${target.head} as ${target.repo}`,
+		(error) => error.code,
+	);
+	await untilWaiting("git fetch", "fetch", fetched);
+	sh(root, "remote", "set-url", "origin", server);
+	await finish();
+	assert.equal(await fetched, "REMOTE_CHANGED");
+	assert.ok(!(await started()).includes("fetch"));
+	assert.deepEqual(pins(root), []);
+});
+
 test("a fetch can be cancelled while it waits for its turn", options, async (t) => {
 	const { root } = published("acme/waits");
 	const { started, untilWaiting, finish } = await heldWorktree(t, root);

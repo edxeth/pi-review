@@ -42,15 +42,19 @@ case "$1 $2" in "worktree add" | "fetch "*) ;; *) exec "$real" "$@" ;; esac
 for last; do :; done
 [ "$1" = worktree ] || last=fetch
 if [ -p "$bin/hold-$last" ]; then
-	unfinished="$("$real" rev-parse --path-format=absolute --git-common-dir)/worktrees/unfinished"
+	unfinished=
 	if [ -e "$bin/partial-$last" ]; then
-		mkdir -p "$unfinished"
+		common="$("$real" rev-parse --path-format=absolute --git-common-dir)" || exit 1
+		mkdir -p "$common/worktrees" || exit 1
+		# Without -p, so that this fails for a directory that is not ours to remove.
+		mkdir "$common/worktrees/unfinished" || exit 1
+		unfinished="$common/worktrees/unfinished"
 		echo "$bin/nowhere/.git" > "$unfinished/gitdir"
 		: > "$unfinished/commondir"
 	fi
 	echo "$last" >> "$bin/started"
 	read -r _ < "$bin/hold-$last" || exit 1
-	rm -rf "$unfinished"
+	[ -z "$unfinished" ] || rm -r "$unfinished" || exit 1
 else
 	echo "$last" >> "$bin/started"
 fi

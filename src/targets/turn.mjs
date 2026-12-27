@@ -69,10 +69,24 @@ async function tryToTake(attempt, commonDir, operation, timeoutMs) {
 }
 
 /**
- * Unlock. A failure is not reported: the result of Git stands, and a handle for reading has no data to lose. If the lock
- * should remain, it ends with this process, and others report REPOSITORY_BUSY until then.
+ * Unlock, and return the error if that fails. It is not thrown, because Git's exit starts this while nobody waits for it
+ * yet: Node would end the process for an unhandled rejection. Whoever ends the turn must report it with `notReleased`.
  */
-const unlock = (turn) => turn.close().catch(() => {});
+const unlock = (turn) =>
+	turn.close().then(
+		() => undefined,
+		(error) => error,
+	);
+
+/** Report a failed unlock, together with the failure that came before it. */
+function notReleased(commonDir, operation, error, earlier) {
+	const before = earlier ? ` Before that: ${earlier.message}` : "";
+	return new TargetError(
+		"TURN_NOT_RELEASED",
+		`${commonDir} could not be unlocked after the turn of ${operation} (${error.message}). If it is still locked, other reviews in this repository wait until this process ends.${before}`,
+		{ cause: earlier },
+	);
+}
 
 async function takeTurn(commonDir, operation, { now, attempt }) {
 	const deadline = now() + WAIT_MS;
@@ -86,13 +100,12 @@ async function takeTurn(commonDir, operation, { now, attempt }) {
 		// A file system call that stalls in an attempt cannot be interrupted, so the wait can then end late.
 		const turn = isOver() ? undefined : await tryToTake(attempt, commonDir, operation, remaining());
 		if (isOver()) {
-			if (turn) {
-				await unlock(turn);
-			}
-			throw new TargetError(
+			const busy = new TargetError(
 				"REPOSITORY_BUSY",
 				`${operation} was not started: other Git commands of pi-review in ${commonDir} took longer than ${WAIT_MS / 1000} s.`,
 			);
+			const failure = turn && (await unlock(turn));
+			throw failure ? notReleased(commonDir, operation, failure, busy) : busy;
 		}
 		if (turn) {
 			return turn;
@@ -108,9 +121,20 @@ export async function inTurn(commonDir, operation, work, { now = () => performan
 	let unlocking;
 	// Git's exit and the end of `work` both call this. A second close() would not wait for the first one.
 	const endTurn = () => (unlocking ??= unlock(turn));
+	const release = async (earlier) => {
+		const failure = await endTurn();
+		if (failure) {
+			throw notReleased(commonDir, operation, failure, earlier);
+		}
+	};
+	let result;
 	try {
-		return await work(endTurn);
-	} finally {
-		await endTurn();
+		result = await work(endTurn);
+	} catch (error) {
+		// Any failure of Git or of the checks before it. It goes on to the caller, alone or as the cause.
+		await release(error);
+		throw error;
 	}
+	await release();
+	return result;
 }

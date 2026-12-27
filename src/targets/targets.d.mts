@@ -152,6 +152,8 @@ export type TargetErrorCode =
 	| "PATH_NOT_FOUND"
 	| "PATH_OUTSIDE_REPOSITORY"
 	| "REF_NOT_FOUND"
+	/** The URL of the remote changed after the repository was chosen. */
+	| "REMOTE_CHANGED"
 	| "REMOTE_UNAVAILABLE"
 	/** Other Git commands of pi-review kept the turn in this repository for 30 minutes. */
 	| "REPOSITORY_BUSY"
@@ -162,6 +164,8 @@ export type TargetErrorCode =
 	| "TIMEOUT"
 	/** The turn in this repository could not be taken for another reason. */
 	| "TURN_FAILED"
+	/** The turn was taken but could not be given back. An earlier failure is the `cause`. */
+	| "TURN_NOT_RELEASED"
 	| "UNREADABLE_PATH"
 	| "UNSAFE_CHECKOUT"
 	| "UNTRUSTED_REPOSITORY";
@@ -171,7 +175,7 @@ export const cancellation: AsyncLocalStorage<AbortSignal | undefined>;
 
 /** An expected failure. The message is safe to show and carries no command output. */
 export class TargetError extends Error {
-	constructor(code: TargetErrorCode, message: string);
+	constructor(code: TargetErrorCode, message: string, options?: ErrorOptions);
 	readonly code: TargetErrorCode;
 }
 
@@ -260,6 +264,7 @@ export function git(
  * `endTurn` to `git` as `onExit`. The turn also ends with this process: when it is killed, its Git can go on without it.
  *
  * @throws TargetError `REPOSITORY_BUSY`, `FLOCK_NOT_FOUND`, `TURN_FAILED` or `CANCELLED` when `work` was not started.
+ *   `TURN_NOT_RELEASED` when the turn could not be given back, also after `work` succeeded.
  */
 export function inTurn<T>(commonDir: string, operation: string, work: (endTurn: () => void) => Promise<T>): Promise<T>;
 
