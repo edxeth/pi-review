@@ -1,0 +1,514 @@
+{
+  "version": 4,
+  "health": {
+    "settings": {
+      "mode": "identity",
+      "production": false,
+      "type_aware": false,
+      "thresholds": {
+        "max_cyclomatic": 20,
+        "max_cognitive": 15,
+        "max_crap": 30.0,
+        "max_file_lines": 0,
+        "max_unit_size": 60,
+        "cyclomatic_policy": "standard",
+        "threshold_overrides": [],
+        "ignore": [],
+        "crap_coverage": "estimate",
+        "inline_threshold_overrides": true
+      }
+    },
+    "identity_finding_counts": {
+      "arguments.ts\u0000parseReview": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "arguments.ts\u0000request": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "arguments.ts\u0000words": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "lib/follow-up.mjs\u0000readReport": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "lib/jobs-checkout.mjs\u0000verifyJob": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "lib/jobs-process.mjs\u0000startOf": {
+        "complexity_moderate": {
+          "count": 1
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "lib/jobs-state.mjs\u0000ownerAfter": {
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "lib/jobs-state.mjs\u0000parseJob": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "lib/jobs.mjs\u0000checkOptions": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "lib/jobs.mjs\u0000prepareJob": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "lib/jobs.mjs\u0000reuse": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "lib/reproduce.mjs\u0000assertSandboxed": {
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "lib/reproduce.mjs\u0000exportCommit": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "lib/target-git.mjs\u0000resolveRevision": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "lib/target-github.mjs\u0000api": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "lib/target-github.mjs\u0000ghFailure": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "lib/target-github.mjs\u0000readIssue": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "lib/target-github.mjs\u0000repositoryInfo": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "lib/target-github.mjs\u0000resolveRepository": {
+        "complexity_high": {
+          "count": 1
+        }
+      },
+      "lib/targets.mjs\u0000checkRequest": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "lib/targets.mjs\u0000isCurrent": {
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "lib/targets.mjs\u0000pr": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "managed.ts\u0000pi.on(\"agent_settled\")": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "managed.ts\u0000pi.on(\"session_start\")": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "reproduction.ts\u0000execute": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "review.ts\u0000direct": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "review.ts\u0000finish": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "review.ts\u0000pi.on(\"session_tree\")": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "review.ts\u0000start": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "selector.ts\u0000showReviewSelector": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "settings-ui.ts\u0000configureSettings": {
+        "complexity_critical": {
+          "count": 1
+        }
+      },
+      "settings-ui.ts\u0000describeChoice": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "settings-ui.ts\u0000editScope": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "settings-ui.ts\u0000switchTo": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000display": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000main": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000options": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "skills/review/scripts/pi-review.mjs\u0000start": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "source.ts\u0000content": {
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "source.ts\u0000execute": {
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "test/settings.test.mjs\u0000test(\"a selected profile takes each field from...\")": {
+        "complexity_moderate": {
+          "count": 1
+        }
+      }
+    },
+    "anchors": {
+      "arguments.ts\u0000parseReview": {
+        "cyclomatic": 19,
+        "cognitive": 17,
+        "lines": 86
+      },
+      "arguments.ts\u0000request": {
+        "cyclomatic": 12,
+        "cognitive": 14,
+        "lines": 26
+      },
+      "arguments.ts\u0000words": {
+        "cyclomatic": 12,
+        "cognitive": 20,
+        "lines": 47
+      },
+      "lib/follow-up.mjs\u0000readReport": {
+        "cyclomatic": 12,
+        "cognitive": 7,
+        "lines": 26
+      },
+      "lib/jobs-checkout.mjs\u0000verifyJob": {
+        "cyclomatic": 13,
+        "cognitive": 17,
+        "lines": 34
+      },
+      "lib/jobs-process.mjs\u0000startOf": {
+        "cyclomatic": 13,
+        "cognitive": 22,
+        "lines": 41
+      },
+      "lib/jobs-state.mjs\u0000ownerAfter": {
+        "cyclomatic": 14,
+        "cognitive": 14,
+        "lines": 37
+      },
+      "lib/jobs-state.mjs\u0000parseJob": {
+        "cyclomatic": 41,
+        "cognitive": 31,
+        "lines": 56
+      },
+      "lib/jobs.mjs\u0000checkOptions": {
+        "cyclomatic": 15,
+        "cognitive": 16,
+        "lines": 32
+      },
+      "lib/jobs.mjs\u0000prepareJob": {
+        "cyclomatic": 32,
+        "cognitive": 32,
+        "lines": 99
+      },
+      "lib/jobs.mjs\u0000reuse": {
+        "cyclomatic": 15,
+        "cognitive": 17,
+        "lines": 36
+      },
+      "lib/reproduce.mjs\u0000assertSandboxed": {
+        "cyclomatic": 15,
+        "cognitive": 3,
+        "lines": 23
+      },
+      "lib/reproduce.mjs\u0000exportCommit": {
+        "cyclomatic": 15,
+        "cognitive": 27,
+        "lines": 70
+      },
+      "lib/target-git.mjs\u0000resolveRevision": {
+        "cyclomatic": 20,
+        "cognitive": 24,
+        "lines": 51
+      },
+      "lib/target-github.mjs\u0000api": {
+        "cyclomatic": 11,
+        "cognitive": 10,
+        "lines": 24
+      },
+      "lib/target-github.mjs\u0000ghFailure": {
+        "cyclomatic": 10,
+        "cognitive": 8,
+        "lines": 19
+      },
+      "lib/target-github.mjs\u0000readIssue": {
+        "cyclomatic": 19,
+        "cognitive": 20,
+        "lines": 45
+      },
+      "lib/target-github.mjs\u0000repositoryInfo": {
+        "cyclomatic": 10,
+        "cognitive": 4,
+        "lines": 15
+      },
+      "lib/target-github.mjs\u0000resolveRepository": {
+        "cyclomatic": 21,
+        "cognitive": 25,
+        "lines": 71
+      },
+      "lib/targets.mjs\u0000checkRequest": {
+        "cyclomatic": 13,
+        "cognitive": 12,
+        "lines": 18
+      },
+      "lib/targets.mjs\u0000isCurrent": {
+        "cyclomatic": 15,
+        "cognitive": 15,
+        "lines": 35
+      },
+      "lib/targets.mjs\u0000pr": {
+        "cyclomatic": 13,
+        "cognitive": 12,
+        "lines": 58
+      },
+      "managed.ts\u0000pi.on(\"agent_settled\")": {
+        "cyclomatic": 25,
+        "cognitive": 22,
+        "lines": 60
+      },
+      "managed.ts\u0000pi.on(\"session_start\")": {
+        "cyclomatic": 39,
+        "cognitive": 39,
+        "lines": 99
+      },
+      "reproduction.ts\u0000execute": {
+        "cyclomatic": 15,
+        "cognitive": 16,
+        "lines": 63
+      },
+      "review.ts\u0000direct": {
+        "cyclomatic": 40,
+        "cognitive": 54,
+        "lines": 132
+      },
+      "review.ts\u0000finish": {
+        "cyclomatic": 24,
+        "cognitive": 26,
+        "lines": 70
+      },
+      "review.ts\u0000pi.on(\"session_tree\")": {
+        "cyclomatic": 10,
+        "cognitive": 6,
+        "lines": 15
+      },
+      "review.ts\u0000start": {
+        "cyclomatic": 22,
+        "cognitive": 19,
+        "lines": 65
+      },
+      "selector.ts\u0000showReviewSelector": {
+        "cyclomatic": 22,
+        "cognitive": 35,
+        "lines": 135
+      },
+      "settings-ui.ts\u0000configureSettings": {
+        "cyclomatic": 24,
+        "cognitive": 45,
+        "lines": 81
+      },
+      "settings-ui.ts\u0000describeChoice": {
+        "cyclomatic": 22,
+        "cognitive": 16,
+        "lines": 17
+      },
+      "settings-ui.ts\u0000editScope": {
+        "cyclomatic": 20,
+        "cognitive": 35,
+        "lines": 68
+      },
+      "settings-ui.ts\u0000switchTo": {
+        "cyclomatic": 11,
+        "cognitive": 13,
+        "lines": 40
+      },
+      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
+        "cyclomatic": 14,
+        "cognitive": 13,
+        "lines": 30
+      },
+      "skills/review/scripts/pi-review.mjs\u0000display": {
+        "cyclomatic": 9,
+        "cognitive": 18,
+        "lines": 24
+      },
+      "skills/review/scripts/pi-review.mjs\u0000main": {
+        "cyclomatic": 69,
+        "cognitive": 97,
+        "lines": 195
+      },
+      "skills/review/scripts/pi-review.mjs\u0000options": {
+        "cyclomatic": 41,
+        "cognitive": 38,
+        "lines": 125
+      },
+      "skills/review/scripts/pi-review.mjs\u0000start": {
+        "cyclomatic": 18,
+        "cognitive": 23,
+        "lines": 52
+      },
+      "source.ts\u0000content": {
+        "cyclomatic": 12,
+        "cognitive": 12,
+        "lines": 44
+      },
+      "source.ts\u0000execute": {
+        "cyclomatic": 16,
+        "cognitive": 14,
+        "lines": 69
+      },
+      "test/settings.test.mjs\u0000test(\"a selected profile takes each field from...\")": {
+        "cyclomatic": 7,
+        "cognitive": 19,
+        "lines": 26
+      }
+    },
+    "runtime_coverage_findings": [],
+    "target_keys": [
+      "lib/jobs-state.mjs:high impact",
+      "managed.ts:complexity",
+      "lib/jobs.mjs:complexity",
+      "lib/settings.mjs:high impact",
+      "review.ts:complexity",
+      "lib/follow-up.mjs:high impact",
+      "lib/target-github.mjs:high impact",
+      "settings-ui.ts:complexity",
+      "source.ts:untested risk",
+      "skills/review/scripts/pi-review.mjs:complexity",
+      "selector.ts:complexity"
+    ]
+  }
+}
