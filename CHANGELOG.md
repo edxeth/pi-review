@@ -14,7 +14,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Added
 
-- The CLI can now finish the work around a completed review ([#8](https://github.com/edxeth/pi-review/issues/8)). `pi-review end` closes the reviewer's Pi unless someone is using it, `pi-review reopen` opens its saved conversation without a new review, and `pi-review clean` removes its worktree unless work could be lost. `/skill:review` explains when to use them. See [After a review is completed](docs/cli.md#after-a-review-is-completed).
+- The CLI can now finish the work around a completed review ([#8](https://github.com/edxeth/pi-review/issues/8)). `pi-review end` closes the reviewer's Pi unless someone is using it, `pi-review reopen` opens its saved conversation without a new review, and `pi-review clean` removes its worktree unless work could be lost. `/skill:review` closes the reviewers it started once it has their reports, unless you take over, and removes worktrees only when you ask. See [After a review is completed](docs/cli.md#after-a-review-is-completed).
 
 ### Changed
 
