@@ -7,6 +7,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 ### Breaking Changes
 
 - Reviews of pull requests, commits, branches and issues now use Pi's normal tools and startup in their own worktree. The read-only `review_source` tool is gone. A review can run commands with your permissions, also on code from a fork, and it loads the project's `AGENTS.md`. See [Review a project you trust](docs/setup.md#review-a-project-you-trust).
+- With `--reproduce`, you now approve only the runs in Docker. Before, an issue review could run nothing else. It can now also run other commands with your permissions, and pi-review doesn't ask you to approve those. See [Reproduce an issue](docs/setup.md#reproduce-an-issue) ([#5](https://github.com/edxeth/pi-review/pull/5)).
 - `--dry-run` no longer reports `isolated`.
 
 ### Changed
@@ -18,6 +19,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 ### Fixed
 
 - `/end-review` always offers **Return and fix findings** for a code review. Before, it was missing for pull requests and commits, and after any file change.
+- `/end-review` now offers **Return and implement proposal** for an issue. Pi makes the changes in the review's worktree. Before, this choice never appeared for issues ([#5](https://github.com/edxeth/pi-review/pull/5)).
 - You can review uncommitted changes and folders inside a review worktree.
 - You can retry a review that left files in its worktree. The retry gets a new worktree and keeps the old one.
 - Pi settings in a reviewed change can no longer choose the model of its review.
