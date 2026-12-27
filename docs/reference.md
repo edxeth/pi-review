@@ -14,7 +14,7 @@
 
 Issues and pull requests also accept a GitHub URL. Use `--repo OWNER/REPO` to resolve an ambiguous repository.
 
-Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The review starts in that worktree, in the same terminal, with Pi's normal tools, so it can also run tests. Nothing in Pi restricts a review of someone else's code: a command it runs has your permissions.
+Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The review starts in that worktree, normally in the same terminal, with Pi's normal tools, so it can also run tests. Nothing in Pi restricts a review of someone else's code: a command it runs has your permissions.
 
 Worktrees have short names, such as `~/.local/state/pi-review/worktrees/my-app/pr-17`. A second review of the same pull request gets `pr-17-2`. Use the CLI option `--worktree-root` to choose another folder.
 

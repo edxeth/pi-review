@@ -39,7 +39,7 @@ function session(t) {
  * Load the extension into a fake Pi. A launch starts it as the managed session of that job. `resumed` holds the entries
  * of a saved session that Pi switches to.
  */
-function open(cwd, launch, { resumed, commands = ["review"] } = {}) {
+function open(cwd, launch, { resumed, previousSessionFile, loaded = true, commands = ["review"] } = {}) {
 	const handlers = {},
 		entries = resumed ?? [],
 		switched = [],
@@ -77,12 +77,18 @@ function open(cwd, launch, { resumed, commands = ["review"] } = {}) {
 			setEditorText() {},
 		},
 		navigateTree: async () => ({ cancelled: false }),
-		// Like Pi: load the extension again in the folder that the saved session names.
-		switchSession: async (file) => {
+		// Like Pi: load the extension again in the folder that the saved session names, then run the callback.
+		switchSession: async (file, options) => {
 			const [header, ...saved] = readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
-			const next = open(header.cwd, undefined, { resumed: saved, commands: s.nextCommands });
+			const next = open(header.cwd, undefined, {
+				resumed: saved,
+				previousSessionFile: ctx.sessionManager.getSessionFile(),
+				loaded: s.nextLoaded,
+				commands: s.nextCommands,
+			});
 			switched.push(next);
 			await next.started;
+			await options?.withSession?.(next.ctx);
 			return { cancelled: false };
 		},
 		shutdown: () => {
@@ -133,8 +139,9 @@ function open(cwd, launch, { resumed, commands = ["review"] } = {}) {
 		notices,
 		choices,
 	};
+	if (!loaded) return s;
 	review(pi);
-	s.started = handlers.session_start({ reason: resumed ? "resume" : "startup" }, ctx);
+	s.started = handlers.session_start({ reason: resumed ? "resume" : "startup", previousSessionFile }, ctx);
 	return s;
 }
 test("direct review retains a quoted folder path as one target", async (t) => {
@@ -467,6 +474,75 @@ test("when Pi stays in the current session, the job can still be started with th
 	const job = await preparedJob(s);
 	assert.equal((await readStatus(job)).phase, "prepared");
 	assert.deepEqual(readdirSync(job.sessionDir), [], "no session is left that never started");
+});
+
+for (const flag of ["--approve", "-a"]) {
+	test("reviewed code is not opened in a Pi process that trusts every folder: " + flag, withGitHub, async (t) => {
+		session(t);
+		const s = open(published().root);
+		process.argv.push(flag);
+		t.after(() => process.argv.pop());
+		await s.run("pr 7");
+		assert.equal(s.switched.length, 0);
+		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
+	});
+}
+
+for (const [name, file] of [
+	["--no-session", undefined],
+	["no reply was saved yet", join(sandbox, "not-written.jsonl")],
+]) {
+	test("a conversation that is not on disk stays open: " + name, withGitHub, async (t) => {
+		session(t);
+		const s = open(published().root);
+		s.entries.push({ type: "message", id: "1", message: { role: "user" } });
+		s.ctx.sessionManager.getSessionFile = () => file;
+		await s.run("pr 7");
+		assert.equal(s.switched.length, 0);
+		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
+	});
+}
+
+test("a review started from a saved conversation shows the command that reopens it", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	const file = newPath("conversation");
+	writeFileSync(file, "");
+	s.entries.push({ type: "message", id: "1", message: { role: "user" } });
+	s.ctx.sessionManager.getSessionFile = () => file;
+	await s.run("pr 7");
+	const job = await switchedJob(s);
+	const [next] = s.switched;
+	assert.equal((await readStatus(job)).phase, "accepted");
+	assert.equal((await preparedJob(next)).id, job.id);
+	assert.ok(next.notices.some((text) => text.includes("'--session' 'test'")), next.notices.join("; "));
+});
+
+test("a worktree where Pi does not load pi-review reports that the review has not started", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	s.nextLoaded = false;
+	await s.run("pr 7");
+	const job = await switchedJob(s);
+	const [next] = s.switched;
+	assert.equal((await readStatus(job)).phase, "prepared");
+	assert.equal((await preparedJob(next)).id, job.id);
+});
+
+test("keeping an existing review shows the command that opens its conversation", withGitHub, async (t) => {
+	session(t);
+	const { root } = published();
+	const first = open(root);
+	await first.run("pr 7");
+	const job = await switchedJob(first);
+	await first.switched[0].handlers.session_shutdown(); // the user left with /resume
+	assert.equal((await readStatus(job)).phase, "interrupted");
+	const s = open(root);
+	s.choices.push(offered("Keep existing"));
+	await s.run("pr 7");
+	assert.equal(s.switched.length, 0);
+	assert.equal((await preparedJob(s)).id, job.id);
+	assert.match(s.notices.at(-1), /'--session' 'test'/);
 });
 
 test("the picker starts an issue reproduction that the user opted in to", withGitHub, async (t) => {

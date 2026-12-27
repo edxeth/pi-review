@@ -115,9 +115,10 @@ function describeJob(job: Job) {
 	return job.target.kind + " review";
 }
 
-/** How to open a job that this terminal does not open itself. */
-function openingNotice({ job, launch, reused }: Prepared) {
+/** How to open a job that this terminal does not open itself, and why it does not when the user expected it to. */
+function openingNotice({ job, launch, reused }: Prepared, reason?: string) {
 	return (
+		(reason ? reason + "\n" : "") +
 		(reused ? "Existing " : "Prepared ") +
 		describeJob(job) +
 		": " +
@@ -230,7 +231,14 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				"Existing review: " + status.phase + " at " + prepared.job.checkout.root,
 				choices,
 			);
-			if (!choice || choice === "Keep existing review") return undefined;
+			if (choice === "Keep existing review") {
+				// Only an accepted review has a conversation. /resume does not list it.
+				const { sessionId } = status.detail;
+				if (typeof sessionId === "string")
+					ctx.ui.notify("To reopen this review, run:\n" + launchCommand(prepared.launch, sessionId), "info");
+				return undefined;
+			}
+			if (!choice) return undefined;
 			prepared = await prepareJob(cwd, request, {
 				...options,
 				retry: choice === "Retry",
@@ -311,7 +319,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				full,
 				reproduce,
 			});
-			if (prepared && !(await switchToJob(ctx, prepared.job))) ctx.ui.notify(openingNotice(prepared), "warning");
+			if (!prepared) return;
+			const reason = await switchToJob(ctx, prepared.job, prepared.launch);
+			if (reason) ctx.ui.notify(openingNotice(prepared, reason), "warning");
 			return;
 		}
 		const target = await resolveTarget(ctx.cwd, request, { jobId: randomUUID() });
