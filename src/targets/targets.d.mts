@@ -1,3 +1,5 @@
+import type { AsyncLocalStorage } from "node:async_hooks";
+
 /** What a review looks at. */
 export type TargetKind = "issue" | "pr" | "branch" | "commit" | "uncommitted" | "folder";
 
@@ -113,6 +115,7 @@ export type TargetErrorCode =
 	| "AMBIGUOUS_REF"
 	| "AMBIGUOUS_REPO"
 	| "BASE_NOT_FOUND"
+	| "CANCELLED"
 	| "FETCH_FAILED"
 	| "GH_NOT_FOUND"
 	| "GH_TOO_OLD"
@@ -157,6 +160,9 @@ export type TargetErrorCode =
 	| "UNSAFE_CHECKOUT"
 	| "UNTRUSTED_REPOSITORY";
 
+/** Stops the Git and GitHub CLI processes of a call: `cancellation.run(signal, work)`. The call rejects with CANCELLED. */
+export const cancellation: AsyncLocalStorage<AbortSignal | undefined>;
+
 /** An expected failure. The message is safe to show and carries no command output. */
 export class TargetError extends Error {
 	constructor(code: TargetErrorCode, message: string);
@@ -174,6 +180,7 @@ export function identify(cwd: string): Promise<Identity>;
  *
  * @param options.jobId - Letters, digits, "-" and "_". Optional for a dry run.
  * @param options.dryRun - Read metadata only. Creates no refs, objects or files.
+ * @param options.onFetch - Called when the description is read and the fetch of its commits begins.
  */
 export function resolveTarget(
 	cwd: string,
@@ -183,7 +190,7 @@ export function resolveTarget(
 export function resolveTarget(
 	cwd: string,
 	request: Request,
-	options: { readonly jobId: string; readonly dryRun?: false },
+	options: { readonly jobId: string; readonly dryRun?: false; readonly onFetch?: () => void },
 ): Promise<Resolved>;
 export function resolveTarget(
 	cwd: string,

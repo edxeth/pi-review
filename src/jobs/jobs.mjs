@@ -41,7 +41,7 @@ import {
 	writeDraft,
 	writeStatus,
 } from "./state.mjs";
-import { identify, resolveTarget, snapshot } from "../targets/targets.mjs";
+import { cancellation, identify, resolveTarget, snapshot, TargetError } from "../targets/targets.mjs";
 
 export { isUntrustedWorktree, JobError, loadJob, readStatus, writeStatus };
 
@@ -296,7 +296,7 @@ function targetKeyOf(origin, target, variant, followUp) {
 /** See jobs.d.mts. */
 export async function prepareJob(cwd, request, options) {
 	const { selection, instructions, extra, worktreeRoot, secondOpinion = false, retry = false } = options;
-	const { followUp: wantsFollowUp, since, full, reproduce } = options;
+	const { followUp: wantsFollowUp, since, full, reproduce, signal, onStep } = options;
 	if (!isKind(request?.kind)) {
 		throw new JobError("invalid-request", "The review request has no known target kind");
 	}
@@ -321,7 +321,10 @@ export async function prepareJob(cwd, request, options) {
 	let claimed = false;
 	let planned;
 	try {
-		const target = await resolveTarget(cwd, request, { jobId: id });
+		// Only the reading stops at once. What follows is short, and stopping it could leave half a worktree.
+		const target = await cancellation.run(signal, () =>
+			resolveTarget(cwd, request, { jobId: id, onFetch: () => onStep?.("fetch") }),
+		);
 		if (local && target.head !== origin.head) {
 			throw new JobError("checkout-moved", `${origin.root} changed its revision during preparation`, { jobId: id });
 		}
@@ -358,6 +361,9 @@ export async function prepareJob(cwd, request, options) {
 		await writeDraft(state, draft);
 		await advance(state, id, await lastStatus(state, id), "fetched");
 
+		if (signal?.aborted) {
+			throw new TargetError("CANCELLED", "Cancelled.");
+		}
 		const targetKey = join(state, "keys", targetKeyOf(origin, target, variant, followUp));
 		const another = secondOpinion || full;
 		for (;;) {
@@ -372,6 +378,7 @@ export async function prepareJob(cwd, request, options) {
 			}
 		}
 
+		onStep?.("worktree");
 		if (!local) {
 			await createWorktree(draft);
 		}

@@ -213,6 +213,13 @@ test("jobs prepared at the same time each get their own pins", options, async ()
 	assert.equal(pins(root).length, 12);
 });
 
+test("a base branch that is gone from the remote is named as the problem", options, async () => {
+	const { root } = published("acme/gone");
+	github.routes.get("github.com/repos/acme/gone/pulls/7").base.ref = "gone";
+	await assert.rejects(resolveTarget(root, { kind: "pr", ref: "7" }, newJob()), code("BASE_NOT_FOUND"));
+	assert.deepEqual(pins(root), []);
+});
+
 test("a head that differs between GitHub and the remote is refused", options, async () => {
 	const { server, root } = published("acme/race");
 	sh(server, "update-ref", "refs/pull/7/head", "main");

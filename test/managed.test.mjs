@@ -96,6 +96,8 @@ async function fixture({ repo, request, options, reproduction } = {}) {
 		request = { kind: "commit", ref: commit(repo, { code: "new content" }) };
 	}
 	const { job, launch } = await prepareJob(repo, request, { selection, ...options });
+	// Pi's name for the file of the conversation whose ID is "offline".
+	write(job.sessionDir, { "2026-01-02T03-04-05-000Z_offline.jsonl": "" });
 	const entries = [],
 		notices = [];
 	function open({ flag = job.file, commands = ["review"], cwd = launch.cwd } = {}) {
@@ -118,7 +120,7 @@ async function fixture({ repo, request, options, reproduction } = {}) {
 			shutdown: () => {
 				closed = true;
 			},
-			ui: { notify: (text) => notices.push(text) },
+			ui: { notify: (text) => notices.push(text), setWidget() {} },
 			sessionManager: {
 				getSessionFile: () => "test.jsonl",
 				getSessionId: () => "offline",
@@ -252,7 +254,7 @@ for (const phase of ["completed", "interrupted"]) {
 		const next = open();
 		await next.start();
 		assert.deepEqual([next.closed(), next.calls()], [true, 0]);
-		assert.match(notices.at(-1), /'--session' 'offline'/);
+		assert.match(notices.at(-1), /'--session' '[^']+_offline\.jsonl'/);
 		assert.deepEqual(await readStatus(job), before);
 	});
 }
@@ -266,7 +268,7 @@ test("relaunching an interrupted review that left files behind names its saved c
 	const next = open();
 	await next.start();
 	assert.deepEqual([next.closed(), next.calls()], [true, 0]);
-	assert.match(notices.at(-1), /--retry.*'--session' 'offline'/);
+	assert.match(notices.at(-1), /--retry.*'--session' '[^']+_offline\.jsonl'/);
 	assert.equal((await readStatus(job)).phase, "interrupted");
 });
 test("a review does not start outside its worktree", async () => {

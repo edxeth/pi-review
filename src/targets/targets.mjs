@@ -25,7 +25,7 @@ import {
 import { TargetError } from "./process.mjs";
 
 export { assertSafeCheckout, git, identify, isClean, snapshot } from "./git.mjs";
-export { TargetError } from "./process.mjs";
+export { cancellation, TargetError } from "./process.mjs";
 
 const DEFAULT_COMMIT_LIMIT = 200;
 
@@ -62,13 +62,13 @@ const defined = (object) => Object.fromEntries(Object.entries(object).filter(([,
 const remoteSource = (repo, remote) => remote ?? `https://${formatRepository(repo)}.git`;
 
 /** See targets.d.mts. */
-export async function resolveTarget(cwd, request, { jobId, dryRun = false } = {}) {
+export async function resolveTarget(cwd, request, { jobId, dryRun = false, onFetch } = {}) {
 	checkRequest(request);
 	if (!dryRun && (typeof jobId !== "string" || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(jobId))) {
 		throw new TargetError("INVALID_JOB_ID", "A job ID must use letters, digits, - and _.");
 	}
 	const identity = await identify(cwd);
-	const context = { cwd, identity, request, jobId, dryRun };
+	const context = { cwd, identity, request, jobId, dryRun, onFetch };
 	const target = await RESOLVERS[request.kind](context);
 	const { notices = [], unresolved = [], ...fields } = target;
 	return defined({
@@ -127,22 +127,19 @@ const RESOLVERS = {
 		const pr = await readPullRequest(root, repo, number);
 		const sourceRef = `refs/pull/${number}/head`;
 		const baseRef = `refs/heads/${pr.baseBranch}`;
-		const live = await remoteRefs(root, source, [sourceRef, baseRef]);
-		if (live.get(sourceRef) !== pr.head) {
+		const live = await liveRefs(context, root, source, {
+			head: { ref: sourceRef, oid: pr.head },
+			base: { ref: baseRef },
+		});
+		if (live.head !== pr.head) {
 			throw new TargetError(
 				"REVISION_CHANGED",
 				"GitHub and the remote report different head commits for this pull request. Try again.",
 			);
 		}
-		const liveBase = live.get(baseRef);
+		const liveBase = live.base;
 		if (!liveBase) {
 			throw new TargetError("BASE_NOT_FOUND", "The base branch of this pull request no longer exists.");
-		}
-		if (!context.dryRun) {
-			await pinRemoteRefs(root, source, context.jobId, randomUUID(), {
-				head: { ref: sourceRef, oid: pr.head },
-				base: { ref: baseRef, oid: liveBase },
-			});
 		}
 		// A merged base branch contains the head, so its live tip would hide every change.
 		const merged = pr.state === "merged";
@@ -196,16 +193,44 @@ const RESOLVERS = {
 			return { ...details, head: baseline.oid, source: context.request.base, sourceRef: baseline.ref, remote: false };
 		}
 		const sourceRef = `refs/heads/${defaultBranch}`;
-		const head = (await remoteRefs(root, source, [sourceRef])).get(sourceRef);
+		const { head } = await liveRefs(context, root, source, { head: { ref: sourceRef } });
 		if (!head) {
 			throw new TargetError("BASE_NOT_FOUND", "The default branch of this repository does not exist.");
-		}
-		if (!context.dryRun) {
-			await pinRemoteRefs(root, source, context.jobId, randomUUID(), { head: { ref: sourceRef, oid: head } });
 		}
 		return { ...details, head, source: defaultBranch, sourceRef, remote: true };
 	},
 };
+
+/**
+ * Read the current commits of remote refs by name, and pin them unless this is a dry run. A missing ref has no entry.
+ */
+async function liveRefs({ dryRun, jobId, onFetch }, root, source, wanted) {
+	const read = async () => {
+		const live = await remoteRefs(
+			root,
+			source,
+			Object.values(wanted).map(({ ref }) => ref),
+		);
+		return Object.fromEntries(Object.entries(wanted).map(([name, { ref }]) => [name, live.get(ref)]));
+	};
+	if (dryRun) {
+		return read();
+	}
+	onFetch?.();
+	try {
+		return await pinRemoteRefs(root, source, jobId, randomUUID(), wanted);
+	} catch (error) {
+		if (error.code !== "FETCH_FAILED") {
+			throw error;
+		}
+		// git fetch does not say whether a ref is missing. Ask, so that the caller can name it.
+		const live = await read();
+		if (Object.values(live).every(Boolean)) {
+			throw error;
+		}
+		return live;
+	}
+}
 
 async function locate({ identity: { root }, request }) {
 	const { number, repo: url } = parseReference(request.kind, request.ref);
@@ -256,12 +281,14 @@ async function isCurrent(root, resolved) {
 		}
 		return (await remoteRefs(root, source, [sourceRef])).get(sourceRef) === head;
 	}
-	const pr = await readPullRequest(root, repo, number);
+	const [pr, live] = await Promise.all([
+		readPullRequest(root, repo, number),
+		remoteRefs(root, source, [sourceRef, baseRef]),
+	]);
 	const wasMerged = resolved.state === "merged";
 	if (pr.head !== head || `refs/heads/${pr.baseBranch}` !== baseRef || (pr.state === "merged") !== wasMerged) {
 		return false;
 	}
-	const live = await remoteRefs(root, source, [sourceRef, baseRef]);
 	return live.get(sourceRef) === head && (wasMerged || live.get(baseRef) === base);
 }
 
