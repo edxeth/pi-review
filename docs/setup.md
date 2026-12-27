@@ -28,7 +28,7 @@ If the repository has multiple remotes, add `--repo OWNER/REPO` to the review co
 
 ## Review a project you trust
 
-Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. A review uses Pi's normal tools and loads the `AGENTS.md` of the reviewed change. Pi's own [project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) setting decides whether extensions and settings in that change load too. With `defaultProjectTrust` set to `always`, they load without a question.
+Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. A review uses Pi's normal tools and loads the `AGENTS.md` of the reviewed change. Pi's own [project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) setting decides whether extensions and settings in that change load too. With `defaultProjectTrust` set to `always`, they load without a question. If settings in the change choose a default model, pi-review uses the review's model or the default in your own Pi settings instead. If you have neither, the review does not start.
 
 1. Open `/review settings project` in your development checkout.
 2. Choose a target and change its model or thinking level.

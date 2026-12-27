@@ -24,6 +24,7 @@ import {
 	chooseProfile,
 	configureSettings,
 	currentSelection,
+	replaceProjectModel,
 	restoreSelection,
 } from "./settings-ui.ts";
 import { managedReview, launchCommand } from "./managed.ts";
@@ -134,6 +135,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	}
 
 	const managed = managedReview(pi, async (ctx, job) => {
+		if (ctx.isProjectTrusted() && (await isUntrustedWorktree(ctx.cwd))) await replaceProjectModel(pi, ctx, job.selection);
 		await start(ctx, job.target, job.selection, job.instructions ?? job.extra, job);
 	});
 

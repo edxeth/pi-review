@@ -19,6 +19,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - `/end-review` always offers **Return and fix findings** for a code review. Before, it was missing for pull requests and commits, and after any file change.
 - You can review uncommitted changes and folders inside a review worktree.
 - You can retry a review that left files in its worktree. The retry gets a new worktree and keeps the old one.
+- Pi settings in a reviewed change can no longer choose the model of its review.
 
 ## [0.1.0] - 2026-12-27
 
