@@ -11,7 +11,7 @@ import {
 	statOf,
 	worktreeNames,
 } from "./state.mjs";
-import { assertSafeCheckout, git, identify, inspect, snapshot } from "../targets/targets.mjs";
+import { assertSafeCheckout, git, identify, inspect, inTurn, snapshot } from "../targets/targets.mjs";
 
 /** Canonical path, also for a path whose last parts do not exist yet. */
 async function canonical(path) {
@@ -158,13 +158,23 @@ async function linkedGitDir(directory) {
 /** Create the planned worktree. */
 export async function createWorktree(job) {
 	const { root, head, branch } = job.checkout;
-	try {
-		// Quiet: when this process is killed, Git can still finish. Its message would fail on the closed pipe, and Git
-		// would then remove the worktree again, perhaps after another process has found it complete.
-		await git(job.origin.root, ["worktree", "add", "--quiet", "--no-track", "-b", branch, "--", root, head]);
-	} catch (error) {
-		throw new JobError("worktree-failed", `Git could not create the worktree ${root}`, { jobId: job.id, cause: error });
-	}
+	const { origin } = job;
+	await inTurn(origin.commonDir, "git worktree add", async (onExit) => {
+		// Checked for the plan too, but filters can have been configured during the wait.
+		await assertSafeCheckout(origin.root, head);
+		const args = ["worktree", "add", "--quiet", "--no-track", "-b", branch, "--", root, head];
+		try {
+			// Quiet: when this process is killed, Git can still finish. Its message would fail on the closed pipe, and Git
+			// would then remove the worktree again, perhaps after another process has found it complete.
+			// Accepted limit: that Git no longer has the turn, so a command that starts while it registers the worktree can fail.
+			await git(origin.root, args, { onExit });
+		} catch (error) {
+			throw new JobError("worktree-failed", `Git could not create the worktree ${root}`, {
+				jobId: job.id,
+				cause: error,
+			});
+		}
+	});
 }
 
 /** Recognize a finished worktree also when the user moves it. */

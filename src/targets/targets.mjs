@@ -26,6 +26,7 @@ import { TargetError } from "./process.mjs";
 
 export { assertSafeCheckout, git, identify, inspect, snapshot } from "./git.mjs";
 export { cancellation, TargetError } from "./process.mjs";
+export { inTurn } from "./turn.mjs";
 
 const DEFAULT_COMMIT_LIMIT = 200;
 
@@ -124,11 +125,11 @@ const RESOLVERS = {
 	},
 
 	pr: async (context) => {
-		const { root, number, repo, source, remote, notices } = await locate(context);
+		const { root, number, repo, from, remote, notices } = await locate(context);
 		const pr = await readPullRequest(root, repo, number);
 		const sourceRef = `refs/pull/${number}/head`;
 		const baseRef = `refs/heads/${pr.baseBranch}`;
-		const live = await liveRefs(context, root, source, {
+		const live = await liveRefs(context, root, from, {
 			head: { ref: sourceRef, oid: pr.head },
 			base: { ref: baseRef },
 		});
@@ -180,7 +181,7 @@ const RESOLVERS = {
 	},
 
 	issue: async (context) => {
-		const { root, number, repo, source, remote, defaultBranch, notices } = await locate(context);
+		const { root, number, repo, from, remote, defaultBranch, notices } = await locate(context);
 		const { notices: issueNotices, ...issue } = await readIssue(root, repo, number);
 		const details = {
 			...issue,
@@ -194,7 +195,7 @@ const RESOLVERS = {
 			return { ...details, head: baseline.oid, source: context.request.base, sourceRef: baseline.ref, remote: false };
 		}
 		const sourceRef = `refs/heads/${defaultBranch}`;
-		const { head } = await liveRefs(context, root, source, { head: { ref: sourceRef } });
+		const { head } = await liveRefs(context, root, from, { head: { ref: sourceRef } });
 		if (!head) {
 			throw new TargetError("BASE_NOT_FOUND", "The default branch of this repository does not exist.");
 		}
@@ -205,11 +206,11 @@ const RESOLVERS = {
 /**
  * Read the current commits of remote refs by name, and pin them unless this is a dry run. A missing ref has no entry.
  */
-async function liveRefs({ dryRun, jobId, onFetch }, root, source, wanted) {
+async function liveRefs({ dryRun, jobId, onFetch }, root, from, wanted) {
 	const read = async () => {
 		const live = await remoteRefs(
 			root,
-			source,
+			from.source,
 			Object.values(wanted).map(({ ref }) => ref),
 		);
 		return Object.fromEntries(Object.entries(wanted).map(([name, { ref }]) => [name, live.get(ref)]));
@@ -219,7 +220,7 @@ async function liveRefs({ dryRun, jobId, onFetch }, root, source, wanted) {
 	}
 	onFetch?.();
 	try {
-		return await pinRemoteRefs(root, source, jobId, randomUUID(), wanted);
+		return await pinRemoteRefs(root, from, jobId, randomUUID(), wanted);
 	} catch (error) {
 		if (error.code !== "FETCH_FAILED") {
 			throw error;
@@ -236,7 +237,8 @@ async function liveRefs({ dryRun, jobId, onFetch }, root, source, wanted) {
 async function locate({ identity: { root }, request }) {
 	const { number, repo: url } = parseReference(request.kind, request.ref);
 	const found = await resolveRepository(root, { explicit: request.repo, url });
-	return { root, number, ...found, source: remoteSource(found.repo, found.remote) };
+	const from = { source: remoteSource(found.repo, found.remote), url: found.remoteUrl };
+	return { root, number, ...found, from };
 }
 
 /** See targets.d.mts. */

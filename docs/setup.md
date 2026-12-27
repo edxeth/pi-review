@@ -1,6 +1,6 @@
 # Set up pi-review
 
-Use Pi 1.12 or later and Node.js 22.19 or later on Linux or macOS. Use Git 2.40 or later for repositories with Git filters. Other repositories require Git 2.31 or later.
+Use Pi 1.12 or later and Node.js 22.19 or later on Linux or macOS. Use Git 2.40 or later for repositories with Git filters. Other repositories require Git 2.31 or later. On Linux, reviews of pull requests, issues, branches and commits in their own worktree also need `flock` from util-linux, which most distributions include. With the `flock` of BusyBox, a lock error looks like a busy repository until the wait ends after 30 minutes.
 
 ## Switch from Earendil's extension
 

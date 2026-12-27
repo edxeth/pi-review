@@ -69,12 +69,16 @@ export const stateOf = (repo) => [
 export const linkedWorktrees = (repo) =>
 	Array.from(git(repo, "worktree", "list", "--porcelain").matchAll(/^worktree (.+)/gm), ([, path]) => path).slice(1);
 
-export function runWorker(operation, { stop, agentDir = process.env.PI_CODING_AGENT_DIR } = {}) {
-	const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir };
+export function runWorker(
+	operation,
+	{ stop, agentDir = process.env.PI_CODING_AGENT_DIR, home = process.env.HOME, onSpawn } = {},
+) {
+	const env = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: agentDir };
 	return new Promise((resolve) => {
 		const args = [worker, JSON.stringify(operation), ...(stop ? [String(stop)] : [])];
-		execFile(process.execPath, args, { env }, (error, stdout) =>
+		const child = execFile(process.execPath, args, { env }, (error, stdout) =>
 			resolve(stdout ? JSON.parse(stdout) : { killed: error?.signal }),
 		);
+		onSpawn?.(child);
 	});
 }

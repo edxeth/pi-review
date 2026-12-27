@@ -8,9 +8,10 @@ export class TargetError extends Error {
 	/**
 	 * @param {string} code - Stable machine-readable code.
 	 * @param {string} message - Safe text that names the operation and the remedy.
+	 * @param {ErrorOptions} [options] - The `cause`, when another failure came first.
 	 */
-	constructor(code, message) {
-		super(message);
+	constructor(code, message, options) {
+		super(message, options);
 		this.name = "TargetError";
 		this.code = code;
 	}
@@ -22,7 +23,7 @@ export class TargetError extends Error {
  * @type {AsyncLocalStorage<AbortSignal | undefined>}
  */
 export const cancellation = new AsyncLocalStorage();
-const cancelled = () => new TargetError("CANCELLED", "Cancelled.");
+export const cancelled = () => new TargetError("CANCELLED", "Cancelled.");
 
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const KILL_GRACE_MS = 2000;
@@ -59,10 +60,12 @@ function absolutePath(value) {
  *
  * @param {string} executable - Program name, found on the absolute entries of PATH.
  * @param {readonly string[]} args - Argument array.
- * @param {{cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number, input?: Buffer | string}} options - Execution options.
+ * @param {{cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number, input?: Buffer | string, inherit?: number,
+ *   onExit?: () => void}} options - Execution options. The program gets the open file `inherit` as descriptor 3. `onExit`
+ *   is called when it has ended, which can be before its descendants have closed its output and this call returns.
  * @returns {Promise<{exitCode: number, stdout: Buffer, stderr: string}>} The result, also for a nonzero exit.
  */
-export async function run(executable, args, { cwd, env, timeoutMs, input }) {
+export async function run(executable, args, { cwd, env, timeoutMs, input, inherit, onExit = () => {} }) {
 	const signal = cancellation.getStore();
 	const cwdStats = await stat(cwd).catch(() => null);
 	if (!cwdStats?.isDirectory()) {
@@ -81,8 +84,9 @@ export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 			// Bun would search a default of its own for an empty PATH, so name a directory that does not exist.
 			env: { ...env, PATH: absolutePath(env.PATH) || "/nonexistent" },
 			detached: true,
-			stdio: ["pipe", "pipe", "pipe"],
+			stdio: ["pipe", "pipe", "pipe", ...(inherit === undefined ? [] : [inherit])],
 		});
+		child.on("exit", () => onExit());
 		const label = `${executable} ${args[0] ?? ""}`.trim();
 		/** @type {Buffer[]} */
 		const stdout = [];

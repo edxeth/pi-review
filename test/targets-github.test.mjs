@@ -3,8 +3,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { createWorktree } from "../src/jobs/checkout.mjs";
 import { parseReference, parseRemoteUrl } from "../src/targets/github.mjs";
-import { checkFreshness, listTargets, resolveTarget, snapshot } from "../src/targets/targets.mjs";
+import { cancellation, checkFreshness, listTargets, resolveTarget, snapshot } from "../src/targets/targets.mjs";
+import { holdableGit, settled, until } from "./support/held-git.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh, write } from "./support/target-repos.mjs";
 
 // These tests run the real gh against a local server. Git reaches "GitHub" through url.<path>.insteadOf.
@@ -222,6 +224,90 @@ test("jobs prepared at the same time each get their own pins", options, async ()
 	);
 	assert.deepEqual(new Set(targets.map((target) => target.head)), new Set([head]));
 	assert.equal(pins(root).length, 12);
+});
+
+/** Create the worktree of another review at the current commit. */
+function addWorktree(root) {
+	const origin = { root, commonDir: path.join(root, ".git") };
+	return createWorktree({
+		id: "other",
+		origin,
+		checkout: { root: newPath("worktree"), head: sh(root, "rev-parse", "HEAD"), branch: "review-other" },
+	});
+}
+
+/** Hold Git while it creates the worktree of another review. */
+async function heldWorktree(t, root) {
+	const held = await holdableGit(t, newPath("bin"));
+	const at = sh(root, "rev-parse", "HEAD");
+	const release = await held.hold(at, { partial: true });
+	const worktree = addWorktree(root);
+	await until(async () => (await held.started()).includes(at), "git worktree add");
+	return {
+		...held,
+		finish: async () => {
+			await release();
+			await worktree;
+		},
+	};
+}
+
+test("a fetch waits while the worktree of another review is created", options, async (t) => {
+	const { root, head } = published("acme/turns");
+	const { untilWaiting, finish } = await heldWorktree(t, root);
+	const fetched = resolveTarget(root, { kind: "pr", ref: "7" }, newJob()).then(
+		(target) => target.head,
+		(error) => error.code,
+	);
+	await untilWaiting("git fetch", "fetch", fetched);
+	await finish();
+	assert.equal(await fetched, head);
+});
+
+test("a remote that changes while the fetch waits is refused", options, async (t) => {
+	const { root } = published("acme/before");
+	const { server } = published("acme/after");
+	const { started, untilWaiting, finish } = await heldWorktree(t, root);
+	const fetched = resolveTarget(root, { kind: "issue", ref: "42" }, newJob()).then(
+		(target) => `pinned ${target.head} as ${target.repo}`,
+		(error) => error.code,
+	);
+	await untilWaiting("git fetch", "fetch", fetched);
+	sh(root, "remote", "set-url", "origin", server);
+	await finish();
+	assert.equal(await fetched, "REMOTE_CHANGED");
+	assert.ok(!(await started()).includes("fetch"));
+	assert.deepEqual(pins(root), []);
+});
+
+test("a fetch can be cancelled while it waits for its turn", options, async (t) => {
+	const { root } = published("acme/waits");
+	const { started, untilWaiting, finish } = await heldWorktree(t, root);
+	const abort = new AbortController();
+	const fetched = cancellation
+		.run(abort.signal, () => resolveTarget(root, { kind: "pr", ref: "7" }, newJob()))
+		.catch((error) => error.code);
+	await untilWaiting("git fetch", "fetch", fetched);
+	abort.abort();
+	assert.equal(await settled(fetched, "the cancellation"), "CANCELLED");
+	await finish();
+	assert.ok(!(await started()).includes("fetch"));
+});
+
+test("a running fetch keeps its turn until it is cancelled", options, async (t) => {
+	const { root } = published("acme/cancels");
+	const { started, hold, untilWaiting } = await holdableGit(t, newPath("bin"));
+	await hold("fetch");
+	const abort = new AbortController();
+	const fetched = cancellation
+		.run(abort.signal, () => resolveTarget(root, { kind: "pr", ref: "7" }, newJob()))
+		.catch((error) => error.code);
+	await until(async () => (await started()).includes("fetch"), "git fetch");
+	const worktree = addWorktree(root);
+	await untilWaiting("git worktree add", sh(root, "rev-parse", "HEAD"), worktree);
+	abort.abort();
+	assert.equal(await settled(fetched, "the cancellation"), "CANCELLED");
+	await settled(worktree, "the worktree of the other review");
 });
 
 test("a base branch that is gone from the remote is named as the problem", options, async () => {
