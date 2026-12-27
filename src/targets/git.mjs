@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
-import { run, TargetError } from "./target-process.mjs";
+import { run, TargetError } from "./process.mjs";
 
 const LOCAL_TIMEOUT_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 60_000;

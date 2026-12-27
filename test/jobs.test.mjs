@@ -12,16 +12,17 @@ import {
 	loadJob,
 	prepareJob,
 	readStatus,
+	retryJob,
 	verifyJob,
 	writeStatus,
-} from "../lib/jobs.mjs";
+} from "../src/jobs/jobs.mjs";
 
 // The user's own Git configuration must not change the results.
 for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 
-const worker = fileURLToPath(new URL("jobs-worker.mjs", import.meta.url));
+const worker = fileURLToPath(new URL("./support/jobs-worker.mjs", import.meta.url));
 const selection = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
 const options = { selection };
 
@@ -280,12 +281,6 @@ test("a job whose Pi process has ended can be resumed or retried, a running one 
 	await rejectsWith(prepareJob(repo, feature, { ...options, retry: true }), "job-active");
 	await writeStatus(job, "failed", { code: "provider-error" });
 
-	const edited = join(job.checkout.root, "a.txt");
-	await writeFile(edited, "unfinished work\n");
-	await rejectsWith(prepareJob(repo, feature, { ...options, retry: true }), "checkout-changed");
-	assert.equal(await readFile(edited, "utf8"), "unfinished work\n");
-	git(job.checkout.root, "restore", "a.txt");
-
 	const plain = await prepareJob(repo, feature, options);
 	assert.deepEqual([plain.job.id, plain.reused, (await readStatus(job)).phase], [job.id, true, "failed"]);
 	await rejectsWith(writeStatus(job, "launched"), "invalid-transition");
@@ -295,6 +290,28 @@ test("a job whose Pi process has ended can be resumed or retried, a running one 
 	const { phase, attempt, detail } = await readStatus(job);
 	assert.deepEqual({ phase, attempt, detail }, { phase: "prepared", attempt: 2, detail: {} });
 	await writeStatus(job, "launched");
+});
+
+test("a retry of a review that left files behind gets a new worktree and keeps the old one", async (t) => {
+	const { repo, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, options);
+	await writeStatus(job, "failed", { code: "provider-error" });
+	const edited = join(job.checkout.root, "a.txt");
+	const report = join(job.checkout.root, "coverage", "out.txt");
+	await writeFile(edited, "unfinished work\n");
+	await mkdir(dirname(report));
+	await writeFile(report, "coverage\n");
+	await rejectsWith(retryJob(job), "checkout-changed");
+
+	const next = await prepareJob(repo, feature, { ...options, retry: true });
+	assert.deepEqual([next.reused, (await readStatus(next.job)).phase], [false, "prepared"]);
+	assert.notEqual(next.job.checkout.root, job.checkout.root);
+	assert.equal(next.job.target.head, job.target.head);
+	await verifyJob(next.job);
+	assert.deepEqual([await readFile(edited, "utf8"), await readFile(report, "utf8")], ["unfinished work\n", "coverage\n"]);
+	assert.equal((await readStatus(job)).phase, "failed");
+	const again = await prepareJob(repo, feature, { ...options, retry: true });
+	assert.deepEqual([again.job.id, again.reused], [next.job.id, true]);
 });
 
 test("a retry never resets a completed review", async (t) => {

@@ -13,10 +13,10 @@ import {
 	repositoryName,
 	verifyJob as verifyCheckout,
 	verifyPlacement,
-} from "./jobs-checkout.mjs";
+} from "./checkout.mjs";
 import { resolveFollowUp, verifyFollowUp } from "./follow-up.mjs";
-import { append, readLast } from "./jobs-journal.mjs";
-import { processState } from "./jobs-process.mjs";
+import { append, readLast } from "./journal.mjs";
+import { processState } from "./process.mjs";
 import {
 	advance,
 	agentDirOverride,
@@ -40,8 +40,8 @@ import {
 	statOf,
 	writeDraft,
 	writeStatus,
-} from "./jobs-state.mjs";
-import { identify, resolveTarget, snapshot } from "./targets.mjs";
+} from "./state.mjs";
+import { identify, resolveTarget, snapshot } from "../targets/targets.mjs";
 
 export { isUntrustedWorktree, JobError, loadJob, readStatus, writeStatus };
 
@@ -158,7 +158,17 @@ export async function retryJob(job) {
 	if (!last || !["launched", "accepted", "active", "waiting", "failed", "cancelled", "interrupted"].includes(last.record.phase)) {
 		throw new JobError("invalid-transition", "Only an unfinished attempt can be retried", {jobId: job.id});
 	}
-	await reopen(state,job,last);
+	try {
+		await reopen(state, job, last);
+	} catch (cause) {
+		// This job is bound to its checkout, so only a new job can start over beside the files that were left there.
+		if (cause?.code !== "checkout-changed") throw cause;
+		throw new JobError(
+			"checkout-changed",
+			`${cause.message}. Review the same target again with --retry instead of resuming this job: that keeps these files and starts over`,
+			{ jobId: job.id, cause },
+		);
+	}
 }
 
 /** The job to hand out again instead of a new one, or undefined when a new one is due. */
@@ -184,7 +194,13 @@ async function reuse(state, id, { retry, another }) {
 			throw error;
 		}
 	} else if (retry && phase !== "completed") {
-		await reopen(state, job, last);
+		try {
+			await reopen(state, job, last);
+		} catch (error) {
+			// A review may run tests, which can leave files. They stay in the old worktree; the retry gets a new one.
+			if (error?.code !== "checkout-changed" || !hasOwnWorktree(job)) throw error;
+			return undefined;
+		}
 	}
 	return job;
 }

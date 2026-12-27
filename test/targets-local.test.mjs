@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { run } from "../lib/target-process.mjs";
+import { run } from "../src/targets/process.mjs";
 import {
 	assertSafeCheckout, checkFreshness, git, identify, isClean, listTargets, resolveTarget, snapshot,
-} from "../lib/targets.mjs";
+} from "../src/targets/targets.mjs";
 import { commit, newPath, newRepo, sandbox, sh, tripwire, write } from "./support/target-repos.mjs";
 
 const job = { jobId: "job-1" };

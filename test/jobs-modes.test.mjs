@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { loadJob, prepareJob, readStatus, retryJob, verifyJob, writeStatus } from "../lib/jobs.mjs";
+import { loadJob, prepareJob, readStatus, retryJob, verifyJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh, write } from "./support/target-repos.mjs";
 
 // Review modes run against the real gh and a local server, like targets-github.test.mjs.

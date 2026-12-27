@@ -1,6 +1,6 @@
 import type { FollowUp, FollowUpErrorCode } from "./follow-up.mjs";
-import type { Selection } from "./settings.mjs";
-import type { Identity, Request, Resolved } from "./targets.mjs";
+import type { Selection } from "../settings.mjs";
+import type { Identity, Request, Resolved } from "../targets/targets.mjs";
 
 /** One prepared review. It never changes after it is stored; progress is in its status. */
 export type Job = {
@@ -90,7 +90,7 @@ export type PrepareOptions = {
 	readonly worktreeRoot?: string;
 	/** Ask for a separate review of a target that already has one. */
 	readonly secondOpinion?: boolean;
-	/** Make an earlier job of this request that did not complete launchable again. */
+	/** Make an earlier job of this request that did not complete launchable again, or replace it when its files changed. */
 	readonly retry?: boolean;
 };
 
@@ -142,7 +142,8 @@ export class JobError extends Error {
  * mode and follow-up baseline give the same job (`reused: true`) in whatever phase it is: read its status before
  * offering a launch. `full` and `secondOpinion` reuse only a job that was not launched yet. With `retry`,
  * a job that failed, was cancelled or lost its process becomes `prepared` again when its checkout is
- * unchanged. A completed job is never reset. PRs, issues, branches and commits get a new worktree
+ * unchanged. When files in its own worktree changed, a new job with a new worktree replaces it (`reused: false`), and
+ * the old worktree and conversation stay. A completed job is never reset. PRs, issues, branches and commits get a new worktree
  * and branch; no existing checkout, branch or file is changed or removed, also after a failure.
  *
  * Preparing does not start Pi. Call `writeStatus(job, "launched")` before starting it.
@@ -155,7 +156,7 @@ export function prepareJob(
 	options: PrepareOptions,
 ): Promise<{ job: Job; launch: Launch; reused: boolean }>;
 
-/** Retry the same unfinished job after checking its owner and checkout. */
+/** Retry the same unfinished job after checking its owner and checkout. Changed files refuse it: see `prepareJob`. */
 export function retryJob(job: Job): Promise<void>;
 
 /** Read a prepared job. Only a file in pi-review's private state directory is accepted. */

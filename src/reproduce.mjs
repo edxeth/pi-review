@@ -5,8 +5,8 @@ import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { gitRaw, splitNul } from "./target-git.mjs";
-import { run } from "./target-process.mjs";
+import { gitRaw, splitNul } from "./targets/git.mjs";
+import { run } from "./targets/process.mjs";
 
 /** See reproduce.d.mts. */
 export class ReproduceError extends Error {

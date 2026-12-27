@@ -1,8 +1,8 @@
 import { mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createExclusive } from "./jobs-journal.mjs";
-import { defaultWorktreeRoot, digest, findState, registries, isLocalKind, JobError, statOf, worktreeNames } from "./jobs-state.mjs";
-import { assertSafeCheckout, git, identify, isClean, snapshot } from "./targets.mjs";
+import { createExclusive } from "./journal.mjs";
+import { defaultWorktreeRoot, digest, findState, registries, isLocalKind, JobError, statOf, worktreeNames } from "./state.mjs";
+import { assertSafeCheckout, git, identify, isClean, snapshot } from "../targets/targets.mjs";
 
 /** Canonical path, also for a path whose last parts do not exist yet. */
 async function canonical(path) {
@@ -53,7 +53,7 @@ export function repositoryName(commonDir) {
  * Reserve a readable place for a new worktree: <root>/<repository>/pr-31, or pr-31-2 when that name was used before.
  * A path is never handed out twice, also not to another agent directory, so an old job cannot mean a newer worktree.
  *
- * @returns {Promise<import("./targets.mjs").Identity>} The checkout as it has to be once it exists.
+ * @returns {Promise<import("../targets/targets.mjs").Identity>} The checkout as it has to be once it exists.
  */
 export async function planWorktree(state, origin, target, id, worktreeRoot) {
 	if (worktreeRoot !== undefined && !isAbsolute(worktreeRoot)) {

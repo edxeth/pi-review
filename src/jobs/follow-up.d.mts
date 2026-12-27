@@ -1,5 +1,5 @@
 import type { Job } from "./jobs.mjs";
-import type { Request, Resolved } from "./targets.mjs";
+import type { Request, Resolved } from "../targets/targets.mjs";
 
 /** The later part of a pull request that a review concentrates on: `from`..head. */
 export type FollowUp =

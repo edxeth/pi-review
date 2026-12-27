@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { parseReference, parseRemoteUrl } from "../lib/target-github.mjs";
-import { checkFreshness, listTargets, resolveTarget, snapshot } from "../lib/targets.mjs";
+import { parseReference, parseRemoteUrl } from "../src/targets/github.mjs";
+import { checkFreshness, listTargets, resolveTarget, snapshot } from "../src/targets/targets.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh, write } from "./support/target-repos.mjs";
 
 // These tests run the real gh against a local server. Git reaches "GitHub" through url.<path>.insteadOf.

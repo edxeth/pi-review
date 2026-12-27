@@ -1,7 +1,7 @@
-import type { FollowUp } from "./lib/follow-up.mjs";
-import type { Selection } from "./lib/settings.mjs";
-import type { Resolved } from "./lib/targets.mjs";
-import { git } from "./lib/targets.mjs";
+import type { FollowUp } from "../jobs/follow-up.mjs";
+import type { Selection } from "../settings.mjs";
+import type { Resolved } from "../targets/targets.mjs";
+import { git } from "../targets/targets.mjs";
 
 const HUMAN_CALLOUTS = `- **This change adds a database migration:** <files/details>
 - **This change introduces a new dependency:** <package(s)/details>

@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import {
 	commitComparison, gitRaw, hasCommit, identify, ignoredPaths, isClean, mergeBase, pinRemoteRefs, remoteRefs, resolvePaths,
 	resolveRevision, snapshot, upstreamDrift,
-} from "./target-git.mjs";
-import { formatRepository, listOpen, parseReference, readIssue, readPullRequest, resolveRepository } from "./target-github.mjs";
-import { TargetError } from "./target-process.mjs";
+} from "./git.mjs";
+import { formatRepository, listOpen, parseReference, readIssue, readPullRequest, resolveRepository } from "./github.mjs";
+import { TargetError } from "./process.mjs";
 
-export { assertSafeCheckout, git, identify, isClean, snapshot } from "./target-git.mjs";
-export { TargetError } from "./target-process.mjs";
+export { assertSafeCheckout, git, identify, isClean, snapshot } from "./git.mjs";
+export { TargetError } from "./process.mjs";
 
 const DEFAULT_COMMIT_LIMIT = 200;
 

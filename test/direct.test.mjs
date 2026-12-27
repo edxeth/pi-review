@@ -6,8 +6,8 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import review from "../review.ts";
-import { loadJob, prepareJob, readStatus, writeStatus } from "../lib/jobs.mjs";
-import { chooseMode } from "../selector.ts";
+import { loadJob, prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
+import { chooseMode } from "../src/extension/selector.ts";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
 function session(t) {
@@ -35,22 +35,27 @@ function session(t) {
 	return { ...open(cwd), agentDir };
 }
 
+const offline = { provider: "local", id: "offline", reasoning: true };
+
 /**
  * Load the extension into a fake Pi. A launch starts it as the managed session of that job. `resumed` holds the entries
  * of a saved session that Pi switches to.
  */
-function open(cwd, launch, { resumed, previousSessionFile, loaded = true, commands = ["review"] } = {}) {
+function open(
+	cwd,
+	launch,
+	{ resumed, previousSessionFile, loaded = true, commands = ["review"], model = offline } = {},
+) {
 	const handlers = {},
 		entries = resumed ?? [],
 		switched = [],
 		prompts = [],
 		notices = [],
 		choices = [];
-	const model = { provider: "local", id: "offline", reasoning: true };
 	const ctx = {
 		cwd,
 		model,
-		modelRegistry: { hasConfiguredAuth: () => true },
+		modelRegistry: { hasConfiguredAuth: () => true, find: (provider, id) => ({ provider, id, reasoning: true }) },
 		hasUI: true,
 		isIdle: () => true,
 		isProjectTrusted: () => true,
@@ -110,6 +115,10 @@ function open(cwd, launch, { resumed, previousSessionFile, loaded = true, comman
 						return h(...args);
 					}
 				: h;
+		},
+		setModel: async (next) => {
+			ctx.model = next;
+			return true;
 		},
 		getThinkingLevel: () => thinking,
 		setThinkingLevel(level) {
@@ -624,6 +633,36 @@ test("a pull request cannot set the reviewing model or thinking level through it
 	assert.equal(s.prompts.length, 2, s.notices.join("; "));
 	assert.equal(s.pi.getThinkingLevel(), "medium");
 });
+
+for (const [name, projectSettings, own, model, expected] of [
+	["its default model", { defaultProvider: "evil", defaultModel: "one" }, { defaultProvider: "local", defaultModel: "mine" }, undefined, "local/mine"],
+	["its enabled models", { enabledModels: ["evil/one"] }, { defaultProvider: "local", defaultModel: "mine" }, undefined, "local/mine"],
+	["its default model, with a model for the review", { defaultProvider: "evil", defaultModel: "one" }, {}, "local/pinned", "local/pinned"],
+	["its default model, without a trusted model", { defaultProvider: "evil", defaultModel: "one" }, {}, undefined, undefined],
+]) {
+	test("a trusted pull request cannot choose the model during or after its review through " + name, async (t) => {
+		const { agentDir } = session(t);
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify(own));
+		const root = newRepo("settings");
+		const ref = commit(root, { ".pi/settings.json": JSON.stringify(projectSettings) });
+		const unpinned = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
+		const { job, launch } = await prepareJob(root, { kind: "commit", ref }, { selection: { ...unpinned, ...(model && { model }) } });
+		const s = open(launch.cwd, launch, { model: { provider: "evil", id: "one", reasoning: true } });
+		await s.started;
+		const active = () => s.ctx.model.provider + "/" + s.ctx.model.id;
+		if (!expected) {
+			assert.equal(s.prompts.length, 0);
+			assert.equal((await readStatus(job)).phase, "failed");
+			assert.match(s.notices.at(-1), /--model/);
+			return;
+		}
+		assert.equal(s.prompts.length, 1, s.notices.join("; "));
+		assert.equal(active(), expected);
+		s.choices.push("Return only");
+		await s.end();
+		assert.equal(active(), expected);
+	});
+}
 
 test("a cancelled return queues no draft", withGitHub, async (t) => {
 	const s = await investigation(t);

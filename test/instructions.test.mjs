@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { instructions } from "../instructions.ts";
+import { instructions } from "../src/extension/instructions.ts";
 
 test("the prompt names the exact comparison, takes guidelines from the base and keeps its rules above the reviewer's focus", async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), "source "));

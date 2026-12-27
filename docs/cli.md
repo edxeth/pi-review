@@ -47,7 +47,7 @@ The CLI takes a **source** branch and requires `--base`. In contrast, `/review b
 | `--reproduce` | Allow the issue reviewer to request [live runs](setup.md#reproduce-an-issue). You still approve each run. |
 | `--dry-run` | Resolves metadata without creating jobs or worktrees. A remote comparison can have unresolved fields. |
 | `--prepare` | Prepares the checkout and job without starting Pi. |
-| `--retry` | Retries an unfinished job if the checkout still matches. |
+| `--retry` | Retries an unfinished job. If the review left changed files in its worktree, the retry gets a new job and worktree, and the old one stays. |
 | `--second-opinion` | Requests an independent review without resetting a completed job. |
 
 ## Jobs
@@ -64,6 +64,8 @@ A job file identifies one review. A prepared job hasn't started. `resume` starts
 `--reproduce` only makes the request tool available in the interactive Pi terminal. A CLI flag or RPC client cannot approve a run.
 
 Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
+
+`resume JOB_FILE --retry` needs unchanged files, because a job belongs to its worktree. If it reports `checkout-changed`, run the original review command with `--retry` instead.
 
 `result` returns the visible answer for a completed job, not the transcript. Match the job ID, attempt, and revision before combining results. The freshness value describes the check at completion.
 
