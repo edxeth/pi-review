@@ -11,6 +11,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
 	conversationFile,
+	isUntrustedWorktree,
 	JobError,
 	launchFor,
 	loadJob,
@@ -23,7 +24,7 @@ import type { Job } from "../jobs/jobs.mjs";
 import { checkFreshness } from "../targets/targets.mjs";
 import { trackOpenSession } from "./open-session.ts";
 import type { Outcome } from "./report.ts";
-import { currentSelection } from "./settings-ui.ts";
+import { currentSelection, replaceProjectModel } from "./settings-ui.ts";
 
 const marker = "pi-review-job";
 const homeMarker = "pi-review-home";
@@ -166,12 +167,13 @@ export async function switchToJob(ctx: ExtensionCommandContext, job: Job, launch
 	return "Another extension kept Pi in this conversation.";
 }
 
-/** Whether the job of a saved session still has to start. A job that cannot be read is reported when it reopens. */
-async function isPrepared(file: string) {
+/** The job of a saved session, and whether it still has to start. A job that cannot be read is reported when it reopens. */
+async function savedJob(file: string) {
 	try {
-		return (await readStatus(await loadJob(file))).phase === "prepared";
+		const job = await loadJob(file);
+		return { job, prepared: (await readStatus(job)).phase === "prepared" };
 	} catch {
-		return false;
+		return { prepared: false };
 	}
 }
 
@@ -237,6 +239,16 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			ctx.ui.notify(notice, "info");
 		}
 	};
+	/**
+	 * Pi takes the model of a session without messages from its settings, which include those of a trusted worktree.
+	 *
+	 * @throws When that model may still be the choice of the reviewed change.
+	 */
+	const useOwnModel = async (ctx: ExtensionContext, reviewModel: string | undefined) => {
+		if (ctx.isProjectTrusted() && (await isUntrustedWorktree(ctx.cwd))) {
+			await replaceProjectModel(pi, ctx, reviewModel);
+		}
+	};
 	/** A saved conversation always opens: the user may have fixed, committed or moved the reviewed files since. */
 	const reopen = async (ctx: ExtensionContext, file: string) => {
 		try {
@@ -259,7 +271,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 	pi.on("session_start", async (event, ctx) => {
 		const saved = sessionJob(ctx);
 		const hasConversation = ctx.sessionManager.getEntries().some((e) => e.type === "message");
-		if (saved && (hasConversation || !(await isPrepared(saved)))) {
+		if (saved && hasConversation) {
 			return reopen(ctx, saved);
 		}
 		const file = saved ?? pi.getFlag("review-job");
@@ -272,11 +284,23 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			return;
 		}
 		let starting: Job | undefined;
+		let staysOpen = false;
 		// The review, or the session_start handler that runs after this one, replaces it.
 		if (ctx.hasUI) {
 			ctx.ui.setWidget("review", ["Checking the worktree before the review starts..."]);
 		}
 		try {
+			if (saved) {
+				const { job, prepared } = await savedJob(saved);
+				starting = prepared ? job : undefined;
+				await useOwnModel(ctx, job?.selection.model);
+				// Pi was already open before switchToJob, so it stays open and usable when a later step fails. The user's next
+				// message then goes to the model of this session, so not before that model is the user's own.
+				staysOpen = true;
+				if (!prepared) {
+					return await reopen(ctx, saved);
+				}
+			}
 			if (typeof file !== "string") {
 				throw new Error("Missing review job file.");
 			}
@@ -329,14 +353,14 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				throw new Error("Review target changed or freshness cannot be established. Prepare the job again.");
 			}
 			await adopt(ctx, job);
+			pending = true;
 			if (!saved) {
 				pi.appendEntry(marker, job.file);
+				await useOwnModel(ctx, job.selection.model);
 			}
-			pending = true;
 			await begin(ctx, job);
 		} catch (error) {
-			// Pi was already open before switchToJob, so it stays open and usable.
-			blocked = !saved;
+			blocked = !staysOpen;
 			const message = error instanceof Error ? error.message : String(error);
 			ctx.ui.notify("Review blocked: " + message, "error");
 			pending = false;
@@ -350,7 +374,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 					}
 				}
 			} finally {
-				if (!saved) {
+				if (!staysOpen) {
 					ctx.shutdown();
 				}
 			}

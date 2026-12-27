@@ -56,6 +56,7 @@ function open(
 		loaded = true,
 		commands = ["review"],
 		model = offline,
+		hasCredentials = () => true,
 	} = {},
 ) {
 	const handlers = {},
@@ -68,7 +69,7 @@ function open(
 	const ctx = {
 		cwd,
 		model,
-		modelRegistry: { hasConfiguredAuth: () => true, find: (provider, id) => ({ provider, id, reasoning: true }) },
+		modelRegistry: { hasConfiguredAuth: hasCredentials, find: (provider, id) => ({ provider, id, reasoning: true }) },
 		hasUI: true,
 		isIdle: () => true,
 		isProjectTrusted: () => true,
@@ -129,6 +130,8 @@ function open(
 				previousSessionFile: ctx.sessionManager.getSessionFile(),
 				loaded: s.nextLoaded,
 				commands: s.nextCommands,
+				model: s.nextModel,
+				hasCredentials: s.nextCredentials,
 			});
 			switched.push(next);
 			await next.started;
@@ -465,13 +468,13 @@ const selection = {
 };
 
 /** Clone a repository that the local GitHub serves with issue 42 and pull request 7. */
-function published() {
+function published(files = { "topic.txt": "topic" }) {
 	const name = "acme/app" + github.routes.size;
 	const url = "https://github.com/" + name;
 	const server = newRepo("server");
 	const base = sh(server, "rev-parse", "HEAD");
 	sh(server, "checkout", "-q", "-b", "topic");
-	const head = commit(server, { "topic.txt": "topic" });
+	const head = commit(server, files);
 	sh(server, "checkout", "-q", "main");
 	sh(server, "update-ref", "refs/pull/7/head", head);
 	const root = newPath("clone");
@@ -812,6 +815,89 @@ for (const [name, projectSettings, own, model, expected] of [
 		await s.end();
 		assert.equal(active(), expected);
 	});
+}
+
+/**
+ * Run /review for a pull request whose Pi settings choose a model. `change` happens while Pi asks whether to trust the
+ * worktree. The answer takes so long that pi-review reads the target again.
+ */
+async function reviewWithProjectModel(t, change, nextCredentials) {
+	const { agentDir } = session(t);
+	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "local", defaultModel: "mine" }));
+	const chosen = { defaultProvider: "evil", defaultModel: "one" };
+	const repo = published({ ".pi/settings.json": JSON.stringify(chosen) });
+	const s = open(repo.root);
+	s.nextModel = { provider: "evil", id: "one", reasoning: true };
+	s.nextCredentials = nextCredentials;
+	const { switchSession } = s.ctx;
+	let job;
+	s.ctx.switchSession = async (file, options) => {
+		const entries = readFileSync(file, "utf8").trimEnd().split("\n").map(JSON.parse);
+		job = await loadJob(entries.find((e) => e.customType === "pi-review-job").data);
+		const createdAt = new Date(Date.parse(job.createdAt) - 120_000).toISOString();
+		writeFileSync(job.file, JSON.stringify({ ...job, createdAt }));
+		await change(job, repo);
+		return switchSession(file, options);
+	};
+	await s.run("pr 7");
+	const [next] = s.switched;
+	assert.ok(next, s.notices.join("; "));
+	return { next, job, model: next.ctx.model.provider + "/" + next.ctx.model.id };
+}
+
+const pushCommit = (_job, { server, at }) => {
+	sh(server, "checkout", "-q", "topic");
+	const sha = commit(server, { "topic.txt": "pushed later" });
+	sh(server, "update-ref", "refs/pull/7/head", sha);
+	const pull = github.routes.get(at + "/pulls/7");
+	github.routes.set(at + "/pulls/7", { ...pull, head: { ...pull.head, sha } });
+};
+const startElsewhere = async (job) => {
+	await writeStatus(job, "launched");
+	await writeStatus(job, "accepted");
+};
+
+// Pi stays open after these failures, and the next message goes to its model.
+for (const [failure, change, expected, phase] of [
+	["the target changed", pushCommit, "local/offline", "failed"],
+	[
+		"GitHub is unreachable",
+		(_job, { at }) => github.routes.set(at + "/pulls/7", { status: 503 }),
+		"local/offline",
+		"failed",
+	],
+	["another terminal started it", startElsewhere, "local/offline", "accepted"],
+	["its job record is gone", (job) => rmSync(job.file), "local/mine"],
+]) {
+	test("a pull request does not keep the model it chose when its review fails: " + failure, withGitHub, async (t) => {
+		const { next, job, model } = await reviewWithProjectModel(t, change);
+		assert.equal(next.prompts.length, 0);
+		assert.equal(model, expected, next.notices.join("; "));
+		assert.equal(next.closed, false);
+		assert.deepEqual(await next.handlers.input(), { action: "continue" });
+		if (phase) {
+			assert.equal((await readStatus(job)).phase, phase);
+		}
+	});
+}
+
+for (const [situation, change, phase] of [
+	["the target is current", () => {}, "failed"],
+	["the target changed", pushCommit, "failed"],
+	["another terminal started the review", startElsewhere, "accepted"],
+]) {
+	test(
+		"Pi closes when no other model can replace the one that a pull request chose: " + situation,
+		withGitHub,
+		async (t) => {
+			const { next, job } = await reviewWithProjectModel(t, change, ({ provider }) => provider === "evil");
+			assert.equal(next.prompts.length, 0);
+			assert.equal(next.closed, true, next.notices.join("; "));
+			// Pi can still take a message until it has closed.
+			assert.deepEqual(await next.handlers.input(), { action: "handled" });
+			assert.equal((await readStatus(job)).phase, phase);
+		},
+	);
 }
 
 for (const [outcome, change, error] of [

@@ -124,6 +124,7 @@ async function fixture({ repo, request, options } = {}) {
 			cwd,
 			hasUI: true,
 			model: { provider: "fixture", id: "test" },
+			isProjectTrusted: () => false,
 			shutdown: () => {
 				closed = true;
 			},
