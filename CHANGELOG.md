@@ -12,6 +12,10 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - pi-review no longer adds tools for the model. `review_reproduce` and `review_queue` are gone. `/skill:review` shows the first ranking of a backlog as a message.
 - `--dry-run` no longer reports `isolated`.
 
+### Added
+
+- The CLI can now finish the work around a completed review ([#8](https://github.com/edxeth/pi-review/issues/8)). `pi-review end` closes the reviewer's Pi unless someone is using it, `pi-review reopen` opens its saved conversation without a new review, and `pi-review clean` removes its worktree unless work could be lost. `/skill:review` explains when to use them. See [After a review is completed](docs/cli.md#after-a-review-is-completed).
+
 ### Changed
 
 - `/review` now starts a pull request, commit or issue review in the same terminal. Before, it only showed a command to run in another terminal. Return to your earlier conversation with `/end-review`. Pi still shows the command instead if you started it with `--approve` or if your conversation isn't saved.
@@ -24,6 +28,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Fixed
 
+- `pi-review resume` on a completed review now names `result` and `reopen` instead of suggesting only a separate review.
 - **Return and summarize** puts `Act on the review findings` in the empty editor again, as the original extension does.
 - Cancelling `/review` or `/end-review` says so.
 - `/end-review` always offers **Return and fix findings** for a code review. Before, it was missing for pull requests and commits, and after any file change.

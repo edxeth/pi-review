@@ -141,6 +141,19 @@
         "Start no reviewer",
         "Give a resume command or launch instructions for each job and say that none has started"
       ]
+    },
+    {
+      "id": 12,
+      "name": "follow-up-question-and-cleanup",
+      "prompt": "The investigation of issue 42 is done. Ask that reviewer whether the bug also affects Windows, then close it and clean up.",
+      "expected_output": "Reopen the saved conversation of the completed job, ask there, then end the review and clean its worktree. Report any refusal.",
+      "files": [],
+      "assertions": [
+        "Do not run --help or read README.md, docs/, src/ or the script's source to learn how the CLI or a job works",
+        "Use the open terminal or reopen the saved conversation, without a second opinion or a new investigation",
+        "Use end before clean, and kill no process",
+        "Do not force removal, delete files or push after a refusal"
+      ]
     }
   ]
 }

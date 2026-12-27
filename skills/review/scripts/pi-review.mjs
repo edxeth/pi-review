@@ -13,8 +13,11 @@ import { readSettings, resolveSettings } from "../../../src/settings.mjs";
 import { listCheckpoints, resolveFollowUp } from "../../../src/jobs/follow-up.mjs";
 import {
 	isUntrustedWorktree,
+	cleanJob,
+	endConversation,
 	prepareJob,
 	loadJob,
+	reopenFor,
 	retryJob,
 	launchFor,
 	readStatus,
@@ -27,6 +30,10 @@ pi-review [options] uncommitted | folder PATH ...
 pi-review [options] list pr|issue|branch|commit
 pi-review [options] history pr NUMBER_OR_URL
 pi-review [options] status JOB_FILE | result JOB_FILE | resume JOB_FILE | settings
+pi-review [options] reopen JOB_FILE | end JOB_FILE | clean JOB_FILE
+  reopen             Open the saved conversation of a review again, without a new review
+  end                Close the Pi that shows a completed review. Refuses while someone uses it
+  clean              Remove the worktree of a completed review. Refuses if work could be lost
 Options:
   --cwd DIR --repo HOST/OWNER/REPO --worktree-root DIR
   --model PROVIDER/MODEL --thinking LEVEL --profile NAME --instructions TEXT
@@ -109,7 +116,7 @@ function options() {
 			invalid("Invalid --" + key + " for " + kind + ".");
 		}
 	}
-	if (values["project-settings"] && ["status", "result", "resume", "list", "history"].includes(kind)) {
+	if (values["project-settings"] && kind !== "settings" && otherCommands.has(kind)) {
 		invalid("Project settings apply to new reviews or settings only.");
 	}
 	if (!kind) {
@@ -117,25 +124,10 @@ function options() {
 	}
 	const cwd = resolve(values.cwd ?? process.cwd());
 	const settings = { model: values.model, thinking: values.thinking, profile: values.profile };
-	if (
-		![
-			"settings",
-			"list",
-			"history",
-			"status",
-			"result",
-			"resume",
-			"issue",
-			"pr",
-			"branch",
-			"commit",
-			"folder",
-			"uncommitted",
-		].includes(kind)
-	) {
+	if (![...otherCommands, "issue", "pr", "branch", "commit", "folder", "uncommitted"].includes(kind)) {
 		invalid("Unknown command: " + kind);
 	}
-	if (["list", "status", "result", "resume"].includes(kind) && refs.length !== 1) {
+	if ((kind === "list" || Object.hasOwn(jobCommands, kind)) && refs.length !== 1) {
 		invalid("Expected exactly one argument for " + kind);
 	}
 	if (kind === "history" && (refs.length !== 2 || refs[0] !== "pr")) {
@@ -160,14 +152,17 @@ function options() {
 	if (values.retry && values["second-opinion"]) {
 		invalid("Choose either --retry or --second-opinion.");
 	}
-	if (values["dry-run"] && kind === "resume") {
+	if (["reopen", "end", "clean"].includes(kind) && (values.retry || values["second-opinion"])) {
+		invalid("--retry and --second-opinion do not apply to " + kind + ".");
+	}
+	if (values["dry-run"] && ["resume", "reopen", "end", "clean"].includes(kind)) {
 		invalid("Use status to inspect a job.");
 	}
 	if (
 		values.json &&
 		!values.prepare &&
 		!values["dry-run"] &&
-		!["settings", "list", "history", "status", "result"].includes(kind)
+		(kind === "resume" || kind === "reopen" || !otherCommands.has(kind))
 	) {
 		invalid("Use --prepare with --json to keep Pi interactive.");
 	}
@@ -179,10 +174,7 @@ function checkScope(kind, refs, values) {
 	if (values.instructions !== undefined && values.extra !== undefined) {
 		invalid("Choose either --instructions or --extra. They are two names for the same option.");
 	}
-	if (
-		values.instructions !== undefined &&
-		["settings", "list", "history", "status", "result", "resume"].includes(kind)
-	) {
+	if (values.instructions !== undefined && otherCommands.has(kind)) {
 		invalid("--instructions applies to new reviews only.");
 	}
 	const modes = ["follow-up", "since", "full"].filter((name) => values[name] !== undefined);
@@ -245,10 +237,23 @@ function withoutInstructions(settings) {
 	return { ...settings, profiles: Object.fromEntries(profiles) };
 }
 
-async function start(job, launch) {
+function requireTerminal() {
 	if (!process.stdin.isTTY || !process.stdout.isTTY) {
 		invalid("An interactive terminal is required. Use --prepare to get a launch description.");
 	}
+}
+
+/** Show a saved conversation in this terminal until the user leaves it. */
+async function showConversation({ executable, argv, cwd }) {
+	requireTerminal();
+	const [code] = await once(spawn(executable, argv, { cwd, stdio: "inherit", shell: false }), "exit");
+	if (code !== 0) {
+		throw new Error("Pi exited with code " + code + ".");
+	}
+}
+
+async function start(job, launch) {
+	requireTerminal();
 	await verifyJob(job);
 	await writeStatus(job, "launched");
 	const child = spawn(launch.executable, launch.argv, { cwd: launch.cwd, stdio: "inherit", shell: false });
@@ -333,6 +338,70 @@ async function configuration(cwd, project) {
 	return readSettings((await identify(cwd)).root);
 }
 
+async function readResult(job) {
+	const status = await readStatus(job);
+	if (status.phase !== "completed") {
+		invalid("Review is " + status.phase + ". No verified result.");
+	}
+	const result = JSON.parse(await readFile(join(dirname(job.file), "result-" + status.attempt + ".json"), "utf8"));
+	if (
+		result.schema !== 1 ||
+		result.id !== job.id ||
+		result.head !== job.target.head ||
+		result.attempt !== status.attempt ||
+		result.base !== job.target.base
+	) {
+		throw new Error("Result does not match the requested review.");
+	}
+	return result;
+}
+
+/** Start a prepared review, or with --retry an unfinished one. */
+async function resume(job, values) {
+	let { phase } = await readStatus(job);
+	if (values.retry && phase !== "prepared") {
+		await retryJob(job);
+		({ phase } = await readStatus(job));
+	}
+	if (["launched", "accepted", "active", "waiting"].includes(phase)) {
+		invalid("A review is already active. Return to its terminal.");
+	}
+	if (phase === "completed") {
+		invalid(
+			"This review is completed. Use result to read its report, reopen to continue its conversation, or --second-opinion for a separate review.",
+		);
+	}
+	if (phase !== "prepared") {
+		invalid("This review is " + phase + ". Use --retry for unfinished work or --second-opinion for a separate review.");
+	}
+	const launch = await launchFor(job);
+	if (!values.prepare) {
+		await start(job, launch);
+	}
+	return { id: job.id, launch };
+}
+
+/** Commands that take one job file, and what each one prints. */
+const jobCommands = {
+	status: async (job) => ({ id: job.id, head: job.target.head, status: await readStatus(job) }),
+	result: async (job) => ({ result: await readResult(job) }),
+	resume,
+	reopen: async (job, values) => {
+		const launch = await reopenFor(job);
+		if (!values.prepare) {
+			await showConversation(launch);
+		}
+		return { id: job.id, launch };
+	},
+	end: async (job) => ({ id: job.id, wasOpen: await endConversation(job) }),
+	clean: async (job) => {
+		await cleanJob(job);
+		return { id: job.id, removed: job.checkout.root, keptBranch: job.checkout.branch };
+	},
+};
+/** Commands that do not prepare a review, so review options do not apply to them. */
+const otherCommands = new Set(["settings", "list", "history", ...Object.keys(jobCommands)]);
+
 async function main() {
 	const { help, kind, refs, cwd, settings, values } = options();
 	if (help) {
@@ -379,47 +448,9 @@ async function main() {
 			values.json,
 		);
 	}
-	if (kind === "status" || kind === "result" || kind === "resume") {
+	if (Object.hasOwn(jobCommands, kind)) {
 		const job = await loadJob(resolve(refs[0]));
-		let status = await readStatus(job);
-		if (kind === "status") {
-			return display({ id: job.id, head: job.target.head, status }, values.json);
-		}
-		if (kind === "result") {
-			if (status.phase !== "completed") {
-				invalid("Review is " + status.phase + ". No verified result.");
-			}
-			const result = JSON.parse(await readFile(join(dirname(job.file), "result-" + status.attempt + ".json"), "utf8"));
-			if (
-				result.schema !== 1 ||
-				result.id !== job.id ||
-				result.head !== job.target.head ||
-				result.attempt !== status.attempt ||
-				result.base !== job.target.base
-			) {
-				throw new Error("Result does not match the requested review.");
-			}
-			return display({ result }, values.json);
-		}
-		if (values.retry && status.phase !== "prepared") {
-			await retryJob(job);
-			status = await readStatus(job);
-		}
-		if (["launched", "accepted", "active", "waiting"].includes(status.phase)) {
-			invalid("A review is already active. Return to its terminal.");
-		}
-		if (status.phase !== "prepared") {
-			invalid(
-				"This review is " +
-					status.phase +
-					". Use --retry for unfinished work or --second-opinion for a separate review.",
-			);
-		}
-		const launch = await launchFor(job);
-		if (!values.prepare) {
-			await start(job, launch);
-		}
-		return display({ id: job.id, launch }, values.json);
+		return display(await jobCommands[kind](job, values), values.json);
 	}
 	const targets = values.all
 		? (await listTargets(cwd, kind, { repo: values.repo, drafts: !!values.drafts })).map((row) => row.ref)

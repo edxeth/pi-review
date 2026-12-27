@@ -106,7 +106,16 @@ async function fixture({ repo, request, options } = {}) {
 			registerFlag() {},
 			getFlag: () => flag,
 			getCommands: () => commands.map((name) => ({ name, source: "extension" })),
-			on: (kind, fn) => (events[kind] = fn),
+			// Like Pi, run every handler of an event in order.
+			on: (kind, fn) => {
+				const earlier = events[kind];
+				events[kind] = earlier
+					? async (...args) => {
+							await earlier(...args);
+							return fn(...args);
+						}
+					: fn;
+			},
 			appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
 			getThinkingLevel: () => "high",
 		};

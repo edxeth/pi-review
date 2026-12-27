@@ -16,7 +16,7 @@ import { chooseMode, selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
 import { cancellation, identify, snapshot, resolveTarget } from "../targets/targets.mjs";
 import type { Request, Resolved } from "../targets/targets.mjs";
-import { isUntrustedWorktree, prepareJob, readStatus } from "../jobs/jobs.mjs";
+import { conversationFile, isUntrustedWorktree, prepareJob, readStatus } from "../jobs/jobs.mjs";
 import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
@@ -29,15 +29,7 @@ import {
 	replaceProjectModel,
 	restoreSelection,
 } from "./settings-ui.ts";
-import {
-	conversationFile,
-	homeOf,
-	managedReview,
-	launchCommand,
-	reopenCommand,
-	returnHome,
-	switchToJob,
-} from "./managed.ts";
+import { homeOf, managedReview, launchCommand, reopenCommand, returnHome, switchToJob } from "./managed.ts";
 import type { Home } from "./managed.ts";
 import { withProgress } from "./progress.ts";
 import { finalReport, reportCaveat, reportTitle, summarizeConversation } from "./report.ts";

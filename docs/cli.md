@@ -56,15 +56,41 @@ pi-review status JOB_FILE --json
 pi-review result JOB_FILE --json
 pi-review resume JOB_FILE
 pi-review resume JOB_FILE --retry --prepare --json
+pi-review reopen JOB_FILE
+pi-review end JOB_FILE
+pi-review clean JOB_FILE
 ```
 
-A job file identifies one review. A prepared job hasn't started. `resume` starts a prepared job in an interactive terminal. Without a terminal, use `--prepare`. See [how to reopen a saved conversation](setup.md#reopen-a-review).
+A job file identifies one review. A prepared job hasn't started. `resume` starts a prepared job in an interactive terminal. Without a terminal, use `--prepare`.
 
 Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
 
 `resume JOB_FILE --retry` needs unchanged files, because a job belongs to its worktree. If it reports `checkout-changed`, run the original review command with `--retry` instead.
 
 `result` returns the visible answer for a completed job, not the transcript. Match the job ID, attempt, and revision before combining results. The freshness value describes the check at completion.
+
+### After a review is completed
+
+A completed review stays open in Pi, and its worktree stays on disk. These commands never change its status or result.
+
+- `reopen` opens the saved conversation again, without a new review. Use `--prepare` to get the launch instructions instead. It also works for a review that stopped early.
+- `end` asks the Pi that shows the review to quit, and waits until it has. It refuses with `session-busy` while Pi is working, has a question open or holds an unsent message. It also refuses when you started the review with `/review`, because that would close your own Pi. `wasOpen` tells whether there was anything to close.
+- `clean` removes the review's worktree and reports `removed` and `keptBranch`. The branch, report and conversation stay.
+
+`clean` refuses in these cases:
+
+| Code | Reason |
+| --- | --- |
+| `job-active` | Pi still has the review or another conversation in the worktree open. |
+| `checkout-in-use` | A process, such as a shell or a development server, still runs in the worktree. Processes of other users are not seen. |
+| `checkout-changed` | There are changed or untracked files. |
+| `unpublished-commits` | There are new commits that are on no remote branch. |
+| `checkout-moved` | The worktree is on another branch. |
+| `own-checkout` | The review used your own checkout. |
+
+`clean` deletes files that Git ignores without a warning, as `git worktree remove` does. Git refuses to remove a locked worktree or one with submodules.
+
+A review that is still open in an earlier version of pi-review can't be ended from outside. Close it in its terminal.
 
 ## Output
 
