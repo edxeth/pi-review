@@ -48,7 +48,7 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "fallow": "fallow --fail-on-findings",
-    "landmines": "landmines scan && landmines rules --max 5 --write AGENTS.md",
+    "landmines": "landmines scan && landmines list",
     "test": "node --test test/*.test.mjs"
   },
   "license": "MIT",
