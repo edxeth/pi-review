@@ -18,7 +18,7 @@ import {
 	checkFreshness,
 	git,
 	identify,
-	isClean,
+	inspect,
 	listTargets,
 	resolveTarget,
 	snapshot,
@@ -240,8 +240,29 @@ test("a review worktree prepared inside the checkout does not change its snapsho
 	assert.equal(await snapshot(root), before);
 });
 
-test("isClean counts staged, untracked and hidden changes", async () => {
+// One Git call answers where a checkout is and what it has checked out. In these cases its output cannot be read by line.
+test("a checkout is identified when its path has a line break or another ref is called HEAD", async () => {
+	const broken = `${newPath("line")}\nbreak`;
+	mkdirSync(broken);
+	sh(broken, "init", "-q", "-b", "main");
+	const first = commit(broken, { "file.txt": "one\n" });
+	assert.deepEqual(await identify(broken), {
+		root: broken,
+		commonDir: path.join(broken, ".git"),
+		head: first,
+		branch: "main",
+	});
+
 	const root = newRepo();
+	const old = sh(root, "rev-parse", "HEAD");
+	const head = commit(root, { "file.txt": "two\n" });
+	sh(root, "update-ref", "refs/heads/HEAD", old);
+	assert.deepEqual(await identify(root), { root, commonDir: path.join(root, ".git"), head, branch: "main" });
+});
+
+test("a checkout with staged, untracked or hidden changes is not clean", async () => {
+	const root = newRepo();
+	const isClean = async (cwd) => (await inspect(cwd)).clean;
 	assert.equal(await isClean(root), true);
 	write(root, { "new.txt": "n" });
 	assert.equal(await isClean(root), false);

@@ -37,6 +37,7 @@ const HOOK_FREE = new Set([
 	"status",
 	"symbolic-ref",
 ]);
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const DIFF_COMMANDS = new Set(["diff", "diff-files", "diff-index", "diff-tree", "log", "show"]);
 
 /** @param {ReadonlyArray<readonly [string, string]>} overrides */
@@ -222,13 +223,47 @@ async function commitId(cwd, revision) {
 /** Whether a commit is present without contacting a remote. */
 export const hasCommit = async (cwd, oid) => (await commitId(cwd, oid)) !== null;
 
-/** Implements the exported `identify`; see targets.d.mts. */
-export async function identify(cwd) {
+/**
+ * Read where a checkout is and what it has checked out.
+ *
+ * @returns {Promise<{root: string, commonDir: string, head: string | null, ref: string | null}>} No head before the first
+ *   commit, no ref when HEAD is detached.
+ */
+async function checkoutState(cwd) {
+	// One process for all four, because every step of a review asks this again.
+	const { exitCode, stdout } = await tryGit(cwd, [
+		"rev-parse",
+		"--path-format=absolute",
+		"--show-toplevel",
+		"--git-common-dir",
+		"HEAD^{commit}",
+		"--symbolic-full-name",
+		"HEAD",
+	]);
+	const lines = withoutFinalNewline(stdout).split("\n");
+	const [top, common, commit, name] = lines;
+	if (exitCode === 0 && lines.length === 4 && OID.test(commit)) {
+		const [root, commonDir] = await Promise.all([realpath(top), realpath(common)]);
+		return { root, commonDir, head: commit, ref: name === "HEAD" ? null : name };
+	}
+	// There is no commit, a path has a line break, another ref is also called HEAD, or Git refuses the directory.
+	// Separate questions tell these apart.
 	const root = await toplevel(cwd);
 	const [commonDir, head, ref] = await Promise.all([commonDirectory(root), commitId(root, "HEAD"), currentRef(root)]);
+	return { root, commonDir, head, ref };
+}
+
+async function committedState(cwd) {
+	const { head, ...state } = await checkoutState(cwd);
 	if (!head) {
 		throw new TargetError("NO_COMMITS", "This repository has no commit yet.");
 	}
+	return { ...state, head };
+}
+
+/** Implements the exported `identify`; see targets.d.mts. */
+export async function identify(cwd) {
+	const { root, commonDir, head, ref } = await committedState(cwd);
 	return { root, commonDir, head, branch: ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null };
 }
 
@@ -244,8 +279,7 @@ export async function resolveRevision(cwd, name) {
 		throw new TargetError("INVALID_REF", "Enter one branch, tag or commit.");
 	}
 	if (name === "HEAD" || name === "@") {
-		const { head } = await identify(cwd);
-		const ref = await currentRef(cwd);
+		const { head, ref } = await committedState(cwd);
 		return { oid: head, ...(ref ? { ref } : null) };
 	}
 
@@ -473,55 +507,49 @@ async function lstatOrNull(file) {
 
 const listIndex = (root) => gitRaw(root, ["ls-files", "-z", "-v", "--stage"]);
 
-/** Implements the exported `isClean`; see targets.d.mts. */
-export async function isClean(cwd) {
-	const root = await toplevel(cwd);
-	if ((await changedEntries(root)).length > 0) {
-		return false;
-	}
-	for (const file of unwatchedFiles(await listIndex(root))) {
-		if (await lstatOrNull(bytePath(root, file))) {
-			return false;
-		}
-	}
-	return true;
+/** Implements the exported `inspect`; see targets.d.mts. */
+export async function inspect(cwd) {
+	const { digest, clean } = await fingerprint(cwd);
+	return { snapshot: `v1-${digest}`, clean };
 }
 
 /** Implements the exported `snapshot`; see targets.d.mts. */
 export async function snapshot(cwd) {
-	return `v1-${await fingerprint(await toplevel(cwd))}`;
+	return (await inspect(cwd)).snapshot;
 }
 
-async function fingerprint(root) {
+async function fingerprint(cwd) {
 	const hash = createHash("sha256");
 	const add = (value) => {
 		const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value, "latin1");
 		hash.update(`${bytes.length}:`).update(bytes);
 	};
-	const [commonDir, index, head, ref, changes] = await Promise.all([
-		commonDirectory(root),
-		listIndex(root),
-		commitId(root, "HEAD"),
-		currentRef(root),
-		changedEntries(root),
-	]);
+	const { root, commonDir, head, ref } = await checkoutState(cwd);
+	const [index, changes] = await Promise.all([listIndex(root), changedEntries(root)]);
+	let clean = changes.length === 0;
 	add(head ?? "unborn");
 	add(Buffer.from(ref ?? "detached"));
 	add(index);
 	for (const { record, file, untracked } of changes) {
 		const target = bytePath(root, file.replace(/\/$/, ""));
-		const nested = untracked && file.endsWith("/") ? await nestedRoot(target) : null;
 		// Another checkout of this repository, such as a prepared review worktree, is not part of this one.
-		if (nested && (await commonDirectory(nested)) === commonDir) {
+		if (untracked && file.endsWith("/") && (await isCheckoutOf(target, commonDir))) {
 			continue;
 		}
 		add(record);
 		add(await contentDigest(target));
 	}
 	for (const file of unwatchedFiles(index)) {
-		add(await contentDigest(bytePath(root, file)));
+		const content = await contentDigest(bytePath(root, file));
+		add(content);
+		clean &&= content === MISSING;
 	}
-	return hash.digest("hex");
+	return { digest: hash.digest("hex"), clean };
+}
+
+async function isCheckoutOf(directory, commonDir) {
+	const root = await nestedRoot(directory);
+	return root !== null && (await commonDirectory(root)) === commonDir;
 }
 
 async function nestedRoot(directory) {
@@ -533,17 +561,19 @@ async function nestedRoot(directory) {
 	return root === real ? real : null;
 }
 
+const MISSING = "missing";
+
 async function contentDigest(file) {
 	const stats = await lstatOrNull(file);
 	if (!stats) {
-		return "missing";
+		return MISSING;
 	}
 	if (stats.isSymbolicLink()) {
 		return `symlink:${(await readlink(file, "buffer")).toString("latin1")}`;
 	}
 	if (stats.isDirectory()) {
 		const nested = await nestedRoot(file);
-		return nested ? `repository:${await fingerprint(nested)}` : "directory";
+		return nested ? `repository:${(await fingerprint(nested)).digest}` : "directory";
 	}
 	if (!stats.isFile()) {
 		return "special";

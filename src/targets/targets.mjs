@@ -5,7 +5,7 @@ import {
 	hasCommit,
 	identify,
 	ignoredPaths,
-	isClean,
+	inspect,
 	mergeBase,
 	pinRemoteRefs,
 	remoteRefs,
@@ -24,7 +24,7 @@ import {
 } from "./github.mjs";
 import { TargetError } from "./process.mjs";
 
-export { assertSafeCheckout, git, identify, isClean, snapshot } from "./git.mjs";
+export { assertSafeCheckout, git, identify, inspect, snapshot } from "./git.mjs";
 export { cancellation, TargetError } from "./process.mjs";
 
 const DEFAULT_COMMIT_LIMIT = 200;
@@ -82,10 +82,11 @@ export async function resolveTarget(cwd, request, { jobId, dryRun = false, onFet
 
 const RESOLVERS = {
 	uncommitted: async ({ identity: { root, head } }) => {
-		if (await isClean(root)) {
+		const { snapshot: seen, clean } = await inspect(root);
+		if (clean) {
 			throw new TargetError("NO_CHANGES", "This checkout has no uncommitted changes.");
 		}
-		return { head, snapshot: await snapshot(root) };
+		return { head, snapshot: seen };
 	},
 
 	folder: async ({ cwd, identity: { root, commonDir, head }, request }) => {

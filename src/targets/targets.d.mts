@@ -214,10 +214,11 @@ export function checkFreshness(cwd: string, resolved: Resolved): Promise<"curren
 export function snapshot(cwd: string): Promise<string>;
 
 /**
- * Whether the checkout has no staged, unstaged or untracked changes. A present file marked assume-unchanged or
- * skip-worktree counts as a change, because Git does not report edits to it.
+ * Take a `snapshot`, and tell from the same reading whether the checkout is clean: no staged, unstaged or untracked
+ * changes. A present file marked assume-unchanged or skip-worktree counts as a change, because Git does not report
+ * edits to it.
  */
-export function isClean(cwd: string): Promise<boolean>;
+export function inspect(cwd: string): Promise<{ readonly snapshot: string; readonly clean: boolean }>;
 
 /**
  * List every open PR or issue, every local and remote-tracking branch, or the latest commits of HEAD.
