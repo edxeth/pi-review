@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, readFile, readlink, realpath } from "node:fs/promises";
+import { lstat, open, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 import { run, TargetError } from "./process.mjs";
 
@@ -545,7 +544,9 @@ async function contentDigest(file) {
 	}
 	const hash = createHash("sha256");
 	try {
-		for await (const chunk of createReadStream(file)) {
+		// Through a file handle, because Bun's createReadStream takes no path as bytes. The stream closes the handle.
+		const handle = await open(file);
+		for await (const chunk of handle.createReadStream()) {
 			hash.update(chunk);
 		}
 	} catch {

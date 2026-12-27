@@ -64,7 +64,8 @@ export async function run(executable, args, { cwd, env, timeoutMs, input }) {
 		// and a timeout can stop the whole process group.
 		const child = spawn(executable, args, {
 			cwd,
-			env: { ...env, PATH: absolutePath(env.PATH) },
+			// Bun would search a default of its own for an empty PATH, so name a directory that does not exist.
+			env: { ...env, PATH: absolutePath(env.PATH) || "/nonexistent" },
 			detached: true,
 			stdio: ["pipe", "pipe", "pipe"],
 		});

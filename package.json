@@ -49,7 +49,8 @@
     "format:check": "oxfmt --check .",
     "fallow": "fallow --fail-on-findings",
     "landmines": "landmines scan && landmines list",
-    "test": "node --test test/*.test.mjs"
+    "test": "bun test --parallel --timeout 600000",
+    "test:node": "node --test test/*.test.mjs"
   },
   "license": "MIT",
   "engines": {

@@ -11,6 +11,6 @@ Keep the Pi extension, the bundled CLI, and the explicit review skill usable wit
 
 ## Checks
 
-Run `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run fallow` and `npm test` before handoff. Fix a new fallow finding in the code. Do not save it into `fallow-baselines/`, which holds only the findings that existed when fallow was added. Install `gh` to run the tracker tests. They use a local socket, not GitHub.
+Install with `bun install`. Run `bun run typecheck`, `bun run lint`, `bun run format:check`, `bun run fallow` and `bun run test` before handoff. Pi runs this code with Node, so run `bun run test:node` too when you change `src/` or the CLI. CI runs it on Node 22.19 and 24. Fix a new fallow finding in the code. Do not save it into `fallow-baselines/`, which holds only the findings that existed when fallow was added. Install `gh` to run the tracker tests. They use a local socket, not GitHub.
 
-For package changes, run `npm pack --dry-run` and check that the CLI and skill are present. Test discovery in a clean Pi installation. A duplicate extension can turn a slash command into an ordinary model prompt.
+For package changes, run `bun pm pack --dry-run` and check that the CLI and skill are present. Test discovery in a clean Pi installation. A duplicate extension can turn a slash command into an ordinary model prompt.
