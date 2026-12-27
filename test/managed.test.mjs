@@ -233,6 +233,19 @@ for (const phase of ["completed", "interrupted"]) {
 		assert.deepEqual(await readStatus(job), before);
 	});
 }
+test("relaunching an interrupted review that left files behind names its saved conversation and --retry", async () => {
+	const { job, open, entries, notices } = await fixture();
+	const first = open();
+	await first.start();
+	await first.events.session_shutdown();
+	entries.length = 0; // the launch command makes a new conversation
+	write(job.checkout.root, { "coverage.txt": "left by a test run" });
+	const next = open();
+	await next.start();
+	assert.deepEqual([next.closed(), next.calls()], [true, 0]);
+	assert.match(notices.at(-1), /--retry.*'--session' 'offline'/);
+	assert.equal((await readStatus(job)).phase, "interrupted");
+});
 test("a review does not start outside its worktree", async () => {
 	const { job, open } = await fixture();
 	const s = open({ cwd: sandbox });

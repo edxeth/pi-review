@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { writeFile } from "node:fs/promises";
 import {
 	type Job,
+	JobError,
 	readStatus,
 	loadJob,
 	verifyJob,
@@ -138,7 +139,18 @@ export function managedReview(
 			if (!ctx.hasUI || !pi.getCommands().some((c) => c.name === "review" && c.source === "extension")) {
 				throw new Error("An interactive session and exactly one pi-review extension are required.");
 			}
-			await verifyJob(job);
+			try {
+				await verifyJob(job);
+			} catch (error) {
+				// A review can leave files behind before it stops. Name both ways on, because this command cannot continue.
+				if (!session || !(error instanceof JobError) || error.code !== "checkout-changed") throw error;
+				throw new Error(
+					error.message +
+						". Review the same target again with --retry for a new worktree, or open the saved conversation with: " +
+						launchCommand(launch, session),
+					{ cause: error },
+				);
+			}
 			if ((await checkFreshness(job.origin.root, job.target)) !== "current") {
 				throw new Error("Review target changed or freshness cannot be established. Prepare the job again.");
 			}

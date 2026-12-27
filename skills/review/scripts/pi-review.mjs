@@ -44,7 +44,7 @@ Options:
   --limit N --offset N  Page through list results. Follow nextOffset.
   --project-settings Use .pi/pi-review.json in the trusted source checkout
   --second-opinion   Intentionally create a separate review
-  --retry            Recover a failed preparation`;
+  --retry            Retry an unfinished review, in a new worktree if files changed`;
 
 function invalid(message) {
 	throw Object.assign(new Error(message), { code: "USAGE" });
