@@ -314,7 +314,12 @@ test("the bundled CLI ignores the target directory's Bun configuration and envir
 	writeFileSync(join(agent, "pi-review.json"), JSON.stringify({ version: 1, defaults: { model: "example/global" } }));
 	writeFileSync(join(cwd, ".env"), "PI_CODING_AGENT_DIR=./project-agent\n");
 	writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./missing.ts"]\n');
-	writeFileSync(join(cwd, "tsconfig.json"), "not a TypeScript configuration");
+	// A valid path mapping would replace the CLI's imports with a module that has none of their exports.
+	writeFileSync(join(cwd, "empty.mjs"), "export {};");
+	writeFileSync(
+		join(cwd, "tsconfig.json"),
+		JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "*": ["./empty.mjs"] } } }),
+	);
 	const result = execFileSync(join(root, "skill", "scripts", "pi-review.mjs"), ["settings", "--json"], {
 		cwd,
 		env: { PATH: process.env.PATH, HOME: root },
