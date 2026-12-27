@@ -28,7 +28,7 @@ If the repository has multiple remotes, add `--repo OWNER/REPO` to the review co
 
 ## Review a project you trust
 
-Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. Use a Git configuration and global Pi extensions you trust.
+Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. A review uses Pi's normal tools and loads the `AGENTS.md` of the reviewed change. Pi's own [project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) setting decides whether extensions and settings in that change load too. With `defaultProjectTrust` set to `always`, they load without a question. If settings in the change choose a default model, pi-review uses the review's model or the default in your own Pi settings instead. If you have neither, the review does not start.
 
 1. Open `/review settings project` in your development checkout.
 2. Choose a target and change its model or thinking level.
@@ -38,11 +38,11 @@ If Pi asks whether to use project settings, check the file first. Decline to kee
 
 ## Reproduce an issue
 
-By default, the reviewer reads code and suggests reproduction steps. It cannot run commands. A suggestion or usability question does not need a test run.
+By default, the reviewer investigates with Pi's normal tools. Use `--reproduce` to have it run the reported case in a Docker container, where you approve each run. A suggestion or usability question does not need a test run.
 
 This mode requires the interactive Pi terminal and a local Docker daemon. Use an image with `/bin/sh`, `cp`, and the tools your check needs. An image can contain its own credentials or other sensitive files. Only choose an image you trust.
 
-1. Prepare `/review issue 42 --reproduce` and open the isolated session.
+1. Prepare `/review issue 42 --reproduce` and open the session.
 2. Select a local Docker image you trust. Pi does not pull an image for you.
 3. Check the revision, environment, and proposed command. Approve only the exact run you want. Declining a run does not approve any later attempt.
 4. Compare the observed output with the reported behavior. A missing dependency, a timeout, or an unavailable environment is not proof that the report is wrong.
@@ -51,9 +51,9 @@ Each command starts with a fresh copy of the committed files. The container runs
 
 ## Reopen a review
 
-Keep the complete launch command. Append `--continue` to open the latest conversation in the job's session directory. To choose a session, append `--session PATH` instead.
+Run the launch command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session ID`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
 
-Do not start an unrestricted Pi session inside the review worktree. Without the original isolation flags, Pi can load files from the submitted change. The launch command alone cannot restart a completed job.
+A saved conversation also opens after you change or commit files. Pi then reminds you to recheck the findings.
 
 ## Remove a finished worktree
 

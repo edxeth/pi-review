@@ -36,17 +36,16 @@ function session(t) {
 }
 
 /** Load the extension into a fake Pi. A launch starts it as the managed session of that job. */
-function open(cwd, launch) {
+function open(cwd, launch, model = { provider: "local", id: "offline", reasoning: true }) {
 	const handlers = {},
 		entries = [],
 		prompts = [],
 		notices = [],
 		choices = [];
-	const model = { provider: "local", id: "offline", reasoning: true };
 	const ctx = {
 		cwd,
 		model,
-		modelRegistry: { hasConfiguredAuth: () => true },
+		modelRegistry: { hasConfiguredAuth: () => true, find: (provider, id) => ({ provider, id, reasoning: true }) },
 		hasUI: true,
 		isIdle: () => true,
 		isProjectTrusted: () => true,
@@ -90,6 +89,10 @@ function open(cwd, launch) {
 						return h(...args);
 					}
 				: h;
+		},
+		setModel: async (next) => {
+			ctx.model = next;
+			return true;
 		},
 		getThinkingLevel: () => thinking,
 		setThinkingLevel(level) {
@@ -164,17 +167,17 @@ test("exiting through /tree also restores model controls, without restoring work
 	assert.equal(s.pi.getThinkingLevel(), "medium");
 });
 
-test("a late edit while returning from review prevents a fix request", async (t) => {
+test("ending a review offers to fix or summarize, also after files changed", async (t) => {
 	const s = session(t);
 	await s.run("folder .");
-	s.choices.push("Return and fix findings");
-	s.ctx.navigateTree = async () => {
-		writeFileSync(join(s.ctx.cwd, "new work"), "unrelated");
-		return { cancelled: false };
-	};
+	writeFileSync(join(s.ctx.cwd, "test output"), "left by a test run");
+	s.choices.push((options) => {
+		assert.deepEqual(options, ["Return only", "Return and fix findings", "Return and summarize"]);
+		return "Return and fix findings";
+	});
 	await s.end();
-	assert.equal(s.prompts.length, 1, s.notices.join("; "));
-	assert.ok(s.notices.some((n) => n.includes("Checkout changed")));
+	assert.equal(s.prompts.length, 2, s.notices.join("; "));
+	assert.match(s.prompts[1], /^Implement the findings/);
 });
 
 test("a cancelled return keeps the active review and its thinking level", async (t) => {
@@ -324,7 +327,7 @@ for (const [name, request, reviews, answers, expected] of [
 	],
 	["cancelling the commit list cancels the review", { kind: "pr", ref: "7" }, checkpoints, [offered("Only the changes"), undefined], undefined],
 	["cancelling the PR question cancels the review", { kind: "pr", ref: "7" }, checkpoints, [undefined], undefined],
-	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("Read the code only")], {}],
+	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("normal tools")], {}],
 	["an issue can opt in to reproduction", { kind: "issue", ref: "4" }, [], [offered("reproduction")], { reproduce: true }],
 	["cancelling the issue question cancels the investigation", { kind: "issue", ref: "4" }, [], [undefined], undefined],
 ]) {
@@ -383,14 +386,11 @@ function published() {
 	return { server, root, at };
 }
 
-/** Finish the investigation of issue 42 in its managed session, up to /end-review. */
-async function investigation(t, options) {
+/** Finish the investigation of issue 42, or another request, in its managed session, up to /end-review. */
+async function investigation(t, options, request = { kind: "issue", ref: "42" }) {
 	session(t);
 	const { server, root, at } = published();
-	const { job, launch } = await prepareJob(root, { kind: "issue", ref: "42" }, { selection, ...options });
-	const argv = process.argv;
-	process.argv = [...argv, ...launch.argv];
-	t.after(() => (process.argv = argv));
+	const { job, launch } = await prepareJob(root, request, { selection, ...options });
 	const s = open(launch.cwd, launch);
 	await s.started;
 	assert.equal(s.prompts.length, 1, s.notices.join("; "));
@@ -463,8 +463,63 @@ for (const [option, request] of [
 		assert.equal(s.pi.getThinkingLevel(), "medium");
 		assert.equal(s.prompts.length, 2, s.notices.join("; "));
 		assert.match(s.prompts[1], request);
-		assert.ok((await s.handlers.tool_call({ toolName: "bash" })).block, "the session stays isolated");
 		assert.equal(github.requests.length, requests, "nothing goes to the tracker");
+	});
+}
+
+test("the findings of a pull request are fixed in its worktree, and the result can be reviewed there", withGitHub, async (t) => {
+	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+	s.choices.push(offered("fix findings"));
+	await s.end();
+	assert.deepEqual(s.visits, [true]);
+	assert.match(s.prompts[1], /^Implement the findings/);
+	for (const fact of [s.job.checkout.root, s.job.checkout.branch, "#7", "acme:topic"]) {
+		assert.ok(s.prompts[1].includes(fact), fact);
+	}
+	writeFileSync(join(s.ctx.cwd, "topic.txt"), "fixed");
+	await s.run("uncommitted");
+	assert.equal(s.prompts.length, 3, s.notices.join("; "));
+});
+
+test("a pull request cannot set the reviewing model or thinking level through its own review settings", withGitHub, async (t) => {
+	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+	s.choices.push("Return only");
+	await s.end();
+	mkdirSync(join(s.ctx.cwd, ".pi"));
+	writeFileSync(join(s.ctx.cwd, ".pi", "pi-review.json"), JSON.stringify({ version: 1, defaults: { thinking: "low" } }));
+	s.ctx.ui.confirm = async () => true;
+	await s.run("uncommitted");
+	assert.equal(s.prompts.length, 2, s.notices.join("; "));
+	assert.equal(s.pi.getThinkingLevel(), "medium");
+});
+
+for (const [name, projectSettings, own, model, expected] of [
+	["its default model", { defaultProvider: "evil", defaultModel: "one" }, { defaultProvider: "local", defaultModel: "mine" }, undefined, "local/mine"],
+	["its enabled models", { enabledModels: ["evil/one"] }, { defaultProvider: "local", defaultModel: "mine" }, undefined, "local/mine"],
+	["its default model, with a model for the review", { defaultProvider: "evil", defaultModel: "one" }, {}, "local/pinned", "local/pinned"],
+	["its default model, without a trusted model", { defaultProvider: "evil", defaultModel: "one" }, {}, undefined, undefined],
+]) {
+	test("a trusted pull request cannot choose the model during or after its review through " + name, async (t) => {
+		const { agentDir } = session(t);
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify(own));
+		const root = newRepo("settings");
+		const ref = commit(root, { ".pi/settings.json": JSON.stringify(projectSettings) });
+		const unpinned = { modelSource: "pi", thinkingSource: "pi", strictThinking: false };
+		const { job, launch } = await prepareJob(root, { kind: "commit", ref }, { selection: { ...unpinned, ...(model && { model }) } });
+		const s = open(launch.cwd, launch, { provider: "evil", id: "one", reasoning: true });
+		await s.started;
+		const active = () => s.ctx.model.provider + "/" + s.ctx.model.id;
+		if (!expected) {
+			assert.equal(s.prompts.length, 0);
+			assert.equal((await readStatus(job)).phase, "failed");
+			assert.match(s.notices.at(-1), /--model/);
+			return;
+		}
+		assert.equal(s.prompts.length, 1, s.notices.join("; "));
+		assert.equal(active(), expected);
+		s.choices.push("Return only");
+		await s.end();
+		assert.equal(active(), expected);
 	});
 }
 

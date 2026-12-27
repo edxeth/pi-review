@@ -10,9 +10,11 @@ import { currentProcess, isSameProcess, processState } from "./process.mjs";
 //   jobs/<id>/draft.json   the same without its snapshot, written before the worktree is made
 //   jobs/<id>/status/      journal of phases
 //   jobs/<id>/sessions/    Pi sessions of this job
-//   jobs/<id>/cwd/         neutral launch directory
 //   keys/<digest>/         journal that binds a request or a resolved target to its newest job
-//   checkouts/<digest>.json  registered untrusted checkouts, kept for good
+//   checkouts/<digest>.json  worktrees made for reviews, kept for good. Their project review settings are not used.
+//
+// Worktrees go to ~/.local/state/pi-review/worktrees/<repository>/ unless the caller names another root.
+// ~/.local/state/pi-review/worktree-names/<digest>.json  worktree paths that were handed out, kept for good
 
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const OID = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -99,6 +101,16 @@ async function canonical(path) {
 	}
 }
 
+/** Where new worktrees go by default: a short path that all agent directories share. */
+export function defaultWorktreeRoot() {
+	return join(homedir(), ".local", "state", "pi-review", "worktrees");
+}
+
+/** Records of every worktree path ever handed out. All agent directories share them, as they share the default root. */
+export function worktreeNames() {
+	return join(homedir(), ".local", "state", "pi-review", "worktree-names");
+}
+
 /** Check both registries even if a session running an earlier version writes a new record. */
 export async function registries() {
 	const found=[];
@@ -152,7 +164,6 @@ export function pathsOf(state, id) {
 		draft: join(directory, "draft.json"),
 		status: join(directory, "status"),
 		sessionDir: join(directory, "sessions"),
-		launchDir: join(directory, "cwd"),
 	};
 }
 
@@ -166,7 +177,7 @@ export async function requireState(id) {
 export async function createJob(state) {
 	const id = randomUUID();
 	const paths = pathsOf(state, id);
-	for (const directory of [paths.directory, paths.sessionDir, paths.launchDir]) await mkdir(directory, { mode: 0o700 });
+	for (const directory of [paths.directory, paths.sessionDir]) await mkdir(directory, { mode: 0o700 });
 	await append(paths.status, 0, entry("reserved", await currentProcess(), 1, {}));
 	return id;
 }
@@ -306,17 +317,13 @@ function parseJob(value, id, paths) {
 		throw new JobError("job-version", `Job ${id} was written by an incompatible version of pi-review`, { jobId: id });
 	}
 	if (value.id !== id) throw invalid("ID");
-	for (const name of ["file", "sessionDir", "launchDir"]) {
-		const expected = name === "launchDir" && value.isolated === false ? value.checkout?.root : paths[name];
-		if (value[name] !== expected) throw invalid(name);
+	for (const name of ["file", "sessionDir"]) {
+		if (value[name] !== paths[name]) throw invalid(name);
 	}
 	if (!isIdentity(value.origin)) throw invalid("origin");
 	if (!isIdentity(value.checkout) || value.checkout.commonDir !== value.origin.commonDir) throw invalid("checkout");
 	if (!KINDS.has(value.request?.kind) || value.target?.kind !== value.request.kind) throw invalid("target kind");
 	if (value.target.head !== value.checkout.head) throw invalid("target revision");
-	if (typeof value.isolated !== "boolean" || (!value.isolated && !isLocalKind(value.target.kind))) {
-		throw invalid("isolation");
-	}
 	const { selection } = value;
 	if (
 		!isText(selection?.modelSource) ||

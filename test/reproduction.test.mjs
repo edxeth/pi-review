@@ -343,20 +343,17 @@ test("Docker is taken only from a file that others cannot change and a real sock
 	await assert.rejects(locateDocker(places), { code: "DOCKER_NOT_FOUND" });
 });
 
-test("only an unchanged isolated issue job that asked for reproduction gets the tool", async (t) => {
+test("only an issue job that asked for reproduction gets the tool, and edits in its worktree do not reach a run", async (t) => {
 	const { job } = await issueJob();
 	const docker = await fakeDocker(t);
 	for (const other of [
 		{ ...job, reproduce: undefined },
-		{ ...job, isolated: false },
 		{ ...job, target: { ...job.target, kind: "pr" } },
 	]) {
 		assert.throws(() => session(other, docker), /--reproduce/);
 	}
 	const s = session(job, docker, { keys: RUN });
-	assert.equal(s.tool.defaultActive, false);
 	write(job.checkout.root, { "code.txt": "changed" });
-	await assert.rejects(s.propose(["true"]), { code: "checkout-changed" });
-	assert.equal(s.frames.length, 0);
-	assert.deepEqual(docker.calls(), []);
+	const { content } = await s.propose(["cat", "code.txt"]);
+	assert.match(content[0].text, /^> pinned/m);
 });

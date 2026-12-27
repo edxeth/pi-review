@@ -91,8 +91,8 @@ export async function chooseMode(
 	checkpoints: readonly Checkpoint[],
 ): Promise<ReviewMode | undefined> {
 	if (request.kind === "issue") {
-		const reproduce = "Also propose reproduction runs (you approve each one)";
-		const choice = await ctx.ui.select("How should Pi investigate this issue?", ["Read the code only", reproduce]);
+		const reproduce = "Also propose reproduction runs in Docker (you approve each one)";
+		const choice = await ctx.ui.select("How should Pi investigate this issue?", ["Use Pi's normal tools", reproduce]);
 		if (choice === undefined) return undefined;
 		return choice === reproduce ? { reproduce: true } : {};
 	}
