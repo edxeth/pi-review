@@ -257,8 +257,9 @@ export function git(
 ): Promise<string>;
 
 /**
- * Do `work` while no other pi-review process of this machine does so in the same common Git directory. `git worktree add`
- * and `git fetch` need this: both fail on the registration of a worktree that another Git process has only partly written.
+ * Do `work` while no other pi-review process of this machine does so in the same common Git directory. `git worktree add`,
+ * `git worktree remove` and `git fetch` need this: they can fail on the registration of a worktree that another Git process
+ * has only partly written.
  *
  * Check what must be true when Git starts inside `work`, because the wait for the turn can take up to 30 minutes. Pass
  * `endTurn` to `git` as `onExit`. The turn also ends with this process: when it is killed, its Git can go on without it.

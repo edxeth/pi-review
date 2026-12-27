@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createWorktree } from "../src/jobs/checkout.mjs";
+import { createWorktree, removeWorktree } from "../src/jobs/checkout.mjs";
 import { prepareJob } from "../src/jobs/jobs.mjs";
 import { inTurn, lock } from "../src/targets/turn.mjs";
 import { holdableGit, settled, until } from "./support/held-git.mjs";
@@ -51,6 +51,26 @@ test("git worktree add waits for another one in the same repository, not for one
 
 	await release();
 	assert.deepEqual(await Promise.all([holder, waiter]), commits);
+});
+
+test("a finished worktree is removed only after another one is complete, and checked after that wait", async (t) => {
+	const { repo, commits, started, hold, untilWaiting } = await setupHeldGit(t);
+	const [first, second] = commits;
+	const { job } = await prepareJob(repo, commitRequest(second), options);
+	const { job: changed } = await prepareJob(repo, { kind: "branch", ref: "feature", base: "main" }, options);
+	const release = await hold(first, { partial: true });
+	const holder = outcomeOf(repo, first);
+	await until(async () => (await started()).includes(first), "the git worktree add");
+	const outcomes = [job, changed].map((each) =>
+		removeWorktree(each).then(
+			() => "removed",
+			(error) => error.code,
+		),
+	);
+	await untilWaiting("git worktree remove", "remove", Promise.race(outcomes));
+	await writeFile(join(changed.checkout.root, "late.txt"), "written during the wait");
+	await release();
+	assert.deepEqual(await Promise.all([holder, ...outcomes]), [first, "removed", "checkout-changed"]);
 });
 
 test("a killed process does not hold back the next one, also from another checkout and home directory", async (t) => {

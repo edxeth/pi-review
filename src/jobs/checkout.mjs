@@ -273,15 +273,9 @@ async function worktreesInside(root, commonDir) {
 	return found;
 }
 
-/** Remove the job's own worktree, but only when nothing in it can be lost. Its branch and records stay. */
-export async function removeWorktree(job) {
+/** Refuse a worktree that is in use or holds work that exists nowhere else. */
+async function assertDisposable(job, refuse) {
 	const { root, commonDir } = job.checkout;
-	const refuse = (code, message, cause) => {
-		throw new JobError(code, message, { jobId: job.id, cause });
-	};
-	if (!hasOwnWorktree(job)) {
-		refuse("own-checkout", `${root} is your own checkout, not a worktree made for this review`);
-	}
 	await verifyPlacement(job, { resume: true });
 	const users = (await workingDirectories()).filter(({ cwd }) => isInside(root, cwd)).map(({ pid }) => pid);
 	if (users.length) {
@@ -300,20 +294,35 @@ export async function removeWorktree(job) {
 	if (count > 0) {
 		refuse("unpublished-commits", `${root} has ${count} commit(s) that no remote branch contains`);
 	}
-	try {
-		// Not from the origin, which can be a worktree that is gone by now. Without --force, Git checks for changes again.
-		await git(commonDir, ["worktree", "remove", "--", root]);
-	} catch (error) {
-		// Git gives up a worktree even when it cannot delete all of its files, such as a read-only cache.
-		if (!(await isLinkedWorktree(root, commonDir))) {
-			refuse(
-				"worktree-incomplete",
-				`Git no longer has the worktree ${root}, but could not delete all of its files. What is left there was committed or ignored. Delete it yourself`,
-				error,
-			);
-		}
-		refuse("worktree-failed", `Git could not remove ${root}. It may be locked or contain submodules`, error);
+}
+
+/** Remove the job's own worktree, but only when nothing in it can be lost. Its branch and records stay. */
+export async function removeWorktree(job) {
+	const { root, commonDir } = job.checkout;
+	const refuse = (code, message, cause) => {
+		throw new JobError(code, message, { jobId: job.id, cause });
+	};
+	if (!hasOwnWorktree(job)) {
+		refuse("own-checkout", `${root} is your own checkout, not a worktree made for this review`);
 	}
+	// Git can fail while another worktree is only partly created. The checks come after the wait, which can be long.
+	await inTurn(commonDir, "git worktree remove", async (onExit) => {
+		await assertDisposable(job, refuse);
+		try {
+			// Not from the origin, which can be a worktree that is gone by now. Without --force, Git checks for changes again.
+			await git(commonDir, ["worktree", "remove", "--", root], { onExit });
+		} catch (error) {
+			// Git gives up a worktree even when it cannot delete all of its files, such as a read-only cache.
+			if (!(await isLinkedWorktree(root, commonDir))) {
+				refuse(
+					"worktree-incomplete",
+					`Git no longer has the worktree ${root}, but could not delete all of its files. What is left there was committed or ignored. Delete it yourself`,
+					error,
+				);
+			}
+			refuse("worktree-failed", `Git could not remove ${root}. It may be locked or contain submodules`, error);
+		}
+	});
 }
 
 /** Take the snapshot that a prepared job keeps. Refuse a new worktree with changes, and a user's checkout that moved on. */
