@@ -183,7 +183,7 @@ export async function git(cwd, args) {
 }
 
 /** Split NUL-terminated output. Decode with "latin1" to keep path bytes intact. */
-export function splitNul(buffer, encoding = "utf8") {
+function splitNul(buffer, encoding = "utf8") {
 	const records = buffer.toString(encoding).split("\0");
 	if (records.at(-1) === "") {
 		records.pop();

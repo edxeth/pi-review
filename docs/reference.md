@@ -14,11 +14,11 @@
 
 Issues and pull requests also accept a GitHub URL. Use `--repo OWNER/REPO` to resolve an ambiguous repository.
 
-Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The review starts in that worktree, normally in the same terminal, with Pi's normal tools, so it can also run tests. Nothing in Pi restricts a review of someone else's code: a command it runs has your permissions.
+Pi prepares a separate worktree for a commit, pull request, or issue. Both `--checkout` and `--no-checkout` on a pull request leave the caller's branch alone. The review starts in that worktree, normally in the same terminal, with Pi's normal tools, so it can also run tests and edit files, for example to reproduce a bug. A review of uncommitted changes or a folder works directly in your checkout. Nothing in Pi restricts a review of someone else's code: a command it runs has your permissions.
 
 Worktrees have short names, such as `~/.local/state/pi-review/worktrees/my-app/pr-17`. A second review of the same pull request gets `pr-17-2`. Use the CLI option `--worktree-root` to choose another folder.
 
-An issue doesn't need a patch. For a bug, the agent traces the reported behavior and describes how to reproduce it. For a suggestion, it assesses the need and alternatives. A static diagnosis isn't a live reproduction.
+An issue doesn't need a patch. For a bug, the agent reproduces the reported behavior however it judges best, traces the cause, and says what it did not run. For a suggestion, it assesses the need and alternatives.
 
 ## End a review
 
@@ -32,7 +32,7 @@ A review of a pull request, commit, or issue has its own conversation. Returning
 
 The findings are the reviewer's report as written. If you continued the conversation after the report, or if there is no report yet, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete, cut off or out of date, Pi adds a warning to the findings.
 
-For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue. If you started without `--reproduce`, you can also prepare a [reproduction session](setup.md#reproduce-an-issue) at the same revision. Pi shows the command that starts it in another terminal.
+For an issue, you can also draft a reply or plan a local fix. A draft stays in the conversation. Pi does not post it, open a pull request, change files, or close the issue.
 
 ## Follow-up reviews
 
@@ -72,7 +72,7 @@ Use the bundled review skill in your normal Pi session. No separate triage skill
 
 The coordinator uses the project's tracker conventions or proposes a mapping. It can draft questions, prepare an implementation brief, or record a rejected enhancement. External pull requests enter the queue only when requested or configured.
 
-No label, comment, closure, or local file edit is approved by starting triage. Check the preview and approve the changes you want. The coordinator uses your session's available tools. If it cannot write, it hands back the proposed changes. These are instructions for the agent, not a permission system for third-party tools. See [the workflow](../skills/review/references/triage.md).
+No label, comment, closure, or local file edit is approved by starting triage. Check the preview and approve the changes you want. The coordinator uses your session's available tools, and can run project or submitted code to check a report without asking you. [Sandboxing is up to you](setup.md#review-a-project-you-trust). If it cannot write, it hands back the proposed changes. These are instructions for the agent, not a permission system for third-party tools. See [the workflow](../skills/review/references/triage.md).
 
 ## Settings
 

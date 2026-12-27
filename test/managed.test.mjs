@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
@@ -90,7 +90,7 @@ async function finish(s, text = "The verdict", { durationMs } = { durationMs: 1 
 
 const resultOf = (job) => JSON.parse(readFileSync(join(dirname(job.file), "result-1.json"), "utf8"));
 
-async function fixture({ repo, request, options, reproduction } = {}) {
+async function fixture({ repo, request, options } = {}) {
 	if (!repo) {
 		repo = newRepo("jobs");
 		request = { kind: "commit", ref: commit(repo, { code: "new content" }) };
@@ -101,13 +101,11 @@ async function fixture({ repo, request, options, reproduction } = {}) {
 	const entries = [],
 		notices = [];
 	function open({ flag = job.file, commands = ["review"], cwd = launch.cwd } = {}) {
-		const events = {},
-			tools = {};
+		const events = {};
 		const pi = {
 			registerFlag() {},
 			getFlag: () => flag,
 			getCommands: () => commands.map((name) => ({ name, source: "extension" })),
-			registerTool: (tool) => (tools[tool.name] = tool),
 			on: (kind, fn) => (events[kind] = fn),
 			appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
 			getThinkingLevel: () => "high",
@@ -129,18 +127,13 @@ async function fixture({ repo, request, options, reproduction } = {}) {
 			},
 		};
 		let calls = 0;
-		const lifecycle = managedReview(
-			pi,
-			async (ctx, job) => {
-				await lifecycle.accept(ctx, job);
-				calls++;
-			},
-			reproduction,
-		);
+		const lifecycle = managedReview(pi, async (ctx, job) => {
+			await lifecycle.accept(ctx, job);
+			calls++;
+		});
 		return {
 			events,
 			ctx,
-			tools,
 			start: () => events.session_start({ reason: "startup" }, ctx),
 			closed: () => closed,
 			calls: () => calls,
@@ -347,40 +340,17 @@ test("the result of a follow-up names the earlier review and keeps guidance priv
 });
 
 test(
-	"only an issue job that asked for reproduction gets the tool, also after a resume, and its result keeps the runs",
+	"an issue review prepared with the former --reproduce option opens as a normal issue review",
 	needsGh,
 	async () => {
-		const { root } = published("acme/reproduce");
-		const request = { kind: "issue", ref: "42" };
-		const evidence = { outcome: "declined" };
-		const reproduction = (pi, job, onRun) =>
-			pi.registerTool({ name: "review_reproduce", execute: async () => onRun(evidence) });
-		const plain = await fixture({ repo: root, request, reproduction });
-		const without = plain.open();
-		await without.start();
-		assert.equal(without.tools.review_reproduce, undefined);
-		await finish(without);
-		assert.equal("runs" in resultOf(plain.job), false);
-
-		const { job, open } = await fixture({ repo: root, request, options: { reproduce: true }, reproduction });
+		const { root } = published("acme/former-reproduce");
+		const { job, open } = await fixture({ repo: root, request: { kind: "issue", ref: "42" } });
+		writeFileSync(job.file, JSON.stringify({ ...job, reproduce: true }));
 		const s = open();
 		await s.start();
-		for (let i = 0; i < 51; i++) {
-			await s.tools.review_reproduce.execute();
-		}
+		assert.equal(s.calls(), 1);
 		await finish(s);
-		const result = resultOf(job);
-		assert.equal(result.mode, "reproduce");
-		assert.equal(result.runCount, 51);
-		assert.deepEqual(
-			result.runs,
-			Array.from({ length: 50 }, () => evidence),
-		);
-
-		const resumed = open();
-		await resumed.start();
-		assert.equal(resumed.calls(), 0);
-		assert.ok(resumed.tools.review_reproduce);
+		assert.equal((await readStatus(job)).phase, "completed");
 	},
 );
 

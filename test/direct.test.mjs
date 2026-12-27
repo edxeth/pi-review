@@ -143,7 +143,6 @@ function open(
 	let thinking = "medium";
 	const pi = {
 		registerCommand: (k, v) => (handlers[k] = v.handler),
-		registerTool() {},
 		registerFlag() {},
 		getFlag: () => launch?.jobFile,
 		getCommands: () => commands.map((name) => ({ name, source: "extension" })),
@@ -436,15 +435,6 @@ for (const [name, request, reviews, answers, expected] of [
 		undefined,
 	],
 	["cancelling the PR question cancels the review", { kind: "pr", ref: "7" }, checkpoints, [undefined], undefined],
-	["an issue can stay static", { kind: "issue", ref: "4" }, [], [offered("normal tools")], {}],
-	[
-		"an issue can opt in to reproduction",
-		{ kind: "issue", ref: "4" },
-		[],
-		[offered("reproduction")],
-		{ reproduce: true },
-	],
-	["cancelling the issue question cancels the investigation", { kind: "issue", ref: "4" }, [], [undefined], undefined],
 ]) {
 	test("mode picker: " + name, async () => {
 		const pending = answers.slice();
@@ -523,10 +513,10 @@ function published() {
 }
 
 /** Finish the investigation of issue 42, or another request, in its managed session, up to /end-review. */
-async function investigation(t, options, request = { kind: "issue", ref: "42" }) {
+async function investigation(t, request = { kind: "issue", ref: "42" }) {
 	session(t);
-	const { server, root, at } = published();
-	const { job, launch } = await prepareJob(root, request, { selection, ...options });
+	const { root } = published();
+	const { job, launch } = await prepareJob(root, request, { selection });
 	const s = open(launch.cwd, launch);
 	await s.started;
 	assert.equal(s.prompts.length, 1, s.notices.join("; "));
@@ -538,7 +528,7 @@ async function investigation(t, options, request = { kind: "issue", ref: "42" })
 		return { cancelled: false };
 	};
 	const reviewing = () => s.entries.findLast((e) => e.customType === "review-session").data.active;
-	return { ...s, server, root, job, at, visits, reviewing };
+	return { ...s, job, visits, reviewing };
 }
 
 /** The job behind the last launch command that the user was shown. */
@@ -670,13 +660,12 @@ test("keeping an existing review shows the command that opens its conversation",
 	assert.ok(!s.notices.at(-1).includes("--session-dir"), s.notices.at(-1));
 });
 
-test("the picker starts an issue reproduction that the user opted in to", withGitHub, async (t) => {
+test("the picker starts an issue investigation without asking how to run it", withGitHub, async (t) => {
 	session(t);
 	const s = open(published().root);
-	s.choices.push("issue", "42", offered("reproduction"));
+	s.choices.push("issue", "42");
 	await s.run("");
 	const job = await switchedJob(s);
-	assert.equal(job.reproduce, true);
 	assert.equal((await readStatus(job)).phase, "accepted");
 });
 
@@ -734,7 +723,7 @@ test(
 	"the findings of a pull request are fixed in its worktree, and the result can be reviewed there",
 	withGitHub,
 	async (t) => {
-		const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+		const s = await investigation(t, { kind: "pr", ref: "7" });
 		s.choices.push(offered("fix findings"));
 		await s.end();
 		assert.deepEqual(s.visits, [true]);
@@ -752,7 +741,7 @@ test(
 	"a pull request cannot set the reviewing model or thinking level through its own review settings",
 	withGitHub,
 	async (t) => {
-		const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+		const s = await investigation(t, { kind: "pr", ref: "7" });
 		s.choices.push("Return only");
 		await s.end();
 		mkdirSync(join(s.ctx.cwd, ".pi"));
@@ -825,30 +814,6 @@ for (const [name, projectSettings, own, model, expected] of [
 	});
 }
 
-test("a cancelled return queues no draft", withGitHub, async (t) => {
-	const s = await investigation(t);
-	s.ctx.navigateTree = async () => ({ cancelled: true });
-	s.choices.push(offered("draft a reply"));
-	await s.end();
-	assert.equal(s.prompts.length, 1);
-	assert.equal(s.reviewing(), true);
-});
-
-test("a reproduction session is prepared at the investigated revision and not started", withGitHub, async (t) => {
-	const s = await investigation(t, { instructions: "look at retries" });
-	commit(s.server, { "later.txt": "later" });
-	s.choices.push(offered("reproduction"));
-	await s.end();
-	const job = await preparedJob(s);
-	assert.notEqual(job.id, s.job.id);
-	assert.equal(job.reproduce, true);
-	assert.equal(job.instructions, "look at retries");
-	assert.equal(job.target.head, s.job.target.head);
-	assert.equal((await readStatus(job)).phase, "prepared");
-	assert.equal(s.prompts.length, 1, "nothing is sent to the model");
-	assert.equal(s.reviewing(), false);
-});
-
 for (const [outcome, change, error] of [
 	["the return is cancelled", (s) => (s.ctx.navigateTree = async () => ({ cancelled: true }))],
 	[
@@ -868,50 +833,18 @@ for (const [outcome, change, error] of [
 		/No such level/,
 	],
 ]) {
-	test("a prepared reproduction session can still be opened when " + outcome, withGitHub, async (t) => {
+	test("no draft is queued and the review stays open when " + outcome, withGitHub, async (t) => {
 		const s = await investigation(t);
 		change(s);
-		s.choices.push(offered("reproduction"));
+		s.choices.push(offered("draft a reply"));
 		await s.end();
-		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
+		assert.equal(s.prompts.length, 1);
 		assert.equal(s.reviewing(), true);
 		if (error) {
 			assert.match(s.notices.at(-1), error);
 		}
 	});
 }
-
-test("a reproduction that cannot be prepared leaves the investigation open", withGitHub, async (t) => {
-	const s = await investigation(t);
-	github.routes.delete(s.at + "/issues/42");
-	s.choices.push(offered("reproduction"));
-	await s.end();
-	assert.deepEqual(s.visits, []);
-	assert.equal(s.reviewing(), true);
-	assert.equal(s.pi.getThinkingLevel(), "high");
-});
-
-test("keeping an existing reproduction leaves the investigation open", withGitHub, async (t) => {
-	const s = await investigation(t);
-	const request = { kind: "issue", ref: "42", base: s.job.target.head };
-	const { job } = await prepareJob(s.root, request, { selection, reproduce: true });
-	await writeStatus(job, "failed");
-	s.choices.push(offered("reproduction"), offered("Keep existing"));
-	await s.end();
-	assert.deepEqual(s.visits, []);
-	assert.equal(s.reviewing(), true);
-});
-
-test("a reproduction session does not offer to prepare another one", withGitHub, async (t) => {
-	const s = await investigation(t, { reproduce: true });
-	s.choices.push((options) => {
-		assert.ok(!options.some((option) => /reproduction/i.test(option)), options.join(", "));
-		return undefined;
-	});
-	await s.end();
-	assert.equal(s.choices.length, 0);
-	assert.equal(s.reviewing(), true);
-});
 
 /** A finished review of a pull request that was started from a saved conversation, up to /end-review. */
 async function reviewedFromChat(t, command = "pr 7") {
@@ -1103,7 +1036,7 @@ test("a retry in another conversation does not clear the warning of the first re
 });
 
 test("a warning also stays with a review that ends in its own conversation", withGitHub, async (t) => {
-	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+	const s = await investigation(t, { kind: "pr", ref: "7" });
 	s.say("assistant", "[P1] Unverified");
 	await settle(s, { usedTool: false });
 	s.choices.push("Return and summarize");

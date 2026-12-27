@@ -21,8 +21,7 @@
     "identity": "dc1",
     "unused_files": [],
     "unused_exports": [
-      "unused-export:src/targets/git.mjs:tryGit",
-      "unused-export:src/targets/targets.mjs:TargetError"
+      "unused-export:src/targets/git.mjs:tryGit"
     ],
     "unused_types": [
       "unused-type:src/extension/instructions.ts:ReviewContext"

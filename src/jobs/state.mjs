@@ -405,7 +405,7 @@ function parseJob(value, id, paths) {
 	) {
 		throw invalid("model selection");
 	}
-	const { instructions, extra, followUp, full, reproduce } = value;
+	const { instructions, extra, followUp, full } = value;
 	if (!isOptionalText(instructions) || !isOptionalText(extra) || (instructions !== undefined && extra !== undefined)) {
 		throw invalid("reviewer guidance");
 	}
@@ -415,9 +415,6 @@ function parseJob(value, id, paths) {
 	}
 	if (!isOptionalFlag(full) || (full && kind !== "pr")) {
 		throw invalid("full review mode");
-	}
-	if (!isOptionalFlag(reproduce) || (reproduce && kind !== "issue")) {
-		throw invalid("reproduction mode");
 	}
 	return value;
 }

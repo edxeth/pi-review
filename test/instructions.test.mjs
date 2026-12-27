@@ -72,11 +72,7 @@ test("the prompt names the exact comparison, takes guidelines from the base and 
 		instructions(cwd, target, undefined, { followUp: { mode: "follow-up", from: base } }),
 		/no earlier report/,
 	);
-	await assert.rejects(instructions(cwd, target, undefined, { reproduce: true }), /issues/);
 
 	const issue = { kind: "issue", head, number: 42 };
-	assert.doesNotMatch(await instructions(cwd, issue), /review_reproduce/);
-	const reproduce = await instructions(cwd, issue, undefined, { reproduce: true });
-	assert.match(reproduce, /review_reproduce/);
 	await assert.rejects(instructions(cwd, issue, undefined, { followUp }), /pull requests/);
 });

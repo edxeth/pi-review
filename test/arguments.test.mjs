@@ -15,15 +15,14 @@ test("--instructions and its earlier name --extra give the same guidance", () =>
 });
 test("mode flags are off unless named and reach the request that they fit", () => {
 	const modes = (line) => {
-		const { followUp, since, full, reproduce } = parseReview(line);
-		const flags = Object.entries({ followUp, since, full, reproduce });
+		const { followUp, since, full } = parseReview(line);
+		const flags = Object.entries({ followUp, since, full });
 		return Object.fromEntries(flags.filter(([, value]) => value !== undefined));
 	};
 	assert.deepEqual(modes("pr 7"), {});
 	assert.deepEqual(modes("pr 7 --follow-up"), { followUp: true });
 	assert.deepEqual(modes("pr 7 --since 0a1B2c3"), { since: "0a1B2c3" });
 	assert.deepEqual(modes("--full pr 7"), { full: true });
-	assert.deepEqual(modes("issue 4 --reproduce"), { reproduce: true });
 });
 test("mode flags reject every other target and every combination", () => {
 	const scopes = ["--follow-up", "--since abc1234", "--full"];
@@ -33,9 +32,6 @@ test("mode flags reject every other target and every combination", () => {
 			for (const flag of scopes) {
 				assert.throws(() => parseReview(target + " " + flag), /PRs only/, target + flag);
 			}
-		}
-		if (target !== "issue 4") {
-			assert.throws(() => parseReview(target + " --reproduce"), /issues only/, target);
 		}
 	}
 	for (const first of scopes) {

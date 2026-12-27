@@ -8,7 +8,7 @@ export default defineConfig({
 	rules: {
 		// This repository has no React. The rule mistakes any function named "use" for a hook.
 		"react-hooks/rules-of-hooks": "off",
-		// Text from GitHub, Git and containers is cleaned with patterns that must name control characters.
+		// Text from GitHub and Git is cleaned with patterns that must name control characters.
 		"eslint/no-control-regex": "off",
 		// Short helpers stay beside their only use.
 		"unicorn/consistent-function-scoping": "off",

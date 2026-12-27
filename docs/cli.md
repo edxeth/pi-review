@@ -19,7 +19,7 @@ pi-review history pr 17 --json
 
 ```sh
 pi-review pr 12 14 --dry-run --compact
-pi-review issue 42 --reproduce --prepare --json
+pi-review issue 42 --prepare --json
 pi-review pr 17 --follow-up --prepare --json
 pi-review pr 17 --since abc1234 --dry-run --compact
 pi-review pr 17 --full --profile reliability --prepare --json
@@ -44,7 +44,6 @@ The CLI takes a **source** branch and requires `--base`. In contrast, `/review b
 | `--follow-up` | Recheck previous findings and inspect the new changes on a pull request. |
 | `--since SHA` | Compare a pull request with a specific earlier commit. |
 | `--full` | Request a new review of the entire pull request. |
-| `--reproduce` | Allow the issue reviewer to request [live runs](setup.md#reproduce-an-issue). You still approve each run. |
 | `--dry-run` | Resolves metadata without creating jobs or worktrees. A remote comparison can have unresolved fields. |
 | `--prepare` | Prepares the checkout and job without starting Pi. |
 | `--retry` | Retries an unfinished job. If the review left changed files in its worktree, the retry gets a new job and worktree, and the old one stays. |
@@ -60,8 +59,6 @@ pi-review resume JOB_FILE --retry --prepare --json
 ```
 
 A job file identifies one review. A prepared job hasn't started. `resume` starts a prepared job in an interactive terminal. Without a terminal, use `--prepare`. See [how to reopen a saved conversation](setup.md#reopen-a-review).
-
-`--reproduce` only makes the request tool available in the interactive Pi terminal. A CLI flag or RPC client cannot approve a run.
 
 Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
 

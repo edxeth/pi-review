@@ -7,7 +7,9 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 ### Breaking Changes
 
 - Reviews of pull requests, commits, branches and issues now use Pi's normal tools and startup in their own worktree. The read-only `review_source` tool is gone. A review can run commands with your permissions, also on code from a fork, and it loads the project's `AGENTS.md`. See [Review a project you trust](docs/setup.md#review-a-project-you-trust).
-- With `--reproduce`, you now approve only the runs in Docker. Before, an issue review could run nothing else. It can now also run other commands with your permissions, and pi-review doesn't ask you to approve those. See [Reproduce an issue](docs/setup.md#reproduce-an-issue) ([#5](https://github.com/edxeth/pi-review/pull/5)).
+- `--reproduce` is gone from `/review` and the CLI, together with its Docker runs and their approval screen. `/end-review` no longer offers to prepare a reproduction session. An issue review now reproduces the problem however the agent judges best, with your permissions and without asking you. Run Pi in a container or virtual machine if you want a sandbox. A review that you prepared with `--reproduce` still opens, as a normal issue review.
+- Reviewers are no longer told not to edit files, so they can write a test or change code to check a problem. A review of uncommitted changes or a folder works directly in your checkout. Reviewers are still told not to commit, push or write to the tracker until you ask.
+- pi-review no longer adds tools for the model. `review_reproduce` and `review_queue` are gone. `/skill:review` shows the first ranking of a backlog as a message.
 - `--dry-run` no longer reports `isolated`.
 
 ### Changed
@@ -48,7 +50,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 ### Added
 
 - Investigate GitHub issues with `/review issue 42`. Use `/end-review` to draft a reply or plan a fix without posting anything.
-- Request a [live reproduction](docs/setup.md#reproduce-an-issue) with `--reproduce`. Choose a local Docker image and approve each command before it runs.
+- Request a [live reproduction](https://github.com/edxeth/pi-review/blob/v0.1.0/docs/setup.md#reproduce-an-issue) with `--reproduce`. Choose a local Docker image and approve each command before it runs.
 - Recheck earlier findings and review new changes with `/review pr 17 --follow-up`. Use `--since SHA` for a specific range or `--full` for a fresh review.
 - Choose one reviewer [profile](docs/reference.md#profiles) per job. Save a name, description, instructions, model, and thinking level.
 - Set global preferences with `/review settings`, saved in `$PI_CODING_AGENT_DIR/pi-review.json`. Override individual fields in a trusted checkout with `/review settings project` ([#1](https://github.com/edxeth/pi-review/pull/1)).

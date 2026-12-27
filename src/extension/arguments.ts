@@ -58,8 +58,6 @@ export type ReviewMode = {
 	since?: string;
 	/** PRs only: start a new full review, also when one exists. */
 	full?: boolean;
-	/** Issues only: let the reviewer propose reproduction runs. It grants no permission to run anything. */
-	reproduce?: boolean;
 };
 
 /** Parse an interactive /review command. Branch takes a base, never a source. */
@@ -77,7 +75,6 @@ export function parseReview(line: string) {
 			"follow-up": { type: "boolean" },
 			since: { type: "string" },
 			full: { type: "boolean" },
-			reproduce: { type: "boolean" },
 			repo: { type: "string" },
 			checkout: { type: "boolean" },
 			"no-checkout": { type: "boolean" },
@@ -96,7 +93,7 @@ export function parseReview(line: string) {
 	if (values.instructions !== undefined && values.extra !== undefined) {
 		throw new Error("--extra is the earlier name of --instructions. Use --instructions only.");
 	}
-	const { "follow-up": followUp, since, full, reproduce } = values;
+	const { "follow-up": followUp, since, full } = values;
 	const scopes = [followUp, since !== undefined, full].filter(Boolean).length;
 	if (scopes > 1) {
 		throw new Error("Choose one of --follow-up, --since and --full.");
@@ -106,9 +103,6 @@ export function parseReview(line: string) {
 	}
 	if (since !== undefined && !/^[0-9a-f]{7,64}$/i.test(since)) {
 		throw new Error("--since needs a commit SHA with at least 7 characters, not " + JSON.stringify(since) + ".");
-	}
-	if (reproduce && kind !== "issue") {
-		throw new Error("--reproduce applies to issues only.");
 	}
 	const request = (): Request | null => {
 		const ref = refs[0];
@@ -146,6 +140,5 @@ export function parseReview(line: string) {
 		followUp,
 		since,
 		full,
-		reproduce,
 	};
 }
