@@ -224,7 +224,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 	let reply: { model: string; stopReason: string; text: string } | undefined;
 	pi.registerFlag("review-job", { type: "string", description: "Start a prepared pi-review job by absolute path." });
 	// First, so that the record exists before a review starts.
-	trackOpenSession(pi, (event, ctx) => {
+	const tracker = trackOpenSession(pi, (event, ctx) => {
 		const flag = pi.getFlag("review-job");
 		const starts = event.reason === "startup" && !ctx.sessionManager.getEntries().some((e) => e.type === "message");
 		return sessionJob(ctx) ?? (starts && typeof flag === "string" ? flag : undefined);
@@ -456,6 +456,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			await writeStatus(job, "accepted", {
 				pid: process.pid,
 				sessionId: ctx.sessionManager.getSessionId(),
+				tracksOpen: tracker.isRecorded(),
 				...selected,
 			});
 		},

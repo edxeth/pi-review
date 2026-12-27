@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createExclusive } from "./journal.mjs";
-import { currentProcess, processState } from "./process.mjs";
+import { currentProcess, isSameProcess, processState } from "./process.mjs";
 import { JobError, lastStatus, pathsOf, requireState } from "./state.mjs";
 
 // Private state beside the status of a job:
@@ -92,7 +92,7 @@ export async function answerCloseRequest({ directory, id }, refusal) {
 export async function openSessions(jobId) {
 	const state = await requireState(jobId);
 	const { open: directory } = pathsOf(state, jobId);
-	let names;
+	let names = [];
 	try {
 		names = await readdir(directory);
 	} catch (error) {
@@ -101,17 +101,16 @@ export async function openSessions(jobId) {
 		}
 	}
 	const found = [];
-	if (names === undefined) {
-		const last = await lastStatus(state, jobId);
-		if (last?.record.owner) {
-			found.push({ directory, conversation: true, process: last.record.owner });
-		}
-	}
-	for (const name of names ?? []) {
+	for (const name of names) {
 		const record = SESSION.test(name) ? await readIfPresent(join(directory, name)) : undefined;
 		if (record) {
 			found.push({ directory, id: name.slice(0, -".json".length), ...record });
 		}
+	}
+	// An earlier version records only the process that ran the review. It may still show it, whoever else came later.
+	const { owner, detail } = (await lastStatus(state, jobId)).record;
+	if (owner && !detail.tracksOpen && !found.some((session) => isSameProcess(session.process, owner))) {
+		found.push({ directory, conversation: true, process: owner });
 	}
 	const checked = await Promise.all(
 		found.map(async (session) => ({ ...session, state: await processState(session.process) })),

@@ -22,6 +22,24 @@ export function trackOpenSession(
 	let timer: NodeJS.Timeout | undefined;
 	let checking = false;
 	let prompts = 0;
+	/** How many "!" commands were saved when the latest one started. Pi runs one at a time and saves it at its end. */
+	let savedAtStart: number | undefined;
+
+	const savedCommands = (ctx: ExtensionContext) =>
+		ctx.sessionManager.getEntries().filter((e) => e.type === "message" && e.message.role === "bashExecution").length;
+
+	/** What the user is in the middle of while Pi itself is idle. */
+	const userActivity = (ctx: ExtensionContext) => {
+		if (savedAtStart !== undefined && savedCommands(ctx) <= savedAtStart) {
+			return "a command that the user started with ! is still running";
+		}
+		if (prompts > 0) {
+			return "Pi has a question open for the user";
+		}
+		if (ctx.ui.getEditorText().trim()) {
+			return "the user has an unsent message in the editor";
+		}
+	};
 
 	const refusal = async (ctx: ExtensionContext, jobFile: string) => {
 		// Both the launch and the reopening command name the job. Without it, the user opened this Pi for something else.
@@ -34,12 +52,7 @@ export function trackOpenSession(
 		if (!ctx.isIdle() || ctx.hasPendingMessages()) {
 			return "Pi is still working on a later message";
 		}
-		if (prompts > 0) {
-			return "Pi has a question open for the user";
-		}
-		if (ctx.ui.getEditorText().trim()) {
-			return "the user has an unsent message in the editor";
-		}
+		return userActivity(ctx);
 	};
 
 	const check = async (ctx: ExtensionContext, session: OpenSession, jobFile: string) => {
@@ -99,6 +112,9 @@ export function trackOpenSession(
 			}
 		}
 	});
+	pi.on("user_bash", (_event, ctx) => {
+		savedAtStart = savedCommands(ctx);
+	});
 	pi.on("ui_prompt_start", () => {
 		prompts += 1;
 	});
@@ -110,4 +126,8 @@ export function trackOpenSession(
 		timer = undefined;
 		await Promise.all(open.splice(0).map(forgetSession));
 	});
+	return {
+		/** Whether other processes can see that this session has the conversation of a review open. */
+		isRecorded: () => timer !== undefined,
+	};
 }

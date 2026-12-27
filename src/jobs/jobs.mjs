@@ -4,6 +4,7 @@ import {
 	assertOutside,
 	createWorktree,
 	hasOwnWorktree,
+	isLinkedWorktree,
 	isUntrustedWorktree,
 	planWorktree,
 	preparedSnapshot,
@@ -466,11 +467,12 @@ export async function reopenFor(job) {
 	}
 	const file = await conversationFile(job, detail.sessionId);
 	const { root, branch, commonDir } = job.checkout;
-	if ((await statOf(root)) === undefined) {
-		const restore = hasOwnWorktree(job)
-			? `. Restore it with these arguments: ${JSON.stringify(["git", "-C", commonDir, "worktree", "add", root, branch])}`
+	const isOwn = hasOwnWorktree(job);
+	if (isOwn ? !(await isLinkedWorktree(root, commonDir)) : (await statOf(root)) === undefined) {
+		const restore = isOwn
+			? `. Restore it, after moving away any files left there, with these arguments: ${JSON.stringify(["git", "-C", commonDir, "worktree", "add", root, branch])}`
 			: "";
-		refuse("checkout-missing", `needs its checkout ${root}, which is gone${restore}`);
+		refuse("checkout-missing", `needs its checkout ${root}, which is gone or no longer a worktree${restore}`);
 	}
 	return reopenLaunch(await launchFor(job), file);
 }

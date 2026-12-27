@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, fork, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -114,6 +114,7 @@ test("a review that the user is working in stays open", async (t) => {
 	for (const [state, over] of [
 		[{ busy: true }, { busy: false }],
 		[{ question: true }, { question: false }],
+		[{ bash: true }, { bash: false }],
 		[{ draft: "unsent" }, { draft: "" }],
 	]) {
 		await pi.tell(state);
@@ -199,11 +200,55 @@ test("the user's own checkout is never cleaned up", async (t) => {
 });
 
 test("a review that an earlier version still has open is neither ended nor cleaned up", async (t) => {
-	const { job, run } = await review(t);
+	const { job, openPi, run } = await review(t);
 	// That version records only the process that owns the review: here, this test.
 	for (const phase of ["accepted", "active", "completed"]) {
 		await writeStatus(job, phase, { sessionId: "saved" });
 	}
-	assert.equal((await run("end")).error.code, "session-unreachable");
-	assert.equal((await run("clean")).error.code, "job-active");
+	const refuses = async () => {
+		assert.equal((await run("end")).error?.code, "session-unreachable");
+		assert.equal((await run("clean")).error?.code, "job-active");
+	};
+	await refuses();
+	// A Pi with this version comes and goes in the same worktree. The earlier one is still there.
+	const pi = await openPi({ launched: false });
+	pi.child.kill();
+	await pi.exited;
+	await refuses();
 });
+
+test("a worktree is kept when an ignored folder in it holds another worktree", async (t) => {
+	const { repo, root, run } = await completed(t);
+	await appendFile(join(repo, ".git", "info", "exclude"), "ignored/\n");
+	const other = join(root, "ignored", "other");
+	git(repo, "worktree", "add", "-q", "-b", "other", other);
+	await writeFile(join(other, "a.txt"), "unsaved\n");
+	const { exit, error } = await run("clean");
+	assert.deepEqual([exit, error?.code], [1, "checkout-in-use"]);
+	assert.equal(await readFile(join(other, "a.txt"), "utf8"), "unsaved\n");
+});
+
+test(
+	"a removal that Git could not complete says so, and the rest is not opened as the review",
+	{ skip: process.getuid() === 0 ? "root can delete read-only folders" : false },
+	async (t) => {
+		const { repo, root, run } = await completed(t);
+		await appendFile(join(repo, ".git", "info", "exclude"), "ignored/\n");
+		const locked = join(root, "ignored");
+		await mkdir(locked);
+		await writeFile(join(locked, "cache"), "");
+		await chmod(locked, 0o555);
+		let error;
+		let reopened;
+		try {
+			({ error } = await run("clean"));
+			reopened = await run("reopen", "--prepare");
+		} finally {
+			await chmod(locked, 0o755); // so that the test directory can be deleted
+		}
+		assert.equal(error.code, "worktree-incomplete");
+		assert.ok(error.message.includes(root));
+		assert.deepEqual(linkedWorktrees(repo), []);
+		assert.equal(reopened.error?.code, "checkout-missing");
+	},
+);

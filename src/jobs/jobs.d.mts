@@ -110,7 +110,9 @@ export type JobErrorCode =
 	| "worktree-failed"
 	/** The job reviews the user's own checkout, which is never removed. */
 	| "own-checkout"
-	/** A process still runs in the worktree. */
+	/** Git gave up the worktree, but could not delete all of its files. */
+	| "worktree-incomplete"
+	/** A process still runs in the worktree, or another worktree lies inside it. */
 	| "checkout-in-use"
 	/** The worktree has commits that are on no remote branch. */
 	| "unpublished-commits"
@@ -236,8 +238,9 @@ export function reopenLaunch(launch: Launch, sessionFile: string): Launch;
 export function reopenFor(job: Job): Promise<Launch>;
 
 /**
- * Ask the Pi that shows a completed review to close, and wait until it has. It refuses while it is working, waits for
- * an answer, holds an unsent draft or was opened for something else. Status, result and conversation stay.
+ * Ask the Pi that shows a completed review to close, and wait until it has. It refuses while it is working, runs a
+ * command of the user, waits for an answer, holds an unsent draft or was opened for something else. Status, result and
+ * conversation stay.
  *
  * @returns Whether the review was open.
  * @throws JobError `invalid-transition`, `session-busy`, `session-unreachable` or `job-owner-unknown`.

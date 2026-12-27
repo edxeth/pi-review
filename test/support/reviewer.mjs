@@ -4,7 +4,7 @@
 //   reopened  open the saved conversation, with this job file in its marker
 // It sends "ready" and then takes messages:
 //   {finish: text}                    deliver the final answer of the review
-//   {busy, question, draft: value}    what the user is in the middle of
+//   {bash, busy, question, draft: value}    what the user is in the middle of
 import { managedReview } from "../../src/extension/managed.ts";
 
 const { cwd, reopened } = JSON.parse(process.argv[2]);
@@ -66,6 +66,11 @@ const actions = {
 		await emit("message_end", { message: reply });
 		await emit("agent_settled", { aborted: false });
 	},
+	// Pi announces a "!" command when it starts, and saves a message when it has ended.
+	bash: (runs) =>
+		runs
+			? emit("user_bash", { command: "sleep 60" })
+			: entries.push({ type: "message", message: { role: "bashExecution" } }),
 	busy: (value) => (busy = value),
 	draft: (value) => (draft = value),
 	question: (isOpen) => emit(isOpen ? "ui_prompt_start" : "ui_prompt_end"),

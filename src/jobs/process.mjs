@@ -86,6 +86,8 @@ export async function workingDirectories() {
 	}
 	// Without -b and with -w, lsof reports other users' processes as warnings on stderr only.
 	const { stdout } = await run("lsof", ["-w", "-a", "-d", "cwd", "-u", String(process.getuid()), "-F", "pn"], {
+		// In the C locale, lsof escapes letters such as "ö", and no path would match.
+		env: { ...process.env, LC_ALL: "en_US.UTF-8" },
 		maxBuffer: 16 * 1024 * 1024,
 	});
 	let pid;

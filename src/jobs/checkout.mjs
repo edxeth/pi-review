@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createExclusive } from "./journal.mjs";
 import { workingDirectories } from "./process.mjs";
@@ -210,7 +210,7 @@ export async function worktreeJob(cwd) {
  * Whether Git has registered a directory as a linked worktree of a repository. `git worktree list` also reads all other
  * worktrees, and it fails while Git is still creating one of them, as in a batch of reviews.
  */
-async function isLinkedWorktree(root, commonDir) {
+export async function isLinkedWorktree(root, commonDir) {
 	const gitDir = await linkedGitDir(root);
 	if (!gitDir || dirname(gitDir) !== join(commonDir, "worktrees")) {
 		return false;
@@ -246,6 +246,23 @@ export async function verifyPlacement(job, { resume = false } = {}) {
 	}
 }
 
+/** Other worktrees of the repository inside this one. Git does not list those in an ignored folder as changes. */
+async function worktreesInside(root, commonDir) {
+	const found = [];
+	for (const name of await readdir(join(commonDir, "worktrees"))) {
+		const gitDir = join(commonDir, "worktrees", name);
+		const file = join(gitDir, "gitdir");
+		if (!(await statOf(file))) {
+			continue;
+		}
+		const path = await canonical(dirname(resolve(gitDir, (await readFile(file, "utf8")).trimEnd())));
+		if (path !== root && isInside(root, path) && (await statOf(path))) {
+			found.push(path);
+		}
+	}
+	return found;
+}
+
 /** Remove the job's own worktree, but only when nothing in it can be lost. Its branch and records stay. */
 export async function removeWorktree(job) {
 	const { root, commonDir } = job.checkout;
@@ -260,6 +277,10 @@ export async function removeWorktree(job) {
 	if (users.length) {
 		refuse("checkout-in-use", `These processes still run in ${root}: ${users.join(", ")}`);
 	}
+	const others = await worktreesInside(root, commonDir);
+	if (others.length) {
+		refuse("checkout-in-use", `${root} contains other worktrees: ${others.join(", ")}`);
+	}
 	if (!(await inspect(root)).clean) {
 		refuse("checkout-changed", `${root} has changed or untracked files. Save or remove them first`);
 	}
@@ -273,6 +294,14 @@ export async function removeWorktree(job) {
 		// Not from the origin, which can be a worktree that is gone by now. Without --force, Git checks for changes again.
 		await git(commonDir, ["worktree", "remove", "--", root]);
 	} catch (error) {
+		// Git gives up a worktree even when it cannot delete all of its files, such as a read-only cache.
+		if (!(await isLinkedWorktree(root, commonDir))) {
+			refuse(
+				"worktree-incomplete",
+				`Git no longer has the worktree ${root}, but could not delete all of its files. What is left there was committed or ignored. Delete it yourself`,
+				error,
+			);
+		}
 		refuse("worktree-failed", `Git could not remove ${root}. It may be locked or contain submodules`, error);
 	}
 }
