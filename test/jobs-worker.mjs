@@ -13,7 +13,9 @@ const stop = Number(process.argv[3] ?? 0);
 let steps = 0;
 function step() {
 	steps += 1;
-	if (steps === stop) process.kill(process.pid, "SIGKILL");
+	if (steps === stop) {
+		process.kill(process.pid, "SIGKILL");
+	}
 }
 
 const { link } = fs;

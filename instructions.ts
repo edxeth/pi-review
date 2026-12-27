@@ -201,7 +201,9 @@ State the exact range in the verdict. Do not present this as a review of the ful
 		return `Review only the changes from ${from} to ${target.head}. ${context}
 Do not assume that anyone reviewed the changes before ${from}.`;
 	}
-	if (!report) throw new Error("Follow-up from " + from + " has no earlier report. Start a full review.");
+	if (!report) {
+		throw new Error("Follow-up from " + from + " has no earlier report. Start a full review.");
+	}
 	const changes =
 		from === target.head
 			? "There are no commits since then. Only check the earlier findings."
@@ -254,8 +256,12 @@ export async function instructions(
 	oneOff?: string,
 	{ profile, followUp, reproduce = false }: ReviewContext = {},
 ) {
-	if (followUp && target.kind !== "pr") throw new Error("A follow-up applies to pull requests, not to " + target.kind);
-	if (reproduce && target.kind !== "issue") throw new Error("Reproduction applies to issues, not to " + target.kind);
+	if (followUp && target.kind !== "pr") {
+		throw new Error("A follow-up applies to pull requests, not to " + target.kind);
+	}
+	if (reproduce && target.kind !== "issue") {
+		throw new Error("Reproduction applies to issues, not to " + target.kind);
+	}
 	const revision = target.base ?? target.head;
 	const file = "REVIEW_GUIDELINES.md";
 	const entry = await git(cwd, ["ls-tree", revision, "--", file]);

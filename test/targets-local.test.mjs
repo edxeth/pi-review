@@ -282,8 +282,9 @@ test("folder paths start at the working directory and must stay in the checkout"
 		["../escape/gitconfig", "PATH_OUTSIDE_REPOSITORY"],
 		["../.git/config", "INVALID_PATH"],
 		["missing", "PATH_NOT_FOUND"],
-	])
+	]) {
 		await assert.rejects(resolveTarget(cwd, { kind: "folder", paths: [input] }, job), code(expected), input);
+	}
 });
 
 test("a request field that would be ignored is refused", async () => {
@@ -295,8 +296,9 @@ test("a request field that would be ignored is refused", async () => {
 		{ kind: "uncommitted", paths: ["src"] },
 		{ kind: "folder", paths: [] },
 		{ kind: "branch", base: "main", repo: "a/b" },
-	])
+	]) {
 		await assert.rejects(resolveTarget(root, request, job), code("INVALID_REQUEST"), JSON.stringify(request));
+	}
 	await assert.rejects(resolveTarget(root, { kind: "toString" }, job), code("INVALID_KIND"));
 	await assert.rejects(resolveTarget(root, { kind: "commit", ref: "HEAD" }, { jobId: "../x" }), code("INVALID_JOB_ID"));
 });
@@ -309,11 +311,14 @@ test("branches and commits are listed with references that resolve", async () =>
 	sh(root, "update-ref", "refs/remotes/origin/main", first);
 	sh(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 	const branches = await listTargets(root, "branch");
-	assert.deepEqual(branches.map(({ ref, head }) => [ref, head]).sort(), [
-		["refs/heads/main", second],
-		["refs/heads/topic", first],
-		["refs/remotes/origin/main", first],
-	]);
+	assert.deepEqual(
+		branches.map(({ ref, head }) => [ref, head]).sort(([a], [b]) => a.localeCompare(b)),
+		[
+			["refs/heads/main", second],
+			["refs/heads/topic", first],
+			["refs/remotes/origin/main", first],
+		],
+	);
 	assert.deepEqual(
 		(await listTargets(root, "commit")).map(({ ref, title }) => [ref, title]),
 		[

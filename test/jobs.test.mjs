@@ -17,7 +17,11 @@ import {
 } from "../lib/jobs.mjs";
 
 // The user's own Git configuration must not change the results.
-for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
+for (const name of Object.keys(process.env)) {
+	if (name.startsWith("GIT_")) {
+		delete process.env[name];
+	}
+}
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 
@@ -50,10 +54,16 @@ async function setup(t) {
 	const agentDir = join(base, "agent dir");
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	t.after(async () => {
-		if (previousHome === undefined) delete process.env.HOME;
-		else process.env.HOME = previousHome;
-		if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = before;
+		if (previousHome === undefined) {
+			delete process.env.HOME;
+		} else {
+			process.env.HOME = previousHome;
+		}
+		if (before === undefined) {
+			delete process.env.PI_CODING_AGENT_DIR;
+		} else {
+			process.env.PI_CODING_AGENT_DIR = before;
+		}
 		await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	});
 	const repo = join(base, "my repo");
@@ -143,8 +153,11 @@ test("a fresh launcher finds the same job and trust state across directory alias
 		assert.equal(await isUntrustedWorktree(job.checkout.root), true);
 		assert.deepEqual(await loadJob(job.file), job);
 	} finally {
-		if (originalState === undefined) delete process.env.XDG_STATE_HOME;
-		else process.env.XDG_STATE_HOME = originalState;
+		if (originalState === undefined) {
+			delete process.env.XDG_STATE_HOME;
+		} else {
+			process.env.XDG_STATE_HOME = originalState;
+		}
 	}
 });
 
@@ -204,8 +217,11 @@ test("simultaneous requests for one target prepare it once", async (t) => {
 	const created = results.filter((result) => result.reused === false);
 	assert.equal(created.length, 1);
 	for (const result of results) {
-		if (result.id) assert.equal(result.id, created[0].id);
-		else assert.equal(result.code, "job-preparing");
+		if (result.id) {
+			assert.equal(result.id, created[0].id);
+		} else {
+			assert.equal(result.code, "job-preparing");
+		}
 	}
 	assert.equal(linkedWorktrees(repo).length, 1);
 });
@@ -257,7 +273,9 @@ test("preparation recovers from a crash at every step", async (t) => {
 		const again = await runWorker({ prepare }, { agentDir });
 		assert.deepEqual([again.id, again.reused], [next.id, true], where);
 		// The last step but one is just before the job is marked as prepared: its worktree is complete and must be used.
-		if (stop === steps - 1) assert.deepEqual([next.reused, now], [true, left], where);
+		if (stop === steps - 1) {
+			assert.deepEqual([next.reused, now], [true, left], where);
+		}
 	};
 	for (let first = 1; first <= steps; first += 8) {
 		const stops = Array.from({ length: Math.min(8, steps - first + 1) }, (_, i) => first + i);
@@ -320,7 +338,9 @@ test("a job whose Pi process has ended can be resumed or retried, a running one 
 test("a retry never resets a completed review", async (t) => {
 	const { repo, feature } = await setup(t);
 	const { job } = await prepareJob(repo, feature, options);
-	for (const phase of ["accepted", "active", "completed"]) await writeStatus(job, phase);
+	for (const phase of ["accepted", "active", "completed"]) {
+		await writeStatus(job, phase);
+	}
 	const { reused } = await prepareJob(repo, feature, { ...options, retry: true });
 	assert.deepEqual([reused, (await readStatus(job)).phase], [true, "completed"]);
 	for (const phase of ["accepted", "active", "failed", "interrupted"]) {
@@ -471,7 +491,9 @@ test("worktrees stay inside the chosen root and never in the user's checkout", a
 	await makeRepository(other);
 	const roots = [];
 	for (const ref of ["feature", "x/../../y".replaceAll("..", "-"), "ünï/código", "-".padEnd(180, "long")]) {
-		if (ref !== "feature") git(repo, "update-ref", `refs/heads/${ref}`, "feature");
+		if (ref !== "feature") {
+			git(repo, "update-ref", `refs/heads/${ref}`, "feature");
+		}
 		roots.push(
 			(await prepareJob(repo, { ...feature, ref: `refs/heads/${ref}` }, { ...options, worktreeRoot, extra: ref })).job
 				.checkout.root,

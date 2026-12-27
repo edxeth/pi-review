@@ -72,7 +72,9 @@ const resultOf = (job) => path.join(path.dirname(job.file), "result-1.json");
 
 /** Finish a review the way managed.ts does. */
 async function complete(job, answer) {
-	for (const phase of ["accepted", "active"]) await writeStatus(job, phase);
+	for (const phase of ["accepted", "active"]) {
+		await writeStatus(job, phase);
+	}
 	const { head, base } = job.target;
 	writeFileSync(resultOf(job), JSON.stringify({ schema: 1, id: job.id, attempt: 1, head, base, answer }), {
 		mode: 0o600,
@@ -105,13 +107,16 @@ test("options that contradict each other or the target are refused before anythi
 				const allowed = { pr: ["followUp", "since", "full"], issue: ["reproduce"] }[kind] ?? [];
 				const valid =
 					names.length - modes.length < 2 && modes.length < 2 && modes.every((mode) => allowed.includes(mode));
-				if (valid) accepted.push([{ kind }, options]);
-				else await rejectsWith(prepareJob(outside, { kind }, options), "invalid-options");
+				if (valid) {
+					accepted.push([{ kind }, options]);
+				} else {
+					await rejectsWith(prepareJob(outside, { kind }, options), "invalid-options");
+				}
 			}
 		}
 		for (const wrong of [
 			{ since: "" },
-			{ since: 1234567 },
+			{ since: 1_234_567 },
 			{ followUp: "yes" },
 			{ full: 1 },
 			{ instructions: ["a"] },
@@ -120,8 +125,9 @@ test("options that contradict each other or the target are refused before anythi
 		}
 		assert.equal(existsSync(process.env.HOME), false);
 		assert.equal(accepted.length, 6 * 3 + 3 * 3 + 3);
-		for (const [request, options] of accepted)
+		for (const [request, options] of accepted) {
 			await rejectsWith(prepareJob(outside, request, options), "NOT_A_REPOSITORY");
+		}
 	} finally {
 		process.env.HOME = home;
 	}
@@ -162,7 +168,9 @@ test("a profile's ID and instructions make a different review, its labels do not
 		{ id: "quick", name: "Quick" },
 	];
 	const ids = [job.id];
-	for (const other of others) ids.push((await prepare(other)).id);
+	for (const other of others) {
+		ids.push((await prepare(other)).id);
+	}
 	assert.equal(new Set(ids).size, 5);
 });
 
@@ -222,7 +230,11 @@ test("a full review is fresh after a launch, and simultaneous requests prepare i
 	assert.equal(prepared.filter(({ reused }) => !reused).length, 1);
 	assert.equal(new Set(prepared.map(({ job }) => job.id)).size, 1);
 	assert.notEqual(prepared[0].job.id, old.id);
-	for (const { reason } of results) if (reason) assert.equal(reason.code, "job-preparing");
+	for (const { reason } of results) {
+		if (reason) {
+			assert.equal(reason.code, "job-preparing");
+		}
+	}
 	assert.equal((await readStatus(old)).phase, "completed");
 });
 

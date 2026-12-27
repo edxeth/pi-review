@@ -70,7 +70,9 @@ export async function fakeDocker(t, control = {}) {
 	chmodSync(executable, 0o755);
 	const socket = path.join(home, "s");
 	const server = net.createServer();
-	await new Promise((resolve) => server.listen(socket, () => resolve(undefined)));
+	await new Promise((resolve) => {
+		server.listen(socket, () => resolve(undefined));
+	});
 	t.after(() => server.close());
 	const set = (value) =>
 		writeFileSync(

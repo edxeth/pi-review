@@ -17,7 +17,7 @@ export type Request = {
 	/** Comparison base of a branch, or baseline of an issue. */
 	readonly base?: string;
 	/** Folder paths, relative to the directory given as cwd, or absolute. */
-	readonly paths?: readonly string[];
+	readonly paths?: ReadonlyArray<string>;
 	/** GitHub repository as host/owner/name, or owner/name on github.com. */
 	readonly repo?: string;
 };
@@ -42,9 +42,9 @@ export type Resolved = {
 	/** The one merge base of head and base, for pr and branch. Review mergeBase..head. */
 	readonly mergeBase?: string;
 	/** Recorded parents of a commit target, first parent first. Empty for a root commit, several for a merge. */
-	readonly parents?: readonly string[];
+	readonly parents?: ReadonlyArray<string>;
 	/** Folder paths relative to the checkout root; "." is the root itself. */
-	readonly paths?: readonly string[];
+	readonly paths?: ReadonlyArray<string>;
 	/** Canonical host/owner/name. */
 	readonly repo?: string;
 	readonly number?: number;
@@ -73,7 +73,7 @@ export type Resolved = {
 	/** Common Git directory that the target was resolved in. */
 	readonly commonDir: string;
 	/** Facts to show the user, such as a base branch that is behind its upstream. */
-	readonly notices: readonly string[];
+	readonly notices: ReadonlyArray<string>;
 };
 
 /**
@@ -82,7 +82,7 @@ export type Resolved = {
 export type DryRunResolved = Resolved & {
 	readonly dryRun: true;
 	/** Fields that cannot be known without fetching. */
-	readonly unresolved: readonly "mergeBase"[];
+	readonly unresolved: ReadonlyArray<"mergeBase">;
 };
 
 /** One entry of a target list. `ref` is valid as `Request.ref`. */
@@ -98,7 +98,7 @@ export type TargetListItem = {
 	/** PRs and issues only. */
 	readonly author?: string;
 	/** PRs and issues only. */
-	readonly labels?: readonly string[];
+	readonly labels?: ReadonlyArray<string>;
 	/** PRs only: head label, such as "fork-owner:branch". */
 	readonly source?: string;
 	/** PRs only: base branch name. */
@@ -223,7 +223,7 @@ export function listTargets(
 	cwd: string,
 	kind: "pr" | "issue" | "branch" | "commit",
 	options?: { readonly repo?: string; readonly drafts?: boolean; readonly limit?: number },
-): Promise<TargetListItem[]>;
+): Promise<Array<TargetListItem>>;
 
 /**
  * Run a Git subcommand and return its output without trailing newlines. No shell, prompts, hooks, file system monitor,
@@ -231,7 +231,7 @@ export function listTargets(
  *
  * @param args - The subcommand first; global Git options are refused.
  */
-export function git(cwd: string, args: readonly string[]): Promise<string>;
+export function git(cwd: string, args: ReadonlyArray<string>): Promise<string>;
 
 /**
  * Refuse a checkout that would run a configured Git filter, such as Git LFS.

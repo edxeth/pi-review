@@ -2,36 +2,29 @@ import { isDeepStrictEqual } from "node:util";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { fuzzyFilter, Input, SelectList, truncateToWidth } from "@earendil-works/pi-tui";
+import type { Component, Focusable, SelectItem } from "@earendil-works/pi-tui";
 import {
-	type Component,
-	type Focusable,
-	fuzzyFilter,
-	Input,
-	type SelectItem,
-	SelectList,
-	truncateToWidth,
-} from "@earendil-works/pi-tui";
-import {
-	type Choice,
 	isProfileName,
 	mergeSettings,
-	type Profile,
 	readProjectSettings,
 	readSettings,
 	resolveSettings,
-	type Selection,
-	type Settings,
 	SettingsError,
 	settingsPath,
 	TARGET_KINDS,
-	type TargetKind,
 	THINKING_LEVELS,
-	type ThinkingLevel,
 	updateSettings,
 } from "./lib/settings.mjs";
+import type { Choice, Profile, Selection, Settings, TargetKind, ThinkingLevel } from "./lib/settings.mjs";
 
 /** The part of Pi's extension API that changes the session's model and thinking level. */
 type ModelControls = Pick<ExtensionAPI, "setModel" | "getThinkingLevel" | "setThinkingLevel">;
+
+/** Pi types the session's model as Model<any>; the declared result gives callers a checked type. */
+function sessionModel(ctx: Pick<ExtensionContext, "model">): Model<Api> | undefined {
+	return ctx.model;
+}
 
 /**
  * Read the session's active model and thinking level.
@@ -42,8 +35,11 @@ export function currentSelection(
 	ctx: ExtensionContext,
 	pi: Pick<ExtensionAPI, "getThinkingLevel">,
 ): { model: string; thinking: string } {
-	if (!ctx.model) throw new SettingsError("no-model", "No model is selected. Choose one with /model.");
-	return { model: modelRef(ctx.model), thinking: pi.getThinkingLevel() };
+	const model = sessionModel(ctx);
+	if (!model) {
+		throw new SettingsError("no-model", "No model is selected. Choose one with /model.");
+	}
+	return { model: modelRef(model), thinking: pi.getThinkingLevel() };
 }
 
 /**
@@ -56,8 +52,10 @@ export function currentSelection(
  * selection-not-applied, or restore-failed when the previous model could not be restored either.
  */
 export async function applySelection(pi: ModelControls, ctx: ExtensionContext, selection: Selection): Promise<void> {
-	const model = selection.model === undefined ? ctx.model : findModel(ctx, selection.model);
-	if (!model) throw new SettingsError("no-model", "No model is selected for this review. Choose one with /model.");
+	const model = selection.model === undefined ? sessionModel(ctx) : findModel(ctx, selection.model);
+	if (!model) {
+		throw new SettingsError("no-model", "No model is selected for this review. Choose one with /model.");
+	}
 	requireCredentials(ctx, model);
 	const thinking = thinkingFor(model, selection);
 
@@ -89,7 +87,7 @@ export async function restoreSelection(
 ): Promise<void> {
 	try {
 		await switchTo(pi, ctx, findModel(ctx, original.model), parseThinking(original.thinking));
-	} catch (cause) {
+	} catch (error) {
 		throw new SettingsError(
 			"restore-failed",
 			"Could not restore " +
@@ -97,9 +95,9 @@ export async function restoreSelection(
 				" with thinking " +
 				original.thinking +
 				": " +
-				messageOf(cause) +
+				messageOf(error) +
 				" Use /model and /thinking to choose them.",
-			{ cause },
+			{ cause: error },
 		);
 	}
 }
@@ -114,23 +112,29 @@ function messageOf(error: unknown): string {
 
 function lookUpModel(ctx: ExtensionContext, ref: string): Model<Api> | undefined {
 	// The session's own model need not be in the catalog any more.
-	if (ctx.model && modelRef(ctx.model) === ref) return ctx.model;
+	const active = sessionModel(ctx);
+	if (active && modelRef(active) === ref) {
+		return active;
+	}
 	const slash = ref.indexOf("/");
 	return ctx.modelRegistry.find(ref.slice(0, slash), ref.slice(slash + 1));
 }
 
 function findModel(ctx: ExtensionContext, ref: string): Model<Api> {
 	const model = lookUpModel(ctx, ref);
-	if (!model)
+	if (!model) {
 		throw new SettingsError(
 			"model-not-found",
 			"Pi does not know the model " + ref + ". Run /model to see the available ones.",
 		);
+	}
 	return model;
 }
 
 function requireCredentials(ctx: ExtensionContext, model: Model<Api>): void {
-	if (!ctx.modelRegistry.hasConfiguredAuth(model)) throw missingCredentials(model);
+	if (!ctx.modelRegistry.hasConfiguredAuth(model)) {
+		throw missingCredentials(model);
+	}
 }
 
 function missingCredentials(model: Model<Api>): SettingsError {
@@ -142,12 +146,16 @@ function missingCredentials(model: Model<Api>): SettingsError {
 
 function parseThinking(value: string): ThinkingLevel {
 	const level = THINKING_LEVELS.find((candidate) => candidate === value);
-	if (!level) throw new SettingsError("invalid-selection", "Unknown thinking level " + JSON.stringify(value) + ".");
+	if (!level) {
+		throw new SettingsError("invalid-selection", "Unknown thinking level " + JSON.stringify(value) + ".");
+	}
 	return level;
 }
 
 function thinkingFor(model: Model<Api>, selection: Selection): ThinkingLevel | undefined {
-	if (selection.thinking === undefined) return undefined;
+	if (selection.thinking === undefined) {
+		return undefined;
+	}
 	const requested = parseThinking(selection.thinking);
 	const supported = getSupportedThinkingLevels(model);
 	if (selection.strictThinking && !supported.includes(requested)) {
@@ -174,18 +182,23 @@ async function switchTo(
 	thinking: ThinkingLevel | undefined,
 ): Promise<void> {
 	const ref = modelRef(model);
-	if (!ctx.model || modelRef(ctx.model) !== ref) {
+	const previous = sessionModel(ctx);
+	if (!previous || modelRef(previous) !== ref) {
 		let accepted: boolean;
 		try {
 			accepted = await pi.setModel(model);
-		} catch (cause) {
-			throw new SettingsError("selection-not-applied", "Pi could not switch to " + ref + ": " + messageOf(cause), {
-				cause,
+		} catch (error) {
+			throw new SettingsError("selection-not-applied", "Pi could not switch to " + ref + ": " + messageOf(error), {
+				cause: error,
 			});
 		}
-		if (!accepted) throw missingCredentials(model);
+		if (!accepted) {
+			throw missingCredentials(model);
+		}
 	}
-	if (thinking !== undefined && pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
+	if (thinking !== undefined && pi.getThinkingLevel() !== thinking) {
+		pi.setThinkingLevel(thinking);
+	}
 
 	const active = currentSelection(ctx, pi);
 	if (active.model !== ref || (thinking !== undefined && active.thinking !== thinking)) {
@@ -210,7 +223,9 @@ function reportSelection(
 ): void {
 	const adjusted = selection.thinking !== undefined && selection.thinking !== active.thinking;
 	const isConfigured = (source: string) => source !== "inherited" && source !== "pi";
-	if (!adjusted && !isConfigured(selection.modelSource) && !isConfigured(selection.thinkingSource)) return;
+	if (!adjusted && !isConfigured(selection.modelSource) && !isConfigured(selection.thinkingSource)) {
+		return;
+	}
 	const thinking = adjusted
 		? active.thinking +
 			" instead of " +
@@ -247,7 +262,9 @@ const TARGET_LABELS: Record<TargetKind, string> = {
  */
 export async function chooseProfile(ctx: ExtensionContext, settings: Settings): Promise<string | null | undefined> {
 	const profiles = Object.entries(settings.profiles ?? {});
-	if (profiles.length === 0) return null;
+	if (profiles.length === 0) {
+		return null;
+	}
 	const id = await pick(ctx, {
 		title: "Review profile",
 		items: [
@@ -301,7 +318,9 @@ export async function configureSettings(
 		});
 		position = action;
 		if (action === undefined) {
-			if (!changed || (await ctx.ui.confirm("Discard changes?", "The review settings have unsaved changes."))) return;
+			if (!changed || (await ctx.ui.confirm("Discard changes?", "The review settings have unsaved changes."))) {
+				return;
+			}
 		} else if (action === "save") {
 			const problems = unsupportedThinking(ctx, mergeSettings(base, draft));
 			if (problems.length > 0) {
@@ -313,7 +332,9 @@ export async function configureSettings(
 				ctx.ui.notify("Review settings saved to " + file, "info");
 				return;
 			} catch (error) {
-				if (!(error instanceof SettingsError)) throw error;
+				if (!(error instanceof SettingsError)) {
+					throw error;
+				}
 				ctx.ui.notify(error.message, "error");
 				if (
 					error.code === "settings-conflict" &&
@@ -327,7 +348,9 @@ export async function configureSettings(
 			draft = { version: 1 };
 		} else if (action === "add-profile") {
 			const id = (await ctx.ui.input("Profile ID for --profile", "letters, digits, dots, dashes, underscores"))?.trim();
-			if (!id) continue;
+			if (!id) {
+				continue;
+			}
 			if (!isProfileName(id)) {
 				ctx.ui.notify(
 					"Invalid profile ID " +
@@ -347,7 +370,7 @@ export async function configureSettings(
 }
 
 /** The base holds the global settings below a project's overrides. It is empty when the draft is global itself. */
-function mainMenu(ctx: ExtensionContext, draft: Settings, base: Settings, isProject: boolean): SelectItem[] {
+function mainMenu(ctx: ExtensionContext, draft: Settings, base: Settings, isProject: boolean): Array<SelectItem> {
 	const item = (value: string, label: string): SelectItem => ({
 		value,
 		label,
@@ -377,8 +400,10 @@ async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope
 	const global = choiceIn(base, scope);
 	const describe = (field: keyof Profile, choice: Profile) => {
 		const value = choice[field] ?? global?.[field];
-		if (value === undefined) return "not set";
-		return value.replace(/\s+/g, " ") + (choice[field] === undefined ? " (global)" : "");
+		if (value === undefined) {
+			return "not set";
+		}
+		return value.replaceAll(/\s+/g, " ") + (choice[field] === undefined ? " (global)" : "");
 	};
 	let draft = settings;
 	let position: string | undefined;
@@ -403,29 +428,39 @@ async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope
 			initial: position,
 		});
 		position = action;
-		if (action === undefined) return draft;
-		if (action === "remove") return withChoice(draft, scope, undefined);
+		if (action === undefined) {
+			return draft;
+		}
+		if (action === "remove") {
+			return withChoice(draft, scope, undefined);
+		}
 		const text = PROFILE_TEXTS.find(({ field }) => field === action);
 		if (text) {
 			const answer = await ctx.ui.editor(
 				scopeLabel(scope) + ": " + text.prompt + " Leave empty to unset.",
 				choice[text.field],
 			);
-			if (answer === undefined) continue;
-			const value = text.field === "instructions" ? answer.trim() : answer.trim().replace(/\s+/g, " ");
+			if (answer === undefined) {
+				continue;
+			}
+			const value = text.field === "instructions" ? answer.trim() : answer.trim().replaceAll(/\s+/g, " ");
 			const { [text.field]: _previous, ...others } = choice;
 			draft = withChoice(draft, scope, { ...others, ...(value && { [text.field]: value }) });
 		} else if (action === "model") {
 			const model = await pickModel(ctx, choice.model);
 			const { model: _previous, ...others } = choice;
-			if (model) draft = withChoice(draft, scope, { ...others, ...model });
+			if (model) {
+				draft = withChoice(draft, scope, { ...others, ...model });
+			}
 		} else {
 			const effective = mergeSettings(base, draft);
 			const model =
 				choiceIn(effective, scope)?.model ?? (scope.type === "target" ? effective.defaults?.model : undefined);
 			const thinking = await pickThinking(ctx, choice.thinking, model);
 			const { thinking: _previous, ...others } = choice;
-			if (thinking) draft = withChoice(draft, scope, { ...others, ...thinking });
+			if (thinking) {
+				draft = withChoice(draft, scope, { ...others, ...thinking });
+			}
 		}
 	}
 }
@@ -455,7 +490,9 @@ async function pickModel(
 		items: [{ value: UNSET, label: "Not set", description: "Use the next lower setting" }, ...items],
 		initial: current,
 	});
-	if (value === undefined) return undefined;
+	if (value === undefined) {
+		return undefined;
+	}
 	return value === UNSET ? {} : { model: value };
 }
 
@@ -475,12 +512,14 @@ async function pickThinking(
 		],
 		initial: current,
 	});
-	if (value === undefined) return undefined;
+	if (value === undefined) {
+		return undefined;
+	}
 	return value === UNSET ? {} : { thinking: parseThinking(value) };
 }
 
 /** Combinations that every review using them would reject. */
-function unsupportedThinking(ctx: ExtensionContext, draft: Settings): string[] {
+function unsupportedThinking(ctx: ExtensionContext, draft: Settings): Array<string> {
 	const selections = [
 		...TARGET_KINDS.map((kind) => resolveSettings(draft, kind)),
 		...Object.entries(draft.profiles ?? {}).map(([id, profile]) =>
@@ -490,7 +529,9 @@ function unsupportedThinking(ctx: ExtensionContext, draft: Settings): string[] {
 	const problems = new Set<string>();
 	for (const selection of selections) {
 		const model = selection.model === undefined ? undefined : lookUpModel(ctx, selection.model);
-		if (!model) continue;
+		if (!model) {
+			continue;
+		}
 		try {
 			thinkingFor(model, selection);
 		} catch (error) {
@@ -501,7 +542,7 @@ function unsupportedThinking(ctx: ExtensionContext, draft: Settings): string[] {
 }
 
 function describeChoice(ctx: ExtensionContext, choice: Profile | undefined, global: Profile | undefined): string {
-	const parts: string[] = [];
+	const parts: Array<string> = [];
 	const ref = choice?.model ?? global?.model;
 	if (ref) {
 		const model = lookUpModel(ctx, ref);
@@ -509,9 +550,12 @@ function describeChoice(ctx: ExtensionContext, choice: Profile | undefined, glob
 		parts.push(ref + (choice?.model ? "" : " (global)") + (isAvailable ? "" : " (not available)"));
 	}
 	const thinking = choice?.thinking ?? global?.thinking;
-	if (thinking) parts.push("thinking " + thinking + (choice?.thinking ? "" : " (global)"));
-	if (choice?.instructions ?? global?.instructions)
+	if (thinking) {
+		parts.push("thinking " + thinking + (choice?.thinking ? "" : " (global)"));
+	}
+	if (choice?.instructions ?? global?.instructions) {
 		parts.push("instructions" + (choice?.instructions ? "" : " (global)"));
+	}
 	return parts.join(", ") || "not set";
 }
 
@@ -521,19 +565,27 @@ function profileLabel(id: string, { name }: Profile): string {
 }
 
 function scopeFor(value: string): Scope {
-	if (value.startsWith("profile:")) return { type: "profile", id: value.slice("profile:".length) };
+	if (value.startsWith("profile:")) {
+		return { type: "profile", id: value.slice("profile:".length) };
+	}
 	const kind = TARGET_KINDS.find((candidate) => value === "target:" + candidate);
 	return kind ? { type: "target", kind } : { type: "defaults" };
 }
 
 function scopeLabel(scope: Scope): string {
-	if (scope.type === "defaults") return "All reviews";
+	if (scope.type === "defaults") {
+		return "All reviews";
+	}
 	return scope.type === "target" ? TARGET_LABELS[scope.kind] : "Profile " + scope.id;
 }
 
 function choiceIn(settings: Settings, scope: Scope): Profile | undefined {
-	if (scope.type === "defaults") return settings.defaults;
-	if (scope.type === "target") return settings.targets?.[scope.kind];
+	if (scope.type === "defaults") {
+		return settings.defaults;
+	}
+	if (scope.type === "target") {
+		return settings.targets?.[scope.kind];
+	}
 	const profiles = settings.profiles ?? {};
 	return Object.hasOwn(profiles, scope.id) ? profiles[scope.id] : undefined;
 }
@@ -561,14 +613,16 @@ function withChoice(settings: Settings, scope: Scope, choice: Profile | undefine
 type PickOptions = {
 	readonly title: string;
 	readonly note?: string | undefined;
-	readonly items: SelectItem[];
+	readonly items: Array<SelectItem>;
 	/** The value to start on. */
 	readonly initial?: string | undefined;
 };
 
 /** Returns the chosen value, or undefined when the user cancels. */
 async function pick(ctx: ExtensionContext, options: PickOptions): Promise<string | undefined> {
-	if (ctx.mode === "tui") return pickInTerminal(ctx, options);
+	if (ctx.mode === "tui") {
+		return pickInTerminal(ctx, options);
+	}
 	// Custom components exist only in the terminal; other hosts show their own dialog.
 	const labels = options.items.map((item) => (item.description ? item.label + ": " + item.description : item.label));
 	const title = options.note ? options.title + "\n" + options.note : options.title;
@@ -593,7 +647,7 @@ function pickInTerminal(
 		(tui, theme, keybindings, done) => {
 			const search = new Input();
 			let list: SelectList;
-			const showItems = (shown: SelectItem[], selected: number) => {
+			const showItems = (shown: Array<SelectItem>, selected: number) => {
 				list = new SelectList(
 					shown,
 					12,

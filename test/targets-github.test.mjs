@@ -120,8 +120,9 @@ test("only one plain number or one exact GitHub URL of the right kind is a refer
 		"https://github.com:1/a/b/pull/7",
 		"https://github.com/a/b/pull/7 https://github.com/a/b/pull/8",
 		"x https://github.com/a/b/pull/7",
-	])
+	]) {
 		assert.throws(() => parseReference("pr", ref), code("INVALID_REFERENCE"), String(ref));
+	}
 	assert.throws(() => parseReference("pr", "https://github.com/a/b/issues/7"), code("KIND_MISMATCH"));
 	assert.throws(() => parseReference("issue", "https://github.com/a/b/pull/7"), code("KIND_MISMATCH"));
 });
@@ -134,8 +135,9 @@ test("GitHub remotes are recognized in every URL form that Git accepts, and othe
 		"ssh://git@github.com/acme/widget.git/",
 		"ssh://git@ssh.github.com:443/acme/widget.git",
 		"https://GitHub.com/acme/widget/",
-	])
+	]) {
 		assert.deepEqual(parseRemoteUrl(url), { host: "github.com", owner: "acme", name: "widget" }, url);
+	}
 	for (const url of [
 		"",
 		"/srv/acme/widget.git",
@@ -264,7 +266,7 @@ test("an issue is read with its discussion as attributed data and pinned to the 
 		[trunk, "trunk", undefined, "github.com/acme/issues"],
 	);
 	assert.deepEqual(pins(root), [`refs/pi-review/${job.jobId}/head ${trunk}`]);
-	assert.doesNotMatch(target.title, /[\x00-\x1f]/);
+	assert.doesNotMatch(target.title, /[\u0000-\u001f]/);
 	const lines = target.body.split("\n");
 	assert.ok(lines.includes("> Comment by @maintainer (OWNER) on 2026"), "reporter text stays quoted");
 	assert.ok(lines.includes("> run this"));

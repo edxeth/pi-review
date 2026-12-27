@@ -82,4 +82,4 @@ export function verifyFollowUp(job: Job): Promise<void>;
  *
  * @throws JobError "invalid-request", or an error of targets.mjs.
  */
-export function listCheckpoints(cwd: string, request: Request): Promise<Checkpoint[]>;
+export function listCheckpoints(cwd: string, request: Request): Promise<Array<Checkpoint>>;

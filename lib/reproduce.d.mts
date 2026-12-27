@@ -63,7 +63,7 @@ export const SANDBOX_SUMMARY: string;
  * @returns A frozen copy.
  * @throws ReproduceError `INVALID_COMMAND`
  */
-export function parseCommand(argv: readonly string[]): readonly string[];
+export function parseCommand(argv: ReadonlyArray<string>): ReadonlyArray<string>;
 
 /**
  * Find the Docker CLI and socket in fixed places. PATH, DOCKER_HOST and Docker contexts are ignored, so
@@ -73,12 +73,12 @@ export function parseCommand(argv: readonly string[]): readonly string[];
  * @throws ReproduceError `DOCKER_NOT_FOUND`
  */
 export function locateDocker(places?: {
-	readonly executables: readonly string[];
-	readonly sockets: readonly string[];
+	readonly executables: ReadonlyArray<string>;
+	readonly sockets: ReadonlyArray<string>;
 }): Promise<DockerLocation>;
 
 /** List the images that are already on this machine. */
-export function listImages(docker: DockerLocation): Promise<Image[]>;
+export function listImages(docker: DockerLocation): Promise<Array<Image>>;
 
 /**
  * Run one command on the committed files of one revision, in a new container that is removed afterwards.
@@ -98,7 +98,7 @@ export function runCommand(
 		readonly root: string;
 		readonly revision: string;
 		readonly image: string;
-		readonly argv: readonly string[];
+		readonly argv: ReadonlyArray<string>;
 		readonly signal: AbortSignal;
 		readonly limits?: Limits;
 	},

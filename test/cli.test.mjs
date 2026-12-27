@@ -260,7 +260,9 @@ test(
 		);
 		const compact = await run("settings", "--compact");
 		assert.equal(compact.settings.profiles.strict.description, "Errors first");
-		for (const text of [...seen, history.stdout, compact.stdout]) assert.doesNotMatch(text, /SECRET/);
+		for (const text of [...seen, history.stdout, compact.stdout]) {
+			assert.doesNotMatch(text, /SECRET/);
+		}
 		assert.match((await run("settings", "--json")).stdout, /SECRET focus/, "full settings stay complete");
 	},
 );

@@ -65,7 +65,7 @@ function published(name) {
 	sh(server, "checkout", "-q", "-b", "topic");
 	return {
 		root,
-		push(files) {
+		push: (files) => {
 			head.sha = commit(server, files);
 			sh(server, "update-ref", "refs/pull/7/head", head.sha);
 			return head.sha;
@@ -385,12 +385,17 @@ test(
 		await s.start();
 		assert.deepEqual(s.activeTools(), ["review_source", "review_reproduce"]);
 		assert.deepEqual(await allowed(s), ["review_source", "review_reproduce"]);
-		for (let i = 0; i < 51; i++) await s.tools.review_reproduce.execute();
+		for (let i = 0; i < 51; i++) {
+			await s.tools.review_reproduce.execute();
+		}
 		await finish(s);
 		const result = resultOf(job);
 		assert.equal(result.mode, "reproduce");
 		assert.equal(result.runCount, 51);
-		assert.deepEqual(result.runs, Array(50).fill(evidence));
+		assert.deepEqual(
+			result.runs,
+			Array.from({ length: 50 }, () => evidence),
+		);
 
 		const resumed = open();
 		await resumed.start();
@@ -407,7 +412,9 @@ test("prompt events that Pi does not wait for never overwrite the final phase", 
 	await s.events.agent_start();
 	const prompts = [];
 	// Enough writes to still be under way when the review settles.
-	for (let i = 0; i < 100; i++) prompts.push(s.events.ui_prompt_start(), s.events.ui_prompt_end());
+	for (let i = 0; i < 100; i++) {
+		prompts.push(s.events.ui_prompt_start(), s.events.ui_prompt_end());
+	}
 	await s.events.agent_settled({ aborted: true }, s.ctx);
 	await Promise.all(prompts);
 	assert.equal((await readStatus(job)).phase, "cancelled");

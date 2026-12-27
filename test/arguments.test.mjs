@@ -16,7 +16,8 @@ test("--instructions and its earlier name --extra give the same guidance", () =>
 test("mode flags are off unless named and reach the request that they fit", () => {
 	const modes = (line) => {
 		const { followUp, since, full, reproduce } = parseReview(line);
-		return JSON.parse(JSON.stringify({ followUp, since, full, reproduce }));
+		const flags = Object.entries({ followUp, since, full, reproduce });
+		return Object.fromEntries(flags.filter(([, value]) => value !== undefined));
 	};
 	assert.deepEqual(modes("pr 7"), {});
 	assert.deepEqual(modes("pr 7 --follow-up"), { followUp: true });
@@ -28,14 +29,22 @@ test("mode flags reject every other target and every combination", () => {
 	const scopes = ["--follow-up", "--since abc1234", "--full"];
 	const targets = ["", "uncommitted", "branch main", "commit abc1234", "folder .", "issue 4", "pr 7"];
 	for (const target of targets) {
-		if (target !== "pr 7")
-			for (const flag of scopes) assert.throws(() => parseReview(target + " " + flag), /PRs only/, target + flag);
-		if (target !== "issue 4") assert.throws(() => parseReview(target + " --reproduce"), /issues only/, target);
+		if (target !== "pr 7") {
+			for (const flag of scopes) {
+				assert.throws(() => parseReview(target + " " + flag), /PRs only/, target + flag);
+			}
+		}
+		if (target !== "issue 4") {
+			assert.throws(() => parseReview(target + " --reproduce"), /issues only/, target);
+		}
 	}
-	for (const first of scopes)
-		for (const second of scopes)
-			if (first !== second)
+	for (const first of scopes) {
+		for (const second of scopes) {
+			if (first !== second) {
 				assert.throws(() => parseReview("pr 7 " + first + " " + second), /Choose one/, first + second);
+			}
+		}
+	}
 });
 test("direct commands reject ambiguous actions and incomplete values", () => {
 	for (const command of [

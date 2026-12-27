@@ -1,25 +1,28 @@
 /** Interactive review and investigation commands. Derived from Earendil Works' pi-review. */
-import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type {
+	CustomEntry,
+	SessionEntry,
+	ExtensionAPI,
+	ExtensionContext,
+	ExtensionCommandContext,
+} from "@earendil-works/pi-coding-agent";
 import { registerQueue } from "./queue.ts";
 import { Text } from "@earendil-works/pi-tui";
 import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { parseReview, type ReviewMode } from "./arguments.ts";
+import { parseReview } from "./arguments.ts";
+import type { ReviewMode } from "./arguments.ts";
 import { chooseMode, selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
-import { type Request, type Resolved, type Identity, identify, snapshot, resolveTarget } from "./lib/targets.mjs";
-import {
-	assertLocalReviewAllowed,
-	isUntrustedWorktree,
-	prepareJob,
-	readStatus,
-	type Job,
-	type PrepareOptions,
-} from "./lib/jobs.mjs";
+import { identify, snapshot, resolveTarget } from "./lib/targets.mjs";
+import type { Request, Resolved, Identity } from "./lib/targets.mjs";
+import { assertLocalReviewAllowed, isUntrustedWorktree, prepareJob, readStatus } from "./lib/jobs.mjs";
+import type { Job, PrepareOptions } from "./lib/jobs.mjs";
 import { listCheckpoints } from "./lib/follow-up.mjs";
-import { readSettings, settingsPath, resolveSettings, type Selection } from "./lib/settings.mjs";
+import { readSettings, settingsPath, resolveSettings } from "./lib/settings.mjs";
+import type { Selection } from "./lib/settings.mjs";
 import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "./settings-ui.ts";
 import { managedReview, launchCommand } from "./managed.ts";
 
@@ -53,8 +56,18 @@ type ReviewSettingsState = {
 	customInstructions?: string;
 };
 
+function isReviewState(entry: SessionEntry): entry is CustomEntry<ReviewSessionState> {
+	return entry.type === "custom" && entry.customType === REVIEW_STATE_TYPE;
+}
+
+function isReviewSettings(entry: SessionEntry): entry is CustomEntry<ReviewSettingsState> {
+	return entry.type === "custom" && entry.customType === REVIEW_SETTINGS_TYPE;
+}
+
 function setReviewWidget(ctx: ExtensionContext, active: boolean) {
-	if (!ctx.hasUI) return;
+	if (!ctx.hasUI) {
+		return;
+	}
 	if (!active) {
 		ctx.ui.setWidget("review", undefined);
 		return;
@@ -77,8 +90,8 @@ function setReviewWidget(ctx: ExtensionContext, active: boolean) {
 function getReviewState(ctx: ExtensionContext): ReviewSessionState | undefined {
 	let state: ReviewSessionState | undefined;
 	for (const entry of ctx.sessionManager.getBranch()) {
-		if (entry.type === "custom" && entry.customType === REVIEW_STATE_TYPE) {
-			state = entry.data as ReviewSessionState | undefined;
+		if (isReviewState(entry)) {
+			state = entry.data;
 		}
 	}
 
@@ -88,8 +101,8 @@ function getReviewState(ctx: ExtensionContext): ReviewSessionState | undefined {
 function getReviewSettings(ctx: ExtensionContext): ReviewSettingsState {
 	let state: ReviewSettingsState | undefined;
 	for (const entry of ctx.sessionManager.getEntries()) {
-		if (entry.type === "custom" && entry.customType === REVIEW_SETTINGS_TYPE) {
-			state = entry.data as ReviewSettingsState | undefined;
+		if (isReviewSettings(entry)) {
+			state = entry.data;
 		}
 	}
 
@@ -104,15 +117,23 @@ function errorText(error: unknown) {
 
 function describeJob(job: Job) {
 	const from = job.followUp?.from.slice(0, 12);
-	if (job.followUp?.mode === "since") return "review of changes since " + from;
-	if (from) return "follow-up review from " + from;
-	if (job.reproduce) return "issue reproduction (asks before every run)";
+	if (job.followUp?.mode === "since") {
+		return "review of changes since " + from;
+	}
+	if (from) {
+		return "follow-up review from " + from;
+	}
+	if (job.reproduce) {
+		return "issue reproduction (asks before every run)";
+	}
 	return job.target.kind + " review";
 }
 
 async function canFix(ctx: ExtensionContext, state: ReviewSessionState) {
 	const before = state.destination;
-	if (!before?.branch || !state.snapshot) return false;
+	if (!before?.branch || !state.snapshot) {
+		return false;
+	}
 	const now = await identify(ctx.cwd);
 	return (
 		before.root === now.root &&
@@ -147,13 +168,19 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
-		if (navigating) return;
+		if (navigating) {
+			return;
+		}
 		const previous = active;
 		const saved = getReviewState(ctx);
 		active = saved?.active ? saved : undefined;
 		setReviewWidget(ctx, !!active);
-		if (previous && !active && previous.original) await restoreSelection(pi, ctx, previous.original);
-		if (active?.selection && !previous) await applySelection(pi, ctx, active.selection);
+		if (previous && !active && previous.original) {
+			await restoreSelection(pi, ctx, previous.original);
+		}
+		if (active?.selection && !previous) {
+			await applySelection(pi, ctx, active.selection);
+		}
 	});
 
 	async function start(
@@ -166,12 +193,17 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		originId?: string,
 	) {
 		const destination = job?.checkout ?? (await identify(ctx.cwd));
-		if (target.head !== destination.head)
+		if (target.head !== destination.head) {
 			throw new Error("The working revision differs from the requested review. Prepare a clean review job.");
-		for (const notice of target.notices) ctx.ui.notify(notice, "warning");
+		}
+		for (const notice of target.notices) {
+			ctx.ui.notify(notice, "warning");
+		}
 		const original = currentSelection(ctx, pi);
 		const before = await snapshot(destination.root);
-		if (target.snapshot && target.snapshot !== before) throw new Error("The requested snapshot changed. Start again.");
+		if (target.snapshot && target.snapshot !== before) {
+			throw new Error("The requested snapshot changed. Start again.");
+		}
 		const prompt = await instructions(destination.root, target, job?.isolated ?? false, guidance, {
 			profile: selection.profile,
 			followUp: job?.followUp,
@@ -183,13 +215,18 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				pi.appendEntry(REVIEW_ANCHOR_TYPE, { createdAt: new Date().toISOString() });
 				originId = ctx.sessionManager.getLeafId() ?? undefined;
 			}
-			if (!originId) throw new Error("Cannot establish review origin.");
+			if (!originId) {
+				throw new Error("Cannot establish review origin.");
+			}
 		}
 		try {
 			await applySelection(pi, ctx, selection);
-			if (before !== (await snapshot(destination.root)))
+			if (before !== (await snapshot(destination.root))) {
 				throw new Error("The checkout changed while starting this review.");
-			if (job) await managed.accept(ctx, job);
+			}
+			if (job) {
+				await managed.accept(ctx, job);
+			}
 			record(ctx, {
 				active: true,
 				original,
@@ -204,7 +241,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			ctx.ui.notify("Starting " + target.kind + " review at " + target.head.slice(0, 12), "info");
 			pi.sendUserMessage(prompt);
 		} catch (error) {
-			if (active) record(ctx, { active: false });
+			if (active) {
+				record(ctx, { active: false });
+			}
 			await restoreSelection(pi, ctx, original);
 			throw error;
 		}
@@ -216,18 +255,24 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const status = await readStatus(prepared.job);
 		if (status.phase !== "prepared") {
 			const choices = ["Keep existing review", "Start a second opinion"];
-			if (["failed", "cancelled", "interrupted"].includes(status.phase)) choices.push("Retry");
+			if (["failed", "cancelled", "interrupted"].includes(status.phase)) {
+				choices.push("Retry");
+			}
 			const choice = await ctx.ui.select(
 				"Existing review: " + status.phase + " at " + prepared.job.checkout.root,
 				choices,
 			);
-			if (!choice || choice === "Keep existing review") return undefined;
+			if (!choice || choice === "Keep existing review") {
+				return undefined;
+			}
 			prepared = await prepareJob(cwd, request, {
 				...options,
 				retry: choice === "Retry",
 				secondOpinion: choice === "Start a second opinion",
 			});
-			if ((await readStatus(prepared.job)).phase !== "prepared") throw new Error("This review is not ready to launch.");
+			if ((await readStatus(prepared.job)).phase !== "prepared") {
+				throw new Error("This review is not ready to launch.");
+			}
 		}
 		const { job, launch, reused } = prepared;
 		return (
@@ -242,9 +287,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	}
 
 	async function direct(ctx: ExtensionCommandContext, args: string) {
-		if (active) throw new Error("Already reviewing. Use /end-review first.");
-		if (args.trim() === "settings") return configureSettings(pi, ctx);
-		if (managed.isolated()) throw new Error("Start a separate session for another review.");
+		if (active) {
+			throw new Error("Already reviewing. Use /end-review first.");
+		}
+		if (args.trim() === "settings") {
+			return configureSettings(pi, ctx);
+		}
+		if (managed.isolated()) {
+			throw new Error("Start a separate session for another review.");
+		}
 		// Use the caller's trusted checkout only. Never let a PR select the provider
 		// that will receive its code, even when Pi normally trusts every project.
 		const editingProject = args.trim() === "settings project";
@@ -262,12 +313,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 							settingsPath(root) +
 								" can change the model provider that receives your code. Only allow settings you trust.",
 						)))
-				)
+				) {
 					project = root;
+				}
 			}
 		}
 		if (editingProject) {
-			if (!project) throw new Error("Open a trusted development checkout to edit project settings.");
+			if (!project) {
+				throw new Error("Open a trusted development checkout to edit project settings.");
+			}
 			return configureSettings(pi, ctx, project);
 		}
 		const parsed = parseReview(args);
@@ -278,7 +332,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				custom = text;
 				pi.appendEntry(REVIEW_SETTINGS_TYPE, { customInstructions: text });
 			}));
-		if (!request) return;
+		if (!request) {
+			return;
+		}
 		const settings = readSettings(project);
 		let { profile } = parsed.overrides;
 		let { followUp, since, full, reproduce }: ReviewMode = parsed;
@@ -286,12 +342,16 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (!parsed.request) {
 			if (profile === undefined) {
 				const chosen = await chooseProfile(ctx, settings);
-				if (chosen === undefined) return;
+				if (chosen === undefined) {
+					return;
+				}
 				profile = chosen ?? undefined;
 			}
 			const checkpoints = request.kind === "pr" ? await listCheckpoints(ctx.cwd, request) : [];
 			const mode = await chooseMode(ctx, request, checkpoints);
-			if (!mode) return;
+			if (!mode) {
+				return;
+			}
 			({ followUp, since, full, reproduce } = mode);
 		}
 		const guidance = [custom, parsed.instructions].filter(Boolean).join("\n\n") || undefined;
@@ -303,8 +363,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		);
 		if (request.kind === "pr" || request.kind === "issue" || request.kind === "commit") {
 			// A checkout of submitted code always belongs in the registered review workspace.
-			if (parsed.checkout)
+			if (parsed.checkout) {
 				ctx.ui.notify("Checking out this PR in an isolated worktree, not over your current branch.", "info");
+			}
 			const opening = await prepare(ctx, ctx.cwd, request, {
 				selection,
 				instructions: guidance,
@@ -313,10 +374,14 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				full,
 				reproduce,
 			});
-			if (opening) ctx.ui.notify(opening, "info");
+			if (opening) {
+				ctx.ui.notify(opening, "info");
+			}
 			return;
 		}
-		if (request.kind === "folder" || request.kind === "uncommitted") await assertLocalReviewAllowed(ctx.cwd);
+		if (request.kind === "folder" || request.kind === "uncommitted") {
+			await assertLocalReviewAllowed(ctx.cwd);
+		}
 		const target = await resolveTarget(ctx.cwd, request, { jobId: randomUUID() });
 		const entries = ctx.sessionManager.getEntries();
 		const first = entries.find((e) => e.type === "message" && e.message.role === "user");
@@ -324,23 +389,32 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		let origin: string | undefined;
 		if (first) {
 			const choice = await ctx.ui.select("Start review in:", ["Empty branch", "Current session"]);
-			if (!choice) return;
-			if (choice === "Current session") mode = "current";
-			else {
+			if (!choice) {
+				return;
+			}
+			if (choice === "Current session") {
+				mode = "current";
+			} else {
 				origin = ctx.sessionManager.getLeafId() ?? undefined;
-				if (!origin) throw new Error("Cannot establish the original session position.");
+				if (!origin) {
+					throw new Error("Cannot establish the original session position.");
+				}
 				navigating = true;
 				const result = await ctx.navigateTree(first.id, { summarize: false, label: "code-review" }).finally(() => {
 					navigating = false;
 				});
-				if (result.cancelled) return;
+				if (result.cancelled) {
+					return;
+				}
 				ctx.ui.setEditorText("");
 			}
 		}
 		try {
 			await start(ctx, target, selection, guidance, undefined, mode, origin);
 		} catch (error) {
-			if (origin) await ctx.navigateTree(origin, { summarize: false });
+			if (origin) {
+				await ctx.navigateTree(origin, { summarize: false });
+			}
 			throw error;
 		}
 	}
@@ -348,37 +422,55 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	/** Return to where the review started, with the earlier model settings. Returns false when the user cancels. */
 	async function leave(ctx: ExtensionCommandContext, state: ReviewSessionState, summarize: boolean) {
 		if (state.mode !== "current") {
-			if (!state.originId) throw new Error("No saved review origin. Stay in this session.");
+			if (!state.originId) {
+				throw new Error("No saved review origin. Stay in this session.");
+			}
 			const nav = await ctx.navigateTree(state.originId, {
 				summarize,
 				replaceInstructions: true,
 				customInstructions: state.kind === "issue" ? ISSUE_SUMMARY : REVIEW_SUMMARY_PROMPT,
 			});
-			if (nav.cancelled) return false;
+			if (nav.cancelled) {
+				return false;
+			}
 		}
 		// Tree navigation normally restored the model in session_tree. Current mode has no navigation.
-		if (active && state.original) await restoreSelection(pi, ctx, state.original);
+		if (active && state.original) {
+			await restoreSelection(pi, ctx, state.original);
+		}
 		record(ctx, { active: false });
 		return true;
 	}
 
 	async function finish(ctx: ExtensionCommandContext) {
 		const state = active;
-		if (!state) throw new Error("Not in a review. Use /review first.");
+		if (!state) {
+			throw new Error("Not in a review. Use /review first.");
+		}
 		const issue = state.kind === "issue";
 		const branch = state.mode !== "current";
 		const options = ["Return only"];
-		if (branch) options.push(issue ? "Return with investigation summary" : "Return and summarize");
+		if (branch) {
+			options.push(issue ? "Return with investigation summary" : "Return and summarize");
+		}
 		const draft = "Return and draft a reply";
 		const plan = "Return and plan a fix";
 		const reproduce = "Prepare a reproduction session";
 		const job = managed.currentJob();
-		if (issue) options.push(draft, plan);
-		if (issue && job && !job.reproduce) options.push(reproduce);
+		if (issue) {
+			options.push(draft, plan);
+		}
+		if (issue && job && !job.reproduce) {
+			options.push(reproduce);
+		}
 		const fix = issue ? "Return and implement proposal" : "Return and fix findings";
-		if (!managed.isolated() && (await canFix(ctx, state))) options.push(fix);
+		if (!managed.isolated() && (await canFix(ctx, state))) {
+			options.push(fix);
+		}
 		const choice = await ctx.ui.select(issue ? "Finish issue investigation:" : "Finish review:", options);
-		if (!choice) return;
+		if (!choice) {
+			return;
+		}
 		// Prepared before leaving, so that a failure keeps the investigation open. The user opens the new session.
 		if (choice === reproduce && job) {
 			const opening = await prepare(
@@ -388,7 +480,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				{ ...job.request, base: job.target.head },
 				{ selection: job.selection, instructions: job.instructions ?? job.extra, reproduce: true },
 			);
-			if (!opening) return;
+			if (!opening) {
+				return;
+			}
 			try {
 				await leave(ctx, state, true);
 			} finally {
@@ -397,12 +491,19 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}
 			return;
 		}
-		if (!(await leave(ctx, state, choice !== "Return only"))) return;
-		if (choice === draft) pi.sendUserMessage(DRAFT_REPLY_PROMPT, { deliverAs: "followUp" });
-		if (choice === plan) pi.sendUserMessage(PLAN_FIX_PROMPT, { deliverAs: "followUp" });
+		if (!(await leave(ctx, state, choice !== "Return only"))) {
+			return;
+		}
+		if (choice === draft) {
+			pi.sendUserMessage(DRAFT_REPLY_PROMPT, { deliverAs: "followUp" });
+		}
+		if (choice === plan) {
+			pi.sendUserMessage(PLAN_FIX_PROMPT, { deliverAs: "followUp" });
+		}
 		if (choice === fix) {
-			if (managed.isolated() || !(await canFix(ctx, state)))
+			if (managed.isolated() || !(await canFix(ctx, state))) {
 				throw new Error("Checkout changed. No implementation was queued.");
+			}
 			pi.sendUserMessage(
 				issue
 					? "Implement the verified proposal locally. Do not write to the tracker or publish."
@@ -413,9 +514,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	}
 
 	async function run(ctx: ExtensionCommandContext, action: () => Promise<void>) {
-		if (!ctx.hasUI) throw new Error("Review commands require interactive Pi.");
-		if (!ctx.isIdle()) return ctx.ui.notify("Wait for the current response to finish.", "warning");
-		if (busy) return ctx.ui.notify("A review command is already running.", "warning");
+		if (!ctx.hasUI) {
+			throw new Error("Review commands require interactive Pi.");
+		}
+		if (!ctx.isIdle()) {
+			return ctx.ui.notify("Wait for the current response to finish.", "warning");
+		}
+		if (busy) {
+			return ctx.ui.notify("A review command is already running.", "warning");
+		}
 		busy = true;
 		try {
 			await action();

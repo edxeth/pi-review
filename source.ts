@@ -12,7 +12,7 @@ import type { Job } from "./lib/jobs.mjs";
 export function registerSource(pi: ExtensionAPI, job: Job, onRead?: () => void) {
 	const { head, base, mergeBase, kind } = job.target;
 	const from = job.followUp?.from;
-	const read = (args: string[]) => git(job.checkout.root, args);
+	const read = (args: Array<string>) => git(job.checkout.root, args);
 	pi.registerTool({
 		name: "review_source",
 		exposure: "model-only",
@@ -31,7 +31,9 @@ export function registerSource(pi: ExtensionAPI, job: Job, onRead?: () => void) 
 		}),
 		async execute(_id, { action, path, query, side, offset = 0 }) {
 			const ref = side === "base" ? base : side === "previous" ? from : head;
-			if (!ref) throw new Error("No " + side + " revision for this target.");
+			if (!ref) {
+				throw new Error("No " + side + " revision for this target.");
+			}
 			if (
 				path !== undefined &&
 				(path.startsWith("/") ||
@@ -44,7 +46,7 @@ export function registerSource(pi: ExtensionAPI, job: Job, onRead?: () => void) 
 			const content = async () => {
 				switch (action) {
 					case "diff":
-						if (kind === "commit")
+						if (kind === "commit") {
 							return read([
 								"show",
 								"--first-parent",
@@ -55,7 +57,10 @@ export function registerSource(pi: ExtensionAPI, job: Job, onRead?: () => void) 
 								head,
 								...paths,
 							]);
-						if (!mergeBase) throw new Error("No comparison for this target. Use files, history or search.");
+						}
+						if (!mergeBase) {
+							throw new Error("No comparison for this target. Use files, history or search.");
+						}
 						return read([
 							"diff",
 							"--no-ext-diff",
@@ -67,23 +72,29 @@ export function registerSource(pi: ExtensionAPI, job: Job, onRead?: () => void) 
 					case "files":
 						return read(["ls-tree", "-r", "--name-only", ref, ...paths]);
 					case "file":
-						if (!path) throw new Error("File path required.");
+						if (!path) {
+							throw new Error("File path required.");
+						}
 						return read(["cat-file", "blob", ref + ":" + path]);
 					case "history":
 						return read(["log", "-30", "--format=%h %s", ref, ...paths]);
 					case "search":
-						if (!query) throw new Error("Literal search query required.");
+						if (!query) {
+							throw new Error("Literal search query required.");
+						}
 						return read(["grep", "-n", "-I", "--no-textconv", "-F", "-e", query, ref, ...paths]);
 					default:
 						throw new Error("Unknown review source operation.");
 				}
 			};
 			const raw = await content();
-			const end = offset + 16000;
+			const end = offset + 16_000;
 			const page = raw.slice(offset, end);
 			// For a commit without changes, the diff still has a header. git() returns "(no matches)" for an empty search.
 			const found = action === "diff" ? /^(diff|Submodule) /m.test(raw) : action !== "search" || raw !== "(no matches)";
-			if (page && found) onRead?.();
+			if (page && found) {
+				onRead?.();
+			}
 			const text = page + (raw.length > end ? "\n[more at offset " + end + "]" : "");
 			return { content: [{ type: "text", text: text || "(empty)" }], details: { action } };
 		},

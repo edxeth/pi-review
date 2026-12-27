@@ -35,13 +35,13 @@
 export type TargetKind = "issue" | "pr" | "branch" | "commit" | "uncommitted" | "folder";
 
 /** Every target kind, in display order. */
-export const TARGET_KINDS: readonly TargetKind[];
+export const TARGET_KINDS: ReadonlyArray<TargetKind>;
 
 /** Pi's thinking levels. A model supports a subset. */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 /** Every thinking level, lowest first. */
-export const THINKING_LEVELS: readonly ThinkingLevel[];
+export const THINKING_LEVELS: ReadonlyArray<ThinkingLevel>;
 
 /** A model and thinking level. An absent field falls through to the next lower priority. */
 export type Choice = {

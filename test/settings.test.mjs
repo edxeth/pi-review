@@ -40,8 +40,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	if (previousAgentDir === undefined) {
+		delete process.env.PI_CODING_AGENT_DIR;
+	} else {
+		process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	}
 	rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -82,7 +85,7 @@ test("model and thinking each come from the highest priority that sets them", ()
 	};
 	for (const [modelRank, modelSource] of order.entries()) {
 		for (const [thinkingRank, thinkingSource] of order.entries()) {
-			const { strictThinking, ...selection } = resolveFrom(modelRank, thinkingRank);
+			const { strictThinking: _strictThinking, ...selection } = resolveFrom(modelRank, thinkingRank);
 			assert.deepEqual(selection, {
 				model: layers[modelSource].model,
 				modelSource,
@@ -325,7 +328,11 @@ test("a selected profile takes each field from the project, else from the global
 	const global = profileOf("global", "low");
 	const local = profileOf("project", "high");
 	const subset = (values, mask) =>
-		Object.fromEntries(PROFILE_FIELDS.filter((_, bit) => mask & (1 << bit)).map((field) => [field, values[field]]));
+		Object.fromEntries(
+			PROFILE_FIELDS.values()
+				.filter((_, bit) => mask & (1 << bit))
+				.map((field) => [field, values[field]]),
+		);
 	for (let globalMask = 0; globalMask < 32; globalMask++) {
 		for (let localMask = 0; localMask < 32; localMask++) {
 			const settings = mergeSettings(

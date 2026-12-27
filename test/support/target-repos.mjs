@@ -9,7 +9,11 @@ import { after } from "node:test";
 export const sandbox = realpathSync(mkdtempSync(path.join(os.tmpdir(), "pi-review-")));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
 
-for (const key of Object.keys(process.env)) if (/^(GIT|GH|GITHUB)_/.test(key)) delete process.env[key];
+for (const key of Object.keys(process.env)) {
+	if (/^(GIT|GH|GITHUB)_/.test(key)) {
+		delete process.env[key];
+	}
+}
 Object.assign(process.env, {
 	HOME: sandbox,
 	XDG_CONFIG_HOME: path.join(sandbox, "xdg"),
@@ -71,7 +75,7 @@ export function tripwire(label) {
  * `routes` maps "host/path?query" to a body, to {status} or to {pages}. Any other request gets 404.
  */
 export async function fakeGitHub() {
-	/** @type {Map<string, unknown>} */
+	/** @type {Map<string, any>} */
 	const routes = new Map();
 	/** @type {string[]} */
 	const requests = [];
@@ -83,7 +87,7 @@ export async function fakeGitHub() {
 		const key = url.host.replace(/^api\./, "") + url.pathname + url.search;
 		requests.push(`${request.method} ${key}`);
 		response.setHeader("content-type", "application/json; charset=utf-8");
-		const route = /** @type {any} */ (routes.get(key) ?? { status: 404 });
+		const route = routes.get(key) ?? { status: 404 };
 		if (route.status) {
 			response.statusCode = route.status;
 			response.end(JSON.stringify({ message: "failure" }));
@@ -99,7 +103,9 @@ export async function fakeGitHub() {
 		}
 		response.end(JSON.stringify(route));
 	});
-	await new Promise((resolve) => server.listen(socket, () => resolve(undefined)));
+	await new Promise((resolve) => {
+		server.listen(socket, () => resolve(undefined));
+	});
 	after(() => server.close());
 	write(path.join(sandbox, "gh"), { "config.yml": `version: "1"\nhttp_unix_socket: ${socket}\n` });
 	process.env.GH_TOKEN = "not-a-real-token";

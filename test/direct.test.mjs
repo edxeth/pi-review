@@ -16,8 +16,11 @@ function session(t) {
 	const previous = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	t.after(() => {
-		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = previous;
+		if (previous === undefined) {
+			delete process.env.PI_CODING_AGENT_DIR;
+		} else {
+			process.env.PI_CODING_AGENT_DIR = previous;
+		}
 		rmSync(agentDir, { force: true, recursive: true });
 	});
 	t.after(() => rmSync(cwd, { force: true, recursive: true }));
@@ -353,7 +356,7 @@ for (const [name, request, reviews, answers, expected] of [
 	["cancelling the issue question cancels the investigation", { kind: "issue", ref: "4" }, [], [undefined], undefined],
 ]) {
 	test("mode picker: " + name, async () => {
-		const pending = [...answers];
+		const pending = answers.slice();
 		const select = async (_title, options) => {
 			assert.ok(pending.length, "unexpected question");
 			return pending.shift()?.(options);
@@ -408,8 +411,22 @@ function published() {
 	github.routes.set(at + "/issues/42", { ...issue, ...person });
 	github.routes.set(at + "/issues/42/timeline?per_page=100", { pages: [[]] });
 	github.routes.set(at + "/pulls/7", {
-		...{ number: 7, title: "Topic", body: "", state: "open", merged: false, draft: false, html_url: url + "/pull/7" },
-		...{ head: { sha: head, ref: "topic", label: "acme:topic" }, base: { sha: base, ref: "main" } },
+		number: 7,
+		title: "Topic",
+		body: "",
+		state: "open",
+		merged: false,
+		draft: false,
+		html_url: url + "/pull/7",
+		head: {
+			sha: head,
+			ref: "topic",
+			label: "acme:topic",
+		},
+		base: {
+			sha: base,
+			ref: "main",
+		},
 	});
 	return { server, root, at };
 }
@@ -458,7 +475,9 @@ test("the picker prepares a follow-up of the completed review of a PR", withGitH
 	session(t);
 	const { root } = published();
 	const { job: earlier } = await prepareJob(root, { kind: "pr", ref: "7" }, { selection });
-	for (const phase of ["launched", "accepted", "active"]) await writeStatus(earlier, phase);
+	for (const phase of ["launched", "accepted", "active"]) {
+		await writeStatus(earlier, phase);
+	}
 	const { id, target } = earlier;
 	writeFileSync(
 		join(dirname(earlier.file), "result-1.json"),
@@ -529,7 +548,14 @@ test("a reproduction session is prepared at the investigated revision and not st
 
 for (const [outcome, change, error] of [
 	["the return is cancelled", (s) => (s.ctx.navigateTree = async () => ({ cancelled: true }))],
-	["the return fails", (s) => (s.ctx.navigateTree = async () => Promise.reject(new Error("No summary"))), /No summary/],
+	[
+		"the return fails",
+		(s) =>
+			(s.ctx.navigateTree = async () => {
+				throw new Error("No summary");
+			}),
+		/No summary/,
+	],
 	[
 		"the earlier model settings cannot be restored",
 		(s) =>
@@ -546,7 +572,9 @@ for (const [outcome, change, error] of [
 		await s.end();
 		assert.equal((await readStatus(await preparedJob(s))).phase, "prepared");
 		assert.equal(s.reviewing(), true);
-		if (error) assert.match(s.notices.at(-1), error);
+		if (error) {
+			assert.match(s.notices.at(-1), error);
+		}
 	});
 }
 

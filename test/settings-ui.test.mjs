@@ -22,7 +22,7 @@ const MODELS = [
 	{ provider: "locked", id: "model", name: "No credentials", reasoning: true },
 ];
 const ENTER = "\r";
-const ESCAPE = "\x1b";
+const ESCAPE = "\u001b";
 
 /**
  * Follows AgentSession in Pi 1.12.0: setModel resets thinking to Pi's default, thinking levels are clamped to the
@@ -42,7 +42,9 @@ function fakePi({ model = "acme/deep", thinking = "max", defaultThinking = "medi
 	};
 	const pi = {
 		async setModel(next) {
-			if (!isConfigured(next)) return false;
+			if (!isConfigured(next)) {
+				return false;
+			}
 			session.model = next;
 			pi.setThinkingLevel(defaultThinking);
 			session.failSetModel?.(next);
@@ -85,8 +87,12 @@ function fakePi({ model = "acme/deep", thinking = "max", defaultThinking = "medi
 					const component = factory({ requestRender() {} }, theme, getKeybindings(), resolve);
 					try {
 						const answer = nextAnswer(component.render(100).join("\n"));
-						for (const key of answer === ESCAPE ? [ESCAPE] : [...answer, ENTER]) component.handleInput(key);
-						for (const line of component.render(20)) assert.ok(visibleWidth(line) <= 20, "line too wide: " + line);
+						for (const key of answer === ESCAPE ? [ESCAPE] : [...answer, ENTER]) {
+							component.handleInput(key);
+						}
+						for (const line of component.render(20)) {
+							assert.ok(visibleWidth(line) <= 20, "line too wide: " + line);
+						}
 					} catch (error) {
 						reject(error);
 					}
@@ -105,8 +111,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	if (previousAgentDir === undefined) {
+		delete process.env.PI_CODING_AGENT_DIR;
+	} else {
+		process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	}
 	rmSync(agentDir, { recursive: true, force: true });
 });
 
@@ -164,7 +173,9 @@ test("a switch that fails halfway or is overridden restores the original selecti
 	]) {
 		const { pi, ctx, session, active } = fakePi();
 		session.failSetModel = (next) => {
-			if (next.id === "basic") interfere(session);
+			if (next.id === "basic") {
+				interfere(session);
+			}
 		};
 		await assert.rejects(applySelection(pi, ctx, select({ model: "acme/basic", thinking: "low" })), {
 			code: "selection-not-applied",
@@ -330,8 +341,9 @@ test("a conflicting save keeps the other session's value and can reload", async 
 	const custom = ctx.ui.custom;
 	session.answers = ["All reviews", "Thinking", "low", ESCAPE, "Save", true, ESCAPE];
 	ctx.ui.custom = async (...args) => {
-		if (session.answers[0] === "Save")
+		if (session.answers[0] === "Save") {
 			await updateSettings({ version: 1 }, { version: 1, defaults: { thinking: "high" } });
+		}
 		return custom(...args);
 	};
 	await configureSettings(pi, ctx);

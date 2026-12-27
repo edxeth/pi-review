@@ -44,7 +44,7 @@ export type Job = {
 /** How to start Pi for a job. Pass `argv` as separate arguments, never through a shell. */
 export type Launch = {
 	readonly executable: string;
-	readonly argv: string[];
+	readonly argv: Array<string>;
 	readonly cwd: string;
 	/** Display title without control characters or remote text. */
 	readonly title: string;

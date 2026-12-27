@@ -13,7 +13,9 @@ delete process.env.PI_CODING_AGENT_DIR;
 const rejectsWith = (promise, code) =>
 	assert.rejects(promise, (error) => {
 		assert.equal(error.code, code, error.stack);
-		if (/^follow-up-|^invalid-since/.test(code)) assert.match(error.message, /--full/, "the message names the remedy");
+		if (/^follow-up-|^invalid-since/.test(code)) {
+			assert.match(error.message, /--full/, "the message names the remedy");
+		}
 		return true;
 	});
 
@@ -65,7 +67,9 @@ async function review(root, target, { followUp, report = "[P1] Finding", phase =
 		sessionDir,
 		launchDir,
 	});
-	for (const next of ["fetched", "prepared"]) await advance(state, id, await lastStatus(state, id), next);
+	for (const next of ["fetched", "prepared"]) {
+		await advance(state, id, await lastStatus(state, id), next);
+	}
 	await writeStatus(job, "accepted");
 	await writeStatus(job, "active");
 	const resultFile = path.join(path.dirname(file), "result-1.json");
@@ -297,8 +301,9 @@ test("a stored follow-up is launched only while it matches the original review",
 		"job-invalid": [{ mode: "since" }, { mode: "full" }],
 	};
 	for (const [code, changes] of Object.entries(altered)) {
-		for (const change of changes)
+		for (const change of changes) {
 			await rejectsWith(verifyFollowUp({ ...job, followUp: { ...followUp, ...change } }), code);
+		}
 	}
 	for (const [from, code] of [
 		[target.head, "invalid-since"],
