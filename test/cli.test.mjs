@@ -147,6 +147,8 @@ test("a failed revision does not discard another prepared job or duplicate it on
 	assert.equal(again.decision, "existing");
 	assert.equal(again.id, items[1].id);
 	assert.equal(run("status", again.jobFile).status.phase, "prepared");
+	const refused = run("settings", "--project-settings", "--cwd", launch.cwd);
+	assert.equal(refused.error.code, "USAGE", "a review worktree cannot supply review settings");
 });
 test("invalid invocations return a structured error without opening a session", (t) => {
 	const { run } = cli(t);

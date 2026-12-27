@@ -60,9 +60,9 @@ function published(name) {
 	};
 }
 
-async function finish(s, text = "The verdict", { isError = false } = {}) {
+async function finish(s, text = "The verdict", { durationMs } = { durationMs: 1 }) {
 	await s.events.agent_start();
-	s.events.tool_execution_end({ toolName: "bash", isError });
+	s.events.tool_execution_end({ toolName: "bash", isError: true, durationMs });
 	await s.events.message_end({
 		message: { role: "assistant", provider: "fixture", model: "test", stopReason: "stop", content: [{ type: "text", text }] },
 	});
@@ -132,7 +132,7 @@ test("a managed review acknowledges the exact job and records the model response
 	assert.equal(s.calls(), 1);
 	assert.equal((await readStatus(job)).phase, "accepted");
 	await s.events.agent_start();
-	s.events.tool_execution_end({ toolName: "bash", isError: false });
+	s.events.tool_execution_end({ toolName: "bash", isError: false, durationMs: 1 });
 	await s.events.message_end({
 		message: {
 			role: "assistant",
@@ -160,7 +160,7 @@ for (const reason of ["startup", "new"]) {
 		const first = open();
 		await first.start();
 		await first.events.agent_start();
-		first.events.tool_execution_end({ toolName: "bash", isError: false });
+		first.events.tool_execution_end({ toolName: "bash", isError: false, durationMs: 1 });
 		await first.events.message_end({
 			message: {
 				role: "assistant",
@@ -184,11 +184,11 @@ for (const reason of ["startup", "new"]) {
 	});
 }
 
-test("an answer without one successful tool call is not a completed review", async () => {
+test("an answer without one tool that ran is not a completed review", async () => {
 	const { job, open } = await fixture();
 	const s = open();
 	await s.start();
-	await finish(s, "The verdict", { isError: true });
+	await finish(s, "The verdict", { durationMs: undefined });
 	const { phase, detail } = await readStatus(job);
 	assert.deepEqual([phase, detail.code], ["failed", "NO_SOURCE_READ"]);
 });
@@ -202,6 +202,37 @@ test("duplicate commands fail before the first model call and record a reason", 
 	assert.equal(status.phase, "failed");
 	assert.ok(status.detail.message);
 });
+test("--continue leaves an ordinary conversation in the worktree alone", async () => {
+	const { job, open, entries } = await fixture();
+	const first = open();
+	await first.start();
+	await finish(first);
+	const completed = await readStatus(job);
+	entries.splice(0, entries.length, { type: "message", message: { role: "user" } }); // started with /new
+	const next = open();
+	await next.start();
+	assert.deepEqual([next.closed(), next.calls()], [false, 0]);
+	assert.deepEqual(await next.events.input(), { action: "continue" });
+	assert.deepEqual(await readStatus(job), completed);
+});
+for (const phase of ["completed", "interrupted"]) {
+	test("--continue without the saved conversation names it instead of reviewing again: " + phase, async (t) => {
+		const { job, open, entries, notices } = await fixture();
+		const first = open();
+		await first.start();
+		await (phase === "completed" ? finish(first) : first.events.session_shutdown());
+		const before = await readStatus(job);
+		assert.equal(before.phase, phase);
+		entries.length = 0; // Pi found no conversation of this folder and made a new one
+		process.argv.push("--continue");
+		t.after(() => process.argv.pop());
+		const next = open();
+		await next.start();
+		assert.deepEqual([next.closed(), next.calls()], [true, 0]);
+		assert.match(notices.at(-1), /'--session' 'offline'/);
+		assert.deepEqual(await readStatus(job), before);
+	});
+}
 test("a review does not start outside its worktree", async () => {
 	const { job, open } = await fixture();
 	const s = open({ cwd: sandbox });

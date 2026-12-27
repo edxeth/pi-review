@@ -468,6 +468,12 @@ test("a worktree has a short readable path, and a used name is never given to an
 	await mkdir(join(place, "branch-feature-4"));
 	const next = await prepareJob(repo, feature, { ...options, extra: "again" });
 	assert.equal(next.job.checkout.root, join(place, "branch-feature-5"));
+
+	// Another agent directory shares the default root, but not the job registry.
+	git(repo, "worktree", "remove", job.checkout.root);
+	git(repo, "branch", "-D", job.checkout.branch);
+	process.env.PI_CODING_AGENT_DIR = join(base, "second agent");
+	assert.equal((await prepareJob(repo, feature, options)).job.checkout.root, join(place, "branch-feature-6"));
 });
 
 test("a failed preparation reports its reason and does not block the next one", async (t) => {

@@ -18,9 +18,10 @@ const marker = "pi-review-job";
 const RUN_LIMIT = 50;
 
 /** Display only; a launcher must pass argv directly, not a joined shell string. */
-export function launchCommand(launch: Awaited<ReturnType<typeof launchFor>>) {
+export function launchCommand(launch: Awaited<ReturnType<typeof launchFor>>, session?: string) {
 	const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
-	return "cd " + quote(launch.cwd) + " && " + [launch.executable, ...launch.argv].map(quote).join(" ");
+	const args = [launch.executable, ...launch.argv, ...(session ? ["--session", session] : [])];
+	return "cd " + quote(launch.cwd) + " && " + args.map(quote).join(" ");
 }
 
 function sessionJob(ctx: ExtensionContext) {
@@ -116,14 +117,19 @@ export function managedReview(
 		const file = pi.getFlag("review-job");
 		// The flag stays set for the whole process. A later /new in this terminal is an ordinary session.
 		if (!file || event.reason !== "startup") return;
+		// --continue opens the newest conversation of this folder, which can be such an ordinary session.
+		if (ctx.sessionManager.getEntries().some((e) => e.type === "message")) return;
 		let starting: Job | undefined;
 		try {
 			if (typeof file !== "string") throw new Error("Missing review job file.");
 			const job = await loadJob(file);
 			const launch = await launchFor(job);
 			const status = await readStatus(job);
-			if (status.phase === "completed") {
-				throw new Error("Review already completed. Reopen with " + launchCommand(launch) + " --continue");
+			const { sessionId } = status.detail;
+			const session = typeof sessionId === "string" ? sessionId : undefined;
+			const continuing = process.argv.includes("--continue") || process.argv.includes("-c");
+			if (status.phase === "completed" || (continuing && session)) {
+				throw new Error("This review has a saved conversation. Open it with: " + launchCommand(launch, session));
 			}
 			starting = job;
 			if (resolve(ctx.cwd) !== resolve(launch.cwd)) {
@@ -135,9 +141,6 @@ export function managedReview(
 			await verifyJob(job);
 			if ((await checkFreshness(job.origin.root, job.target)) !== "current") {
 				throw new Error("Review target changed or freshness cannot be established. Prepare the job again.");
-			}
-			if (ctx.sessionManager.getEntries().some((e) => e.type === "message")) {
-				throw new Error("A managed review needs a fresh session.");
 			}
 			await adopt(ctx, job);
 			pi.appendEntry(marker, job.file);
@@ -167,8 +170,9 @@ export function managedReview(
 		started = true;
 		await report("active");
 	});
-	pi.on("tool_execution_end", ({ isError }) => {
-		if (!isError) usedTool = true;
+	pi.on("tool_execution_end", ({ durationMs }) => {
+		// Absent when the tool did not run. A command that ran and failed, such as a failing test, is evidence too.
+		if (durationMs !== undefined) usedTool = true;
 	});
 	pi.on("ui_prompt_start", () => report("waiting"));
 	pi.on("ui_prompt_end", () => report("active"));

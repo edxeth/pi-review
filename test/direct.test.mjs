@@ -478,6 +478,18 @@ test("the findings of a pull request are fixed in its worktree, and the result c
 	assert.equal(s.prompts.length, 3, s.notices.join("; "));
 });
 
+test("a pull request cannot set the reviewing model or thinking level through its own review settings", withGitHub, async (t) => {
+	const s = await investigation(t, {}, { kind: "pr", ref: "7" });
+	s.choices.push("Return only");
+	await s.end();
+	mkdirSync(join(s.ctx.cwd, ".pi"));
+	writeFileSync(join(s.ctx.cwd, ".pi", "pi-review.json"), JSON.stringify({ version: 1, defaults: { thinking: "low" } }));
+	s.ctx.ui.confirm = async () => true;
+	await s.run("uncommitted");
+	assert.equal(s.prompts.length, 2, s.notices.join("; "));
+	assert.equal(s.pi.getThinkingLevel(), "medium");
+});
+
 test("a cancelled return queues no draft", withGitHub, async (t) => {
 	const s = await investigation(t);
 	s.ctx.navigateTree = async () => ({ cancelled: true });

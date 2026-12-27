@@ -51,7 +51,7 @@ Each command starts with a fresh copy of the committed files. The container runs
 
 ## Reopen a review
 
-Append `--continue` to the launch command to open the latest conversation. To choose a session, append `--session PATH` instead. The launch command alone cannot restart a completed job.
+Run the launch command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session ID`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
 
 A saved conversation also opens after you change or commit files. Pi then reminds you to recheck the findings.
 
