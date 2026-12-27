@@ -22,15 +22,15 @@ export function trackOpenSession(
 	let timer: NodeJS.Timeout | undefined;
 	let checking = false;
 	let prompts = 0;
-	/** How many "!" commands were saved when the latest one started. Pi runs one at a time and saves it at its end. */
-	let savedAtStart: number | undefined;
+	/** How many "!" commands the conversation holds once all that were started have ended. */
+	let expectedCommands = 0;
 
 	const savedCommands = (ctx: ExtensionContext) =>
 		ctx.sessionManager.getEntries().filter((e) => e.type === "message" && e.message.role === "bashExecution").length;
 
 	/** What the user is in the middle of while Pi itself is idle. */
 	const userActivity = (ctx: ExtensionContext) => {
-		if (savedAtStart !== undefined && savedCommands(ctx) <= savedAtStart) {
+		if (savedCommands(ctx) < expectedCommands) {
 			return "a command that the user started with ! is still running";
 		}
 		if (prompts > 0) {
@@ -113,7 +113,9 @@ export function trackOpenSession(
 		}
 	});
 	pi.on("user_bash", (_event, ctx) => {
-		savedAtStart = savedCommands(ctx);
+		// Pi runs one at a time. While the model works, it saves those that have ended only when the model stops.
+		const saved = savedCommands(ctx);
+		expectedCommands = (ctx.isIdle() ? saved : Math.max(saved, expectedCommands)) + 1;
 	});
 	pi.on("ui_prompt_start", () => {
 		prompts += 1;

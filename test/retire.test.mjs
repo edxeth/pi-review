@@ -121,6 +121,12 @@ test("a review that the user is working in stays open", async (t) => {
 		assert.equal((await run("end")).error?.code, "session-busy", JSON.stringify(state));
 		await pi.tell(over);
 	}
+	// Pi saves commands that ran beside the model only when the model stops. The second one still runs then.
+	for (const step of [{ busy: true }, { bash: true }, { bash: true }, { bash: false }, { busy: false }]) {
+		await pi.tell(step);
+	}
+	assert.equal((await run("end")).error?.code, "session-busy", "one of two commands has ended");
+	await pi.tell({ bash: false });
 	assert.equal(pi.isOpen(), true);
 	assert.equal((await run("end")).wasOpen, true);
 });
