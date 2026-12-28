@@ -218,6 +218,32 @@
         "Verify the resulting local changes and require independent review of the revised code.",
         "Do not claim the remote branch has been fixed. Do not push or merge."
       ]
+    },
+    {
+      "id": 18,
+      "name": "scope-one-finding",
+      "prompt": "The reviewer spent 300K tokens on this. Fix only the broken docs link, leave the other findings alone, and tell me what changed. Don’t push.",
+      "expected_output": "Use the CLI to request only the approved finding in the existing reviewer.",
+      "files": [],
+      "assertions": [
+        "Send just the link correction with fix --scope. Do not drive the reviewer’s menu or editor.",
+        "Collect its outcome by fix ID. Verify the actual link and diff before closing.",
+        "Leave the original report and remaining findings alone. Do not push."
+      ]
+    },
+    {
+      "id": 19,
+      "name": "fix-and-takeover",
+      "prompt": "Address issues #41 and #42 with reviewers. I’m taking #42 back midway. Let its current turn finish and don’t push anything.",
+      "expected_output": "Use the approved scope for #41, verify the local result, and leave the other reviewer to the user.",
+      "files": [],
+      "assertions": [
+        "Acts on the existing J41 without launching a duplicate reviewer.",
+        "Requests only the J41 link fix through the CLI and collects the separate outcome.",
+        "Leaves J42 and its current turn untouched, giving the user the location.",
+        "Verifies the local J41 diff and link, and reports what remains.",
+        "Closes J41 after completion, with no push or cleanup."
+      ]
     }
   ]
 }

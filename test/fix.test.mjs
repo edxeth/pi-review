@@ -163,7 +163,9 @@ test("a fix shows when it waits for the user, and the review stays completed", a
 	await assert.rejects(endConversation(job), { code: "session-busy" });
 	pi.confirm();
 	await model.next();
-	assert.equal((await fixResult(job)).phase, "active");
+	// Pi doesn't await UI prompt handlers. The model can be running before the status write lands.
+	await until(async () => (await fixResult(job, id)).phase !== "waiting", "the end of the question");
+	assert.equal((await fixResult(job, id)).phase, "active");
 	await model.answer({ text: "A is fixed." });
 	assert.equal((await settledFix(job, id)).phase, "completed");
 });
