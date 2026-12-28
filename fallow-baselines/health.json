@@ -19,17 +19,17 @@
       }
     },
     "identity_finding_counts": {
-      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
+      "skills/review/scripts/review.mjs\u0000checkScope": {
         "crap_moderate": {
           "count": 1
         }
       },
-      "skills/review/scripts/pi-review.mjs\u0000display": {
+      "skills/review/scripts/review.mjs\u0000display": {
         "complexity_moderate": {
           "count": 1
         }
       },
-      "skills/review/scripts/pi-review.mjs\u0000main": {
+      "skills/review/scripts/review.mjs\u0000main": {
         "complexity_critical": {
           "count": 1
         },
@@ -37,7 +37,7 @@
           "count": 1
         }
       },
-      "skills/review/scripts/pi-review.mjs\u0000options": {
+      "skills/review/scripts/review.mjs\u0000options": {
         "complexity_critical": {
           "count": 1
         },
@@ -45,7 +45,7 @@
           "count": 1
         }
       },
-      "skills/review/scripts/pi-review.mjs\u0000start": {
+      "skills/review/scripts/hosts/terminal.mjs\u0000start": {
         "complexity_high": {
           "count": 1
         },
@@ -238,27 +238,27 @@
       }
     },
     "anchors": {
-      "skills/review/scripts/pi-review.mjs\u0000checkScope": {
+      "skills/review/scripts/review.mjs\u0000checkScope": {
         "cyclomatic": 12,
         "cognitive": 11,
         "lines": 27
       },
-      "skills/review/scripts/pi-review.mjs\u0000display": {
+      "skills/review/scripts/review.mjs\u0000display": {
         "cyclomatic": 9,
         "cognitive": 18,
         "lines": 24
       },
-      "skills/review/scripts/pi-review.mjs\u0000main": {
+      "skills/review/scripts/review.mjs\u0000main": {
         "cyclomatic": 67,
         "cognitive": 93,
         "lines": 190
       },
-      "skills/review/scripts/pi-review.mjs\u0000options": {
+      "skills/review/scripts/review.mjs\u0000options": {
         "cyclomatic": 41,
         "cognitive": 38,
         "lines": 124
       },
-      "skills/review/scripts/pi-review.mjs\u0000start": {
+      "skills/review/scripts/hosts/terminal.mjs\u0000start": {
         "cyclomatic": 17,
         "cognitive": 22,
         "lines": 52
@@ -424,7 +424,7 @@
       "src/jobs/follow-up.mjs:high impact",
       "src/targets/github.mjs:high impact",
       "src/extension/settings-ui.ts:complexity",
-      "skills/review/scripts/pi-review.mjs:complexity",
+      "skills/review/scripts/review.mjs:complexity",
       "src/extension/selector.ts:complexity"
     ]
   }

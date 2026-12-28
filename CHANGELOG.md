@@ -25,6 +25,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - After a pull request, commit or issue review, `/end-review` reopens the conversation in which you ran `/review`. Fixes are made in the review's own conversation, in its worktree.
 - New worktrees have short paths: `<root>/<repository>/pr-17`. The default root is `~/.local/state/pi-review/worktrees`. Their branches are named `review-pr-17` instead of `pi-review-pr-17-<hash>`.
 - `/skill:review` now explains what a review job does, what the CLI returns and how to follow a job to its result. Pi no longer has to read the CLI help first ([#6](https://github.com/edxeth/pi-review/issues/6)).
+- In Herdr, `/skill:review` opens each new or reopened reviewer in its own background tab, in the space of the session that started it, without moving your focus. The reviewer stays open when the coordinator exits.
 - A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
 
 ### Fixed

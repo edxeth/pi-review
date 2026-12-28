@@ -1,6 +1,6 @@
 # CLI reference
 
-Pi installs the extension and the explicit skill. It does not add a command to `PATH`. From the repository you want to review, run `/path/to/pi-review/skills/review/scripts/pi-review.mjs` directly. Don’t prefix it with `bun`: the executable tells Bun to ignore the repository’s runtime settings. The examples below use the `pi-review` binary name. See [how to install the CLI](setup.md#install-the-cli-on-path).
+Pi installs the extension and the explicit skill. It does not add a command to `PATH`. From the repository you want to review, run `/path/to/pi-review/skills/review/scripts/review.mjs` directly. Don’t prefix it with `bun`: the executable tells Bun to ignore the repository’s runtime settings. The examples below use the `pi-review` binary name. See [how to install the CLI](setup.md#install-the-cli-on-path).
 
 ## Discovery
 
@@ -62,6 +62,8 @@ pi-review clean JOB_FILE
 ```
 
 A job file identifies one review. A prepared job hasn't started. `resume` starts a prepared job in an interactive terminal. Without a terminal, use `--prepare`.
+
+For automatic placement, use `resume JOB_FILE --launch` or `reopen JOB_FILE --launch`. In a Herdr space this opens a new background tab. The reviewer keeps running if the coordinator exits. If a repeat launch returns `ALREADY_OPEN`, use the terminal it names. Outside Herdr, Pi runs in the current interactive terminal. With piped input or output or `--json`, the terminal fallback returns the launch description and `terminalStarted: "no"` instead. A tab is not proof of acceptance: check `status` before reporting startup. If placement fails, check the returned terminal or tab before retrying.
 
 Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
 
