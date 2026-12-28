@@ -202,7 +202,7 @@ test("a PR with two merge bases suggests a branch comparison at its head", optio
 		assert.ok(error.message.includes(`pi-review branch ${pr.head.sha} --base`), error.message);
 		const command = error.message
 			.split("\n")
-			.find((line) => line.startsWith("'") && line.includes("pi-review.mjs' branch "));
+			.find((line) => line.startsWith("'") && line.includes("review.mjs' branch "));
 		assert.ok(command, error.message);
 		const preview = execFileSync("sh", ["-c", command.replace("--base BASE_SHA", `--base ${head}`)], {
 			cwd: root,

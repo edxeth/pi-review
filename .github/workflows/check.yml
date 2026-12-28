@@ -35,4 +35,4 @@ jobs:
       - run: bun run fallow
       - run: bun run test
       - run: bun pm pack --dry-run
-      - run: skills/review/scripts/pi-review.mjs --help
+      - run: skills/review/scripts/review.mjs --help
