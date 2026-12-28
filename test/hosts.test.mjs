@@ -1,15 +1,15 @@
 // /skill:review opens each reviewer in its own background tab of the coordinator's Herdr space.
+import { spawn, which } from "bun";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, symlink } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { prepareJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { options, setup } from "./support/jobs.mjs";
 
-const herdrTab = fileURLToPath(new URL("../skills/review/scripts/herdr-tab.mjs", import.meta.url));
-const piReview = fileURLToPath(new URL("../skills/review/scripts/pi-review.mjs", import.meta.url));
+const piReview = fileURLToPath(new URL("../skills/review/scripts/review.mjs", import.meta.url));
 const herdr = fileURLToPath(new URL("support/herdr.mjs", import.meta.url));
 
 /** A prepared review, and a coordinator in terminal t1 whose space is not the first one in the window. */
@@ -48,7 +48,7 @@ async function coordinator(t, setting = {}) {
 	return {
 		job,
 		calls,
-		tab: (command, over) => run(herdrTab, [command, job.file], over),
+		tab: (command, over) => run(piReview, [command, job.file, "--launch"], over),
 		cli: (...args) => run(piReview, [...args, "--json"]),
 	};
 }
@@ -105,15 +105,26 @@ test("nothing is started without a Herdr space for the coordinator or when the C
 		],
 	});
 	for (const terminal of ["", "t2", "t3"]) {
-		const { exit, terminalStarted, error } = await tab("resume", { HC_TERMINAL_ID: terminal });
-		assert.deepEqual([exit, terminalStarted, error.code], [1, "no", "NOT_IN_HERDR"], terminal);
+		const { exit, terminalStarted, launch } = await tab("resume", { HC_TERMINAL_ID: terminal });
+		assert.deepEqual([exit, terminalStarted, launch.jobFile], [0, "no", job.file], terminal);
 	}
 	const early = await tab("reopen");
-	assert.deepEqual([early.terminalStarted, early.error.code], ["no", "conversation-missing"]);
+	assert.equal(early.error.code, "conversation-missing");
 	await complete(job);
 	const late = await tab("resume");
-	assert.deepEqual([late.terminalStarted, late.error.code], ["no", "USAGE"]);
+	assert.equal(late.error.code, "USAGE");
 	assert.deepEqual(await calls("hc run"), []);
+});
+
+test("outside Herdr a piped launch hands back the same command without probing host programs", async (t) => {
+	const { job, tab, cli, calls } = await coordinator(t);
+	const expected = await cli("resume", job.file, "--prepare");
+	const handoff = await tab("resume", { HC_TERMINAL_ID: "" });
+	assert.deepEqual(handoff.launch, expected.launch);
+	assert.equal(handoff.terminalStarted, "no");
+	assert.deepEqual(await calls("hc get"), []);
+	assert.deepEqual(await calls("hc run"), []);
+	assert.equal((await cli("resume", job.file, "--launch", "--prepare")).error.code, "USAGE");
 });
 
 test("a failure after the launch reports what may be running and never launches again", async (t) => {
@@ -133,5 +144,36 @@ test("a failure after the launch reports what may be running and never launches 
 			assert.equal(runs.length, 1);
 			assert.ok(runs[0].args.includes("herdr.tab=" + result.tab), "the reported tab finds a lost terminal");
 		});
+	}
+});
+
+test("without Herdr an interactive launch recognizes a review completed before the first status poll", async (t) => {
+	const { base, repo, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, options);
+	const bin = join(base, "bin");
+	await mkdir(bin);
+	await symlink(process.execPath, join(bin, "bun"));
+	await symlink(which("git"), join(bin, "git"));
+	const jobs = new URL("../src/jobs/jobs.mjs", import.meta.url);
+	const pi = `#!/usr/bin/env bun
+import { loadJob, writeStatus } from ${JSON.stringify(jobs.href)};
+const job = await loadJob(process.argv[3]);
+for(const phase of ["accepted","active","completed"]) await writeStatus(job, phase);
+`;
+	await writeFile(join(bin, "pi"), pi, { mode: 0o755 });
+	let output = "";
+	const child = spawn([piReview, "resume", job.file, "--launch"], {
+		cwd: repo,
+		env: { HOME: base, PATH: bin, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR },
+		terminal: {
+			data(_, chunk) {
+				output += chunk.toString();
+			},
+		},
+	});
+	try {
+		assert.equal(await child.exited, 0, output);
+	} finally {
+		child.terminal.close();
 	}
 });

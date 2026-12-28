@@ -382,7 +382,7 @@ export async function mergeBase(cwd, head, base) {
 		throw new TargetError("NO_MERGE_BASE", "The two revisions have no common history.");
 	}
 	if (bases.length > 1) {
-		const cli = path.resolve(import.meta.dirname, "../../skills/review/scripts/pi-review.mjs");
+		const cli = path.resolve(import.meta.dirname, "../../skills/review/scripts/review.mjs");
 		const args = `branch ${head} --base BASE_SHA --dry-run`;
 		throw new TargetError(
 			"AMBIGUOUS_MERGE_BASE",
