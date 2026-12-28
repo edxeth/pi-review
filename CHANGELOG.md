@@ -20,6 +20,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Changed
 
+- Pi now shows [review and fix updates](docs/cli.md#optional-notifications) by target and status. Expand an update to see its IDs. Returned reports, progress indicators and review pickers use the terminal theme.
 - `/review` now starts a pull request, commit or issue review in the same terminal. Before, it only showed a command to run in another terminal. Return to your earlier conversation with `/end-review`. Pi still shows the command instead if you started it with `--approve` or if your conversation isn't saved.
 - `/review` shows what it is doing while it reads a pull request, issue or commit, and Esc cancels it. It also starts sooner, because Pi no longer repeats checks it has just made.
 - `/end-review` hands over the reviewer's report as written, without waiting for the model. Pi writes a new summary only if you continued the conversation after the report. It shows progress, and Esc cancels it.

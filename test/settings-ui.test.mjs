@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
-import { getKeybindings, visibleWidth } from "@earendil-works/pi-tui";
+import {
+	getKeybindings,
+	KeybindingsManager,
+	setKeybindings,
+	TUI_KEYBINDINGS,
+	visibleWidth,
+} from "@earendil-works/pi-tui";
 import { readProjectSettings, readSettings, resolveSettings, settingsPath, updateSettings } from "../src/settings.mjs";
 import {
 	applySelection,
@@ -334,6 +340,37 @@ test("thinking choices are limited to what the effective model supports", async 
 	const screen = session.screens.find((text) => text.includes("Levels that acme/plain supports"));
 	assert.match(screen, /\boff\b/);
 	assert.doesNotMatch(screen, /\bhigh\b/);
+});
+
+test("a long profile name does not hide the selected settings on a narrow terminal", async () => {
+	const defaults = { model: "acme/deep", thinking: "high" };
+	const profiles = { remote: { name: "Long running project review with multiple reviewers" } };
+	await updateSettings({ version: 1 }, { version: 1, defaults, profiles });
+	const { pi, ctx, session } = fakePi();
+	const show = ctx.ui.custom;
+	ctx.ui.custom = (factory) =>
+		show((...args) => {
+			const picker = factory(...args);
+			const text = picker.render(50).join("\n");
+			assert.match(text, /acme\/deep, thinking high/);
+			picker.handleInput("\u001b[B");
+			assert.match(picker.render(50).join("\n"), /not set/);
+			return picker;
+		});
+	session.answers = [ESCAPE];
+	await configureSettings(pi, ctx);
+});
+
+test("the picker's hints name the keys that the user configured", async (t) => {
+	const previous = getKeybindings();
+	t.after(() => setKeybindings(previous));
+	setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS, { "tui.select.confirm": "ctrl+y", "tui.select.up": [] }));
+	const { pi, ctx, session } = fakePi();
+	session.answers = [ESCAPE];
+	await configureSettings(pi, ctx);
+	assert.match(session.screens[0], /ctrl\+y select/);
+	assert.match(session.screens[0], /(?<!\/)down move/);
+	assert.doesNotMatch(session.screens[0], /\benter\b/);
 });
 
 test("a conflicting save keeps the other session's value and can reload", async () => {

@@ -44,7 +44,7 @@ export async function withProgress<T>(
 		const spinner = new CancellableLoader(
 			tui,
 			(text) => theme.fg("accent", text),
-			(text) => theme.fg("muted", text),
+			(text) => theme.fg("toolTitle", theme.bold(text)),
 			message,
 		);
 		spinner.onAbort = () => {
@@ -52,9 +52,9 @@ export async function withProgress<T>(
 			controller.abort();
 		};
 		close = () => done();
-		const hint = theme.fg("dim", keyText("tui.select.cancel") + " to cancel");
+		const hint = theme.fg("accent", keyText("tui.select.cancel")) + theme.fg("dim", " to cancel");
 		loader = spinner;
-		return progressView(spinner, (text) => theme.fg("border", text), hint);
+		return progressView(spinner, (text) => theme.fg("accent", text), hint);
 	});
 	try {
 		const result = await work({

@@ -23,6 +23,7 @@ import {
 import type { Job } from "../jobs/jobs.mjs";
 import { checkFreshness, snapshot, TargetError } from "../targets/targets.mjs";
 import { scopedFixes } from "./fix.ts";
+import { reviewAt, reviewWidget } from "./previews.ts";
 import { trackOpenSession } from "./open-session.ts";
 import type { Outcome } from "./report.ts";
 import { currentSelection, mayUseProjectModel, replaceProjectModel } from "./settings-ui.ts";
@@ -102,7 +103,7 @@ export async function returnHome(ctx: ExtensionCommandContext, home: Home, arriv
 	}
 	const sessionDir = dirname(home.file);
 	const file = saved ? home.file : await saveSession(SessionManager.create(home.cwd, sessionDir), sessionDir);
-	ctx.ui.setWidget("review", ["Returning to your earlier conversation..."]);
+	reviewWidget(ctx, "Returning to your conversation…");
 	const { cancelled } = await ctx.switchSession(file, { withSession: arrive });
 	if (cancelled && !saved) {
 		await rm(file);
@@ -143,7 +144,7 @@ export async function switchToJob(ctx: ExtensionCommandContext, job: Job, launch
 	}
 	const file = await saveSession(session, job.sessionDir);
 	const trustedModels = [job.selection.model, ctx.model && ctx.model.provider + "/" + ctx.model.id];
-	ctx.ui.setWidget("review", ["Opening the review..."]);
+	reviewWidget(ctx, "Opening " + launch.title + "…");
 	const { cancelled } = await ctx.switchSession(file, {
 		// Runs after the session_start handlers of the new session. A review that started or failed is not prepared anymore.
 		withSession: async (next) => {
@@ -305,7 +306,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		try {
 			const job = await loadJob(file);
 			await adopt(ctx, job);
-			ctx.ui.notify("Reopened review " + job.id + " of " + job.target.head, "info");
+			ctx.ui.notify("Reopened " + reviewAt(job), "info");
 			const freshness = await checkFreshness(job.origin.root, job.target);
 			reopened = { freshness };
 			if (freshness !== "current") {
@@ -339,7 +340,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		let refusal: string | undefined;
 		// The review, or the session_start handler that runs after this one, replaces it.
 		if (ctx.hasUI) {
-			ctx.ui.setWidget("review", ["Checking the worktree before the review starts..."]);
+			reviewWidget(ctx, "Checking the review worktree…");
 		}
 		try {
 			if (saved) {

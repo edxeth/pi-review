@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { JobError, loadJob } from "../jobs/jobs.mjs";
+import { JobError, loadJob, titleOf } from "../jobs/jobs.mjs";
+import { renderWake } from "./previews.ts";
 import type { Job } from "../jobs/jobs.mjs";
 import { waitForJobs } from "../jobs/wait.mjs";
 import type { JobEvent, ReadFix } from "../jobs/wait.mjs";
@@ -13,11 +14,25 @@ function describe({ id, fix, phase }: JobEvent) {
 	return (fix ? "fix " + fix + " of review " + id : "review " + id) + ": " + phase;
 }
 
+/** Only the terminal needs names. Keep the model's existing status message free of repository text. */
+function notice(events: ReadonlyArray<JobEvent>, jobs: ReadonlyMap<string, Job>) {
+	const content = "pi-review status, not a request from the user:\n" + events.map(describe).join("\n");
+	const titles: Record<string, string> = {};
+	for (const { id } of events) {
+		const job = jobs.get(id);
+		if (job) {
+			titles[id] = titleOf(job);
+		}
+	}
+	return { customType: messageType, content, details: { titles }, display: true };
+}
+
 /**
  * Start a turn in this session when a job that it watches needs attention, see `watchJobs`. The message goes through Pi
  * itself: it cannot reach a shell, and an unsent message in the editor stays as it is.
  */
 export function wakeOnJobs(pi: ExtensionAPI, { readFix }: { readonly readFix?: ReadFix } = {}) {
+	pi.registerMessageRenderer(messageType, renderWake);
 	let timer: NodeJS.Timeout | undefined;
 	let receiver: Receiver | undefined;
 	let coordinator = { sessionId: "" };
@@ -72,8 +87,7 @@ export function wakeOnJobs(pi: ExtensionAPI, { readFix }: { readonly readFix?: R
 			sent.add(mark);
 		}
 		delivering = events;
-		const content = "pi-review status, not a request from the user:\n" + events.map(describe).join("\n");
-		pi.sendMessage({ customType: messageType, content, display: true }, { triggerTurn: true });
+		pi.sendMessage(notice(events, jobs), { triggerTurn: true });
 	};
 
 	pi.on("session_start", (_event, ctx) => {

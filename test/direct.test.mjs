@@ -5,7 +5,8 @@ import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { CustomMessageComponent, initTheme, SessionManager } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import review from "../review.ts";
 import { loadJob, prepareJob, readStatus, retryJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { chooseMode } from "../src/extension/selector.ts";
@@ -148,6 +149,7 @@ function open(
 	let thinking = "medium";
 	const pi = {
 		registerCommand: (k, v) => (handlers[k] = v.handler),
+		registerMessageRenderer: (kind, render) => (handlers[kind] = render),
 		registerFlag() {},
 		getFlag: () => launch?.jobFile,
 		getCommands: () => commands.map((name) => ({ name, source: "extension" })),
@@ -218,6 +220,23 @@ function open(
 	s.started = handlers.session_start({ reason: resumed ? "resume" : "startup", previousSessionFile }, ctx);
 	return s;
 }
+test("RPC receives a text status line for an active review and clears it on finish", async (t) => {
+	const s = session(t);
+	s.ctx.mode = "rpc";
+	const lines = [];
+	s.ctx.ui.setWidget = (_key, value) => {
+		// Pi's RPC bridge ignores terminal component factories.
+		if (value === undefined || Array.isArray(value)) {
+			lines.push(value);
+		}
+	};
+	await s.run("folder .");
+	assert.match(lines.at(-1)?.join(" ") ?? "", /\/end-review/);
+	s.choices.push("Return only");
+	await s.end();
+	assert.equal(lines.at(-1), undefined);
+});
+
 test("direct review retains a quoted folder path as one target", async (t) => {
 	const s = session(t);
 	await s.run('folder "my folder"');
@@ -1050,6 +1069,12 @@ test(
 		for (const fact of ["#7", "[P1] The one finding", job.checkout.root]) {
 			assert.ok(message.content.includes(fact), fact);
 		}
+		initTheme("dark");
+		const view = new CustomMessageComponent(message, back.handlers[message.customType]);
+		const shown = view.render(90).map(stripTerminalSequences).join("\n");
+		assert.match(shown, /pull request #7/);
+		assert.match(shown, /The one finding/);
+		assert.doesNotMatch(shown, /\[review-report\]/);
 		assert.equal(back.editor, "Act on the review findings");
 		assert.equal(back.prompts.length, 0, "the user decides when to act");
 	},

@@ -1,87 +1,11 @@
 // The original Pi review selector, with separate issue and PR requests.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import type { Request } from "../targets/targets.mjs";
 import type { Checkpoint } from "../jobs/follow-up.mjs";
-import { listTheme } from "./list-theme.ts";
+import { pickInTerminal } from "./picker.ts";
 import { words } from "./arguments.ts";
 import type { ReviewMode } from "./arguments.ts";
-import { Container, fuzzyFilter, Input, SelectList, Spacer, Text } from "@earendil-works/pi-tui";
 import type { SelectItem } from "@earendil-works/pi-tui";
-
-/** Let the user filter a list by typing, and choose one item. Returns its value, or null when the user cancels. */
-function pickFiltered(ctx: ExtensionContext, title: string, noMatch: string, items: Array<SelectItem>) {
-	return ctx.ui.custom<string | null>((tui, theme, keybindings, done) => {
-		const container = new Container();
-		container.addChild(new DynamicBorder((str) => theme.fg("accent", str)));
-		container.addChild(new Text(theme.fg("accent", theme.bold(title))));
-
-		const searchInput = new Input();
-		container.addChild(searchInput);
-		container.addChild(new Spacer(1));
-
-		const listContainer = new Container();
-		container.addChild(listContainer);
-		container.addChild(new Text(theme.fg("dim", "Type to filter • enter to select • esc to cancel")));
-		container.addChild(new DynamicBorder((str) => theme.fg("accent", str)));
-
-		let filteredItems = items;
-		let selectList: SelectList | null = null;
-
-		const updateList = () => {
-			listContainer.clear();
-			if (filteredItems.length === 0) {
-				listContainer.addChild(new Text(theme.fg("warning", noMatch)));
-				selectList = null;
-				return;
-			}
-
-			selectList = new SelectList(filteredItems, Math.min(filteredItems.length, 10), listTheme(theme));
-			selectList.onSelect = (item) => done(item.value);
-			selectList.onCancel = () => done(null);
-			listContainer.addChild(selectList);
-		};
-
-		const applyFilter = () => {
-			const query = searchInput.getValue();
-			filteredItems = query
-				? fuzzyFilter(items, query, (item) => `${item.label} ${item.value} ${item.description ?? ""}`)
-				: items;
-			updateList();
-		};
-
-		applyFilter();
-
-		return {
-			render(width: number) {
-				return container.render(width);
-			},
-			invalidate() {
-				container.invalidate();
-			},
-			handleInput(data: string) {
-				if (
-					keybindings.matches(data, "tui.select.up") ||
-					keybindings.matches(data, "tui.select.down") ||
-					keybindings.matches(data, "tui.select.confirm") ||
-					keybindings.matches(data, "tui.select.cancel")
-				) {
-					if (selectList) {
-						selectList.handleInput(data);
-					} else if (keybindings.matches(data, "tui.select.cancel")) {
-						done(null);
-					}
-					tui.requestRender();
-					return;
-				}
-
-				searchInput.handleInput(data);
-				applyFilter();
-				tui.requestRender();
-			},
-		};
-	});
-}
 
 async function getLocalBranches(pi: ExtensionAPI): Promise<Array<string>> {
 	const { stdout, code } = await pi.exec("git", ["branch", "--format=%(refname:short)"]);
@@ -154,24 +78,24 @@ async function getDefaultBranch(pi: ExtensionAPI): Promise<string> {
 // Review preset options for the selector (keep this order stable)
 const REVIEW_PRESETS = [
 	{ value: "uncommitted", label: "Review uncommitted changes", description: "" },
-	{ value: "baseBranch", label: "Review against a base branch", description: "(local)" },
+	{ value: "baseBranch", label: "Review against a base branch", description: "local" },
 	{ value: "commit", label: "Review a commit", description: "" },
-	{ value: "issue", label: "Investigate an issue", description: "(GitHub issue)" },
-	{ value: "pullRequest", label: "Review a pull request", description: "(GitHub PR)" },
-	{ value: "folder", label: "Review a folder (or more)", description: "(snapshot, not diff)" },
+	{ value: "issue", label: "Investigate an issue", description: "GitHub issue" },
+	{ value: "pullRequest", label: "Review a pull request", description: "GitHub PR" },
+	{ value: "folder", label: "Review a folder (or more)", description: "snapshot, not diff" },
 ] as const;
 
 const TOGGLE_CUSTOM_INSTRUCTIONS_VALUE = "toggleCustomInstructions" as const;
 type ReviewPresetValue = (typeof REVIEW_PRESETS)[number]["value"] | typeof TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
 
 /** The list hands back a plain string; every item in it comes from the presets or the toggle. */
-function presetValueOf(item: SelectItem): ReviewPresetValue {
-	if (item.value === TOGGLE_CUSTOM_INSTRUCTIONS_VALUE) {
+function presetValueOf(chosen: string): ReviewPresetValue {
+	if (chosen === TOGGLE_CUSTOM_INSTRUCTIONS_VALUE) {
 		return TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
 	}
-	const preset = REVIEW_PRESETS.find(({ value }) => value === item.value);
+	const preset = REVIEW_PRESETS.find(({ value }) => value === chosen);
 	if (!preset) {
-		throw new Error("Unknown review preset: " + item.value);
+		throw new Error("Unknown review preset: " + chosen);
 	}
 	return preset.value;
 }
@@ -268,15 +192,12 @@ export async function selectTarget(
 			label: preset.label,
 			description: preset.description,
 		}));
-		const smartDefaultIndex = presetItems.findIndex((item) => item.value === smartDefault);
 
 		while (true) {
 			const customInstructionsLabel = reviewCustomInstructions
 				? "Remove custom review instructions"
 				: "Add custom review instructions";
-			const customInstructionsDescription = reviewCustomInstructions
-				? "(currently set)"
-				: "(applies to all review modes)";
+			const customInstructionsDescription = reviewCustomInstructions ? "currently set" : "applies to all review modes";
 			const items: Array<SelectItem> = [
 				...presetItems,
 				{
@@ -286,42 +207,11 @@ export async function selectTarget(
 				},
 			];
 
-			const result = await ctx.ui.custom<ReviewPresetValue | null>((tui, theme, _kb, done) => {
-				const container = new Container();
-				container.addChild(new DynamicBorder((str) => theme.fg("accent", str)));
-				container.addChild(new Text(theme.fg("accent", theme.bold("Select a review preset"))));
-
-				const selectList = new SelectList(items, Math.min(items.length, 10), listTheme(theme));
-
-				// Preselect the smart default without reordering the list
-				if (smartDefaultIndex >= 0) {
-					selectList.setSelectedIndex(smartDefaultIndex);
-				}
-
-				selectList.onSelect = (item) => done(presetValueOf(item));
-				selectList.onCancel = () => done(null);
-
-				container.addChild(selectList);
-				container.addChild(new Text(theme.fg("dim", "Press enter to confirm or esc to go back")));
-				container.addChild(new DynamicBorder((str) => theme.fg("accent", str)));
-
-				return {
-					render(width: number) {
-						return container.render(width);
-					},
-					invalidate() {
-						container.invalidate();
-					},
-					handleInput(data: string) {
-						selectList.handleInput(data);
-						tui.requestRender();
-					},
-				};
-			});
-
-			if (!result) {
+			const chosen = await pickInTerminal(ctx, { title: "Select a review preset", items, initial: smartDefault });
+			if (!chosen) {
 				return null;
 			}
+			const result = presetValueOf(chosen);
 
 			if (result === TOGGLE_CUSTOM_INSTRUCTIONS_VALUE) {
 				if (reviewCustomInstructions) {
@@ -423,10 +313,14 @@ export async function selectTarget(
 		const items: Array<SelectItem> = sortedBranches.map((branch) => ({
 			value: branch,
 			label: branch,
-			description: branch === defaultBranch ? "(default)" : "",
+			description: branch === defaultBranch ? "default" : "",
 		}));
 
-		const result = await pickFiltered(ctx, "Select base branch", "  No matching branches", items);
+		const result = await pickInTerminal(ctx, {
+			title: "Select base branch",
+			items,
+			noMatch: "No matching branches",
+		});
 
 		if (!result) {
 			return null;
@@ -447,11 +341,15 @@ export async function selectTarget(
 
 		const items: Array<SelectItem> = commits.map((commit) => ({
 			value: commit.sha,
-			label: `${commit.sha.slice(0, 7)} ${commit.title}`,
+			label: `${commit.sha} ${commit.title}`,
 			description: "",
 		}));
 
-		const result = await pickFiltered(ctx, "Select commit to review", "  No matching commits", items);
+		const result = await pickInTerminal(ctx, {
+			title: "Select commit to review",
+			items,
+			noMatch: "No matching commits",
+		});
 
 		if (!result) {
 			return null;
