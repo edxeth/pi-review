@@ -16,7 +16,7 @@ import { chooseMode, selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
 import { cancellation, identify, snapshot, resolveTarget } from "../targets/targets.mjs";
 import type { Request, Resolved } from "../targets/targets.mjs";
-import { conversationFile, isUntrustedWorktree, prepareJob, readStatus } from "../jobs/jobs.mjs";
+import { conversationFile, isUntrustedWorktree, prepareJob, readStatus, titleOf } from "../jobs/jobs.mjs";
 import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
@@ -27,6 +27,7 @@ import type { Home } from "./managed.ts";
 import { wakeOnJobs } from "./wake.ts";
 import { fixResult } from "../jobs/fix.mjs";
 import { withProgress } from "./progress.ts";
+import { renderReport, reviewAt, reviewWidget } from "./previews.ts";
 import { finalReport, reportCaveat, reportTitle, summarizeConversation } from "./report.ts";
 
 const REVIEW_STATE_TYPE = "review-session";
@@ -65,19 +66,6 @@ function isReviewState(entry: SessionEntry): entry is CustomEntry<ReviewSessionS
 
 function isReviewSettings(entry: SessionEntry): entry is CustomEntry<ReviewSettingsState> {
 	return entry.type === "custom" && entry.customType === REVIEW_SETTINGS_TYPE;
-}
-
-function showWidget(ctx: ExtensionContext, message: string | undefined) {
-	if (ctx.hasUI) {
-		ctx.ui.setWidget("review", message === undefined ? undefined : [ctx.ui.theme.fg("warning", message)]);
-	}
-}
-
-function setReviewWidget(ctx: ExtensionContext, active: boolean) {
-	if (active) {
-		return showWidget(ctx, "Review session active, return with /end-review");
-	}
-	showWidget(ctx, homeOf(ctx) && "This is the review's conversation. Return to your earlier one with /end-review");
 }
 
 const isIssue = (kind: Request["kind"] | undefined) => kind === "issue";
@@ -163,6 +151,7 @@ function fixLocation({ checkout, target }: Job) {
 
 /** Install one pair of commands, with state scoped to this Pi instance. */
 export default function reviewExtension(pi: ExtensionAPI) {
+	pi.registerMessageRenderer(REPORT_TYPE, renderReport);
 	wakeOnJobs(pi, { readFix: fixResult });
 	let active: ReviewSessionState | undefined;
 	let busy = false;
@@ -175,10 +164,25 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 	});
 
+	function setReviewWidget(ctx: ExtensionContext) {
+		if (!ctx.hasUI) {
+			return;
+		}
+		const job = managed.currentJob();
+		if (active) {
+			const name = job && active.jobId === job.id ? titleOf(job) : "Code review";
+			reviewWidget(ctx, name, "Finish");
+		} else if (homeOf(ctx)) {
+			reviewWidget(ctx, "Review worktree", "Return to conversation");
+		} else {
+			ctx.ui.setWidget("review", undefined);
+		}
+	}
+
 	function record(ctx: ExtensionContext, state: ReviewSessionState) {
 		pi.appendEntry(REVIEW_STATE_TYPE, state);
 		active = state.active ? state : undefined;
-		setReviewWidget(ctx, state.active);
+		setReviewWidget(ctx);
 	}
 
 	const managed = managedReview(pi, (ctx, job) =>
@@ -188,7 +192,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => {
 		const saved = getReviewState(ctx);
 		active = saved?.active ? saved : undefined;
-		setReviewWidget(ctx, !!active);
+		setReviewWidget(ctx);
 	});
 
 	pi.on("session_tree", async (_event, ctx) => {
@@ -198,7 +202,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const previous = active;
 		const saved = getReviewState(ctx);
 		active = saved?.active ? saved : undefined;
-		setReviewWidget(ctx, !!active);
+		setReviewWidget(ctx);
 		if (previous && !active && previous.original) {
 			await restoreSelection(pi, ctx, previous.original);
 		}
@@ -269,7 +273,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				kind: target.kind,
 				jobId: job?.id,
 			});
-			ctx.ui.notify("Starting " + target.kind + " review at " + target.head.slice(0, 12), "info");
+			const subject = job ? reviewAt(job) : "Code review · " + target.head.slice(0, 12);
+			ctx.ui.notify("Starting " + subject, "info");
 			pi.sendUserMessage(prompt);
 		} catch (error) {
 			if (active) {
@@ -532,7 +537,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}
 		});
 		if (!returned) {
-			setReviewWidget(ctx, !!active);
+			setReviewWidget(ctx);
 			ctx.ui.notify("Another extension kept Pi in the review.", "warning");
 		}
 	}
@@ -691,7 +696,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (state && issue) {
 			options.push(work.draft, work.plan);
 		}
-		const choice = await ctx.ui.select(issue ? "Finish issue investigation:" : "Finish review:", options);
+		const title = issue ? "Finish issue investigation:" : "Finish review:";
+		const choice = await ctx.ui.select(job && state?.jobId === job.id ? title + " " + titleOf(job) : title, options);
 		if (!choice) {
 			return ctx.ui.notify(CANCELLED_END, "info");
 		}

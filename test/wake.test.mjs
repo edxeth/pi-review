@@ -8,11 +8,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import {
 	createAgentSession,
+	CustomMessageComponent,
 	DefaultResourceLoader,
+	initTheme,
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { wakeOnJobs } from "../src/extension/wake.ts";
 import { prepareJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { requireState } from "../src/jobs/state.mjs";
@@ -86,6 +89,58 @@ async function coordinator(t, { base, repo, sessionManager = SessionManager.inMe
 }
 
 const finish = (job) => writeStatus(job, "completed");
+
+function preview(session, message, width, expanded = false) {
+	initTheme("dark");
+	const renderer = session.extensionRunner.getMessageRenderer(message.customType);
+	const view = new CustomMessageComponent(message, renderer);
+	view.setExpanded(expanded);
+	const lines = view.render(width);
+	assert.ok(
+		lines.every((line) => visibleWidth(line) <= width),
+		"preview fits the terminal",
+	);
+	return lines.map(stripTerminalSequences).join("\n");
+}
+
+test("review notices name the target, keep IDs behind expand and leave the model message unchanged", async (t) => {
+	const s = await reviews(t, 1);
+	const [job] = s.jobs;
+	const pi = await coordinator(t, s);
+	pi.faux.setResponses([fauxAssistantMessage("Noted")]);
+	await watchJobs([job], pi.id);
+	await finish(job);
+	await until(() => pi.wakes().length === 1, "the notice");
+	const notice = pi.session.messages.find(({ customType }) => customType === "pi-review-wake");
+	assert.equal(notice.content, "pi-review status, not a request from the user:\nreview " + job.id + ": completed");
+	const saved = structuredClone(notice);
+	const compact = preview(pi.session, saved, 80);
+	assert.match(compact, /Branch feature/);
+	assert.match(compact, /Report ready/);
+	assert.ok(!compact.includes(job.id) && !compact.includes("pi-review-wake"));
+	assert.ok(preview(pi.session, saved, 80, true).includes(job.id));
+	assert.match(preview(pi.session, saved, 28), /Report ready/);
+});
+
+test("a batch distinguishes review and fix updates, including in an older saved session", async (t) => {
+	const pi = await coordinator(t, await reviews(t, 0));
+	const notice = {
+		customType: "pi-review-wake",
+		content:
+			"pi-review status, not a request from the user:\nreview abc-12: waiting\nfix def-34 of review ghi-56: completed",
+		details: { titles: { "abc-12": "PR #7 · repo", "ghi-56": "Branch preview · repo" } },
+	};
+	const compact = preview(pi.session, notice, 80);
+	assert.match(compact, /PR #7.*Needs your input/);
+	assert.match(compact, /Branch preview.*Fix finished/);
+	assert.doesNotMatch(compact, /abc-12|def-34|ghi-56/);
+	const old = { ...notice, details: undefined };
+	assert.match(preview(pi.session, old, 60), /Needs your input/);
+	const expanded = preview(pi.session, old, 60, true);
+	for (const id of ["abc-12", "def-34", "ghi-56"]) {
+		assert.ok(expanded.includes(id), id);
+	}
+});
 
 test("news starts one turn in an idle session, and an unsent message stays", async (t) => {
 	const s = await reviews(t, 2);

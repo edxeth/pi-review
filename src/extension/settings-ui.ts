@@ -3,8 +3,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { fuzzyFilter, Input, SelectList, truncateToWidth } from "@earendil-works/pi-tui";
-import type { Component, Focusable, SelectItem } from "@earendil-works/pi-tui";
+import type { SelectItem } from "@earendil-works/pi-tui";
 import {
 	isProfileName,
 	mergeSettings,
@@ -18,7 +17,8 @@ import {
 	updateSettings,
 } from "../settings.mjs";
 import type { Choice, Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
-import { listTheme } from "./list-theme.ts";
+import { pickInTerminal } from "./picker.ts";
+import type { PickerOptions } from "./picker.ts";
 
 /** The part of Pi's extension API that changes the session's model and thinking level. */
 type ModelControls = Pick<ExtensionAPI, "setModel" | "getThinkingLevel" | "setThinkingLevel">;
@@ -383,9 +383,8 @@ export async function configureSettings(
 		const changed = !isDeepStrictEqual(loaded, draft);
 		const session = ctx.model ? currentSelection(ctx, pi) : undefined;
 		const action = await pick(ctx, {
-			title:
-				(projectRoot === undefined ? "Review settings" : "Project review settings") +
-				(changed ? " (unsaved changes)" : ""),
+			title: projectRoot === undefined ? "Review settings" : "Project review settings",
+			status: changed ? "unsaved changes" : undefined,
 			note:
 				(projectRoot === undefined
 					? "Unset values use the current session"
@@ -463,7 +462,7 @@ function mainMenu(ctx: ExtensionContext, draft: Settings, base: Settings, isProj
 		{
 			value: "add-profile",
 			label: "Add profile",
-			description: "A model, thinking level and instructions to choose per review",
+			description: "Model, thinking level and instructions to choose per review",
 		},
 		{
 			value: "reset",
@@ -688,110 +687,15 @@ function withChoice(settings: Settings, scope: Scope, choice: Profile | undefine
 	};
 }
 
-type PickOptions = {
-	readonly title: string;
-	readonly note?: string | undefined;
-	readonly items: Array<SelectItem>;
-	/** The value to start on. */
-	readonly initial?: string | undefined;
-};
-
 /** Returns the chosen value, or undefined when the user cancels. */
-async function pick(ctx: ExtensionContext, options: PickOptions): Promise<string | undefined> {
+async function pick(ctx: ExtensionContext, options: PickerOptions): Promise<string | undefined> {
 	if (ctx.mode === "tui") {
-		return pickInTerminal(ctx, options);
+		return pickInTerminal(ctx, { noMatch: "No matches", ...options });
 	}
 	// Custom components exist only in the terminal; other hosts show their own dialog.
 	const labels = options.items.map((item) => (item.description ? item.label + ": " + item.description : item.label));
-	const title = options.note ? options.title + "\n" + options.note : options.title;
+	const heading = options.status ? options.title + " (" + options.status + ")" : options.title;
+	const title = options.note ? heading + "\n" + options.note : heading;
 	const chosen = await ctx.ui.select(title, labels);
 	return chosen === undefined ? undefined : options.items[labels.indexOf(chosen)]?.value;
-}
-
-const LIST_KEYS = [
-	"tui.select.up",
-	"tui.select.down",
-	"tui.select.pageUp",
-	"tui.select.pageDown",
-	"tui.select.confirm",
-	"tui.select.cancel",
-] as const;
-
-function pickInTerminal(
-	ctx: ExtensionContext,
-	{ title, note, items, initial }: PickOptions,
-): Promise<string | undefined> {
-	return ctx.ui.custom<string | undefined>(
-		(tui, theme, keybindings, done) => {
-			const search = new Input();
-			let list: SelectList;
-			const showItems = (shown: Array<SelectItem>, selected: number) => {
-				list = new SelectList(
-					shown,
-					12,
-					{
-						...listTheme(theme),
-						noMatch: () => theme.fg("warning", "  No matches"),
-					},
-					{ minPrimaryColumnWidth: 24, maxPrimaryColumnWidth: 60 },
-				);
-				list.setSelectedIndex(selected);
-				list.onSelect = (item) => done(item.value);
-				list.onCancel = () => done(undefined);
-			};
-			showItems(
-				items,
-				Math.max(
-					0,
-					items.findIndex((item) => item.value === initial),
-				),
-			);
-
-			const component: Component & Focusable = {
-				capturesViewportInput: true,
-				get focused() {
-					return search.focused;
-				},
-				set focused(value) {
-					search.focused = value;
-				},
-				render(width) {
-					const border = theme.fg("accent", "─".repeat(width));
-					return [
-						border,
-						truncateToWidth(theme.fg("accent", theme.bold(title)), width),
-						...(note ? [truncateToWidth(theme.fg("muted", note), width)] : []),
-						...search.render(width),
-						"",
-						...list.render(width),
-						"",
-						truncateToWidth(theme.fg("dim", "Type to filter • enter to select • esc to go back"), width),
-						border,
-					];
-				},
-				invalidate() {
-					search.invalidate();
-					list.invalidate();
-				},
-				handleInput(data) {
-					if (LIST_KEYS.some((key) => keybindings.matches(data, key))) {
-						list.handleInput(data);
-					} else {
-						const previous = search.getValue();
-						search.handleInput(data);
-						const query = search.getValue();
-						if (query !== previous) {
-							showItems(
-								query ? fuzzyFilter(items, query, (item) => item.label + " " + (item.description ?? "")) : items,
-								0,
-							);
-						}
-					}
-					tui.requestRender();
-				},
-			};
-			return component;
-		},
-		{ blocked: { kind: "question", message: title } },
-	);
 }

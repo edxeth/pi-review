@@ -101,6 +101,8 @@ A notification isn't the report. Read `result JOB_FILE` or `fix JOB_FILE --resul
 
 ### Optional notifications
 
+In Pi, each update names the target and shows what happened. **Report ready** means the reviewer finished, not that the change passed review. **Fix finished** means the fix turn ended, not that the changes are verified. Use Pi's expand shortcut (normally Ctrl+O) to see the review and fix IDs. Older conversations without saved names show numbered reviews instead.
+
 From a coordinating Pi session, `wait JOB_A JOB_B --notify` asks pi-review to notify that session when a job needs attention. If it returns `notifies: false`, use ordinary `wait` instead. Registration doesn't prove startup. `unaccepted` lists jobs still in `prepared` or `launched`. They can stop before Pi accepts them without generating a notification. Check their status before relying on notifications.
 
 When a user takes over, `wait JOB_A --release` stops your notifications for that job without closing the reviewer. Other coordinators keep theirs. A plain shell can't release another session's subscription. If `end` refuses, have each watching coordinator release its own subscription first. Use `wait` or `status` to catch up if your session ends.

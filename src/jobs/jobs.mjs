@@ -395,7 +395,8 @@ export async function prepareJob(cwd, request, options) {
 	}
 }
 
-function titleOf({ origin, target }) {
+/** A short, terminal-safe label for a review, shared by tabs and messages. */
+export function titleOf({ origin, target }) {
 	const names = {
 		pr: () => `PR #${target.number}`,
 		issue: () => `Issue #${target.number}`,

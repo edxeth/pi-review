@@ -231,6 +231,9 @@ export function isUntrustedWorktree(cwd: string): Promise<boolean>;
 /** The ID of the job that a directory's prepared worktree was made for, or undefined outside such a worktree. */
 export function worktreeJob(cwd: string): Promise<string | undefined>;
 
+/** A short, terminal-safe label for a review, shared by tabs and messages. */
+export function titleOf(job: Pick<Job, "origin" | "target">): string;
+
 /** The command that starts Pi for this job. Add `--continue` to reopen its last session. */
 export function launchFor(job: Job): Promise<Launch>;
 
