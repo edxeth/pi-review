@@ -654,7 +654,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		return true;
 	}
 
-	/** Start a requested fix: like "Return and fix findings", but with the model of the review and only this prompt. */
+	/** Start a requested fix: like the choice to fix the findings, but with the model of the review and only this prompt. */
 	async function enterFix(ctx: ExtensionCommandContext, job: Job, selection: Selection, prompt: string) {
 		// Not only on this branch: an earlier fix has left the branch of the review.
 		const review = ctx.sessionManager
@@ -705,34 +705,33 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		// This conversation was opened for the review. Work on the result stays here: this folder holds the reviewed code.
 		const ownConversation = state?.jobId !== undefined;
 		const startsHere = ownConversation && !home;
-		const only = "Return only";
+		const isCurrent = !home && state?.mode === "current";
+		const returnsToChat = !home && !ownConversation && !isCurrent;
+		const result = issue ? "report" : "findings";
+		const only = isCurrent ? "Finish without fixing" : "Back to my chat without the " + result;
 		const summary = startsHere
-			? "Continue here with the report"
-			: issue
-				? "Return with investigation summary"
-				: "Return and summarize";
-		const work =
-			home || ownConversation
-				? {
-						fix: issue ? "Implement the proposal here" : "Fix the findings here",
-						draft: "Draft a reply here",
-						plan: "Plan a fix here",
-					}
-				: {
-						fix: issue ? "Return and implement proposal" : "Return and fix findings",
-						draft: "Return and draft a reply",
-						plan: "Return and plan a fix",
-					};
-		// Without an earlier conversation, returning would only leave an empty one.
-		const options = startsHere ? [] : [only];
-		if (state) {
-			options.push(work.fix);
-		}
+			? "Tell Pi what to " + (issue ? "do next" : "fix")
+			: "Back to my chat with the " + result;
+		// Say where the work happens when the user could also go back to an earlier conversation.
+		const place = home ? " in the review's folder" : "";
+		const work = {
+			fix: returnsToChat
+				? "Back to my chat and fix the findings"
+				: (issue ? "Implement the proposal" : "Fix the findings") + place,
+			draft: "Draft a reply" + place,
+			plan: "Plan a fix" + place,
+		};
 		// A review that did not start has nothing to hand over.
 		const hasConversation = ctx.sessionManager.getBranch().some((entry) => entry.type === "message");
-		if (home ? hasConversation : state?.mode !== "current") {
-			options.push(summary);
-		}
+		const handsOver = home ? hasConversation : !isCurrent;
+		const fixes = state ? [work.fix] : [];
+		const summaries = handsOver ? [summary] : [];
+		// Without an earlier conversation, going back would only leave an empty one.
+		const options = startsHere
+			? [...fixes, ...summaries]
+			: isCurrent
+				? [...fixes, only]
+				: [...summaries, only, ...fixes];
 		if (state && issue) {
 			options.push(work.draft, work.plan);
 		}

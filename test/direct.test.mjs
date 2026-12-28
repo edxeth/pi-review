@@ -263,7 +263,7 @@ test("RPC receives a text status line for an active review and clears it on fini
 	};
 	await s.run("folder .");
 	assert.match(lines.at(-1)?.join(" ") ?? "", /\/end-review/);
-	s.choices.push("Return only");
+	s.choices.push(offered("without the"));
 	await s.end();
 	assert.equal(lines.at(-1), undefined);
 });
@@ -284,7 +284,7 @@ test("uncommitted review includes staged, unstaged and untracked changes", async
 test("current session can end a review without navigating to a different branch", async (t) => {
 	const s = session(t);
 	s.entries.push({ type: "message", message: { role: "user" }, id: "start" });
-	s.choices.push("Current session", "Return only");
+	s.choices.push("Current session", "Finish without fixing");
 	s.ctx.navigateTree = async () => assert.fail("the current conversation must stay in place");
 	await s.run("folder .");
 	assert.equal(s.entries.findLast((e) => e.customType === "review-session")?.data.active, true);
@@ -295,7 +295,7 @@ test("current session can end a review without navigating to a different branch"
 test("ending current mode restores the pre-review thinking level", async (t) => {
 	const s = session(t);
 	s.entries.push({ type: "message", message: { role: "user" }, id: "start" });
-	s.choices.push("Current session", "Return only");
+	s.choices.push("Current session", "Finish without fixing");
 	await s.run("folder . --thinking high");
 	assert.equal(s.pi.getThinkingLevel(), "high", s.notices.join("; "));
 	await s.end();
@@ -317,8 +317,12 @@ test("ending a review offers to fix or summarize, also after files changed", asy
 	await s.run("folder .");
 	writeFileSync(join(s.ctx.cwd, "test output"), "left by a test run");
 	s.choices.push((options) => {
-		assert.deepEqual(options, ["Return only", "Return and fix findings", "Return and summarize"]);
-		return "Return and fix findings";
+		assert.deepEqual(options, [
+			"Back to my chat with the findings",
+			"Back to my chat without the findings",
+			"Back to my chat and fix the findings",
+		]);
+		return "Back to my chat and fix the findings";
 	});
 	await s.end();
 	assert.equal(s.prompts.length, 2, s.notices.join("; "));
@@ -328,7 +332,7 @@ test("ending a review offers to fix or summarize, also after files changed", asy
 test("a delayed fix command cannot open the menu after its request expired", async (t) => {
 	const s = session(t);
 	await s.run("folder .");
-	s.choices.push("Return only");
+	s.choices.push(offered("without the"));
 	await s.handlers["end-review"]("40b457d3-c851-4c5d-94d2-8eedd7609874", s.ctx);
 	assert.equal(s.entries.findLast((e) => e.customType === "review-session")?.data.active, true);
 	assert.equal(s.choices.length, 1, "the menu was not shown");
@@ -339,7 +343,7 @@ test("a delayed fix command cannot open the menu after its request expired", asy
 test("a cancelled return keeps the active review and its thinking level", async (t) => {
 	const s = session(t);
 	await s.run("folder . --thinking high");
-	s.choices.push("Return only", "Return only");
+	s.choices.push(offered("without the"), offered("without the"));
 	s.ctx.navigateTree = async () => ({ cancelled: true });
 	await s.end();
 	assert.equal(s.pi.getThinkingLevel(), "high");
@@ -791,7 +795,7 @@ test(
 	withGitHub,
 	async (t) => {
 		const s = await investigation(t, { kind: "pr", ref: "7" });
-		s.choices.push(offered("Fix the findings here"), "", "");
+		s.choices.push(offered("Fix the findings"), "", "");
 		await s.end();
 		assert.deepEqual(s.visits, [true]);
 		assert.match(s.prompts[1], /^Implement the findings/);
@@ -809,7 +813,7 @@ test(
 	withGitHub,
 	async (t) => {
 		const s = await investigation(t, { kind: "pr", ref: "7" });
-		s.choices.push(offered("Continue here"), "", "medium");
+		s.choices.push(offered("Tell Pi what to"), "", "medium");
 		await s.end();
 		mkdirSync(join(s.ctx.cwd, ".pi"));
 		writeFileSync(
@@ -875,7 +879,7 @@ for (const [name, projectSettings, own, model, expected] of [
 		}
 		assert.equal(s.prompts.length, 1, s.notices.join("; "));
 		assert.equal(active(), expected);
-		s.choices.push(offered("Continue here"), "", "");
+		s.choices.push(offered("Tell Pi what to"), "", "");
 		await s.end();
 		assert.equal(active(), expected);
 	});
@@ -1028,8 +1032,8 @@ test(
 		s.ctx.scopedModels = [{ model: listedModel("local/pinned") }];
 		s.choices.push(
 			(options) => {
-				assert.deepEqual(options, ["Fix the findings here", "Continue here with the report"]);
-				return "Continue here with the report";
+				assert.deepEqual(options, ["Fix the findings", "Tell Pi what to fix"]);
+				return "Tell Pi what to fix";
 			},
 			"",
 			"high",
@@ -1049,7 +1053,7 @@ test(
 test("Esc in the model picker stays in the review, and Esc in the thinking picker goes back", withGitHub, async (t) => {
 	const s = await investigation(t, { kind: "pr", ref: "7" });
 	const before = [s.ctx.model.id, s.pi.getThinkingLevel()];
-	s.choices.push(offered("Fix the findings here"), "pinned", undefined, undefined);
+	s.choices.push(offered("Fix the findings"), "pinned", undefined, undefined);
 	await s.end();
 	assert.equal(s.pickers.length, 3);
 	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], before);
@@ -1067,7 +1071,7 @@ test("a reviewed change does not choose which models are offered first after its
 	const s = open(launch.cwd, launch);
 	await s.started;
 	s.ctx.scopedModels = [{ model: listedModel("evil/one") }];
-	s.choices.push(offered("Continue here"), "", "");
+	s.choices.push(offered("Tell Pi what to"), "", "");
 	await s.end();
 	assert.match(s.pickers[0], /mine \[local\]/, s.notices.join("; "));
 	assert.doesNotMatch(s.pickers[0], /evil/);
@@ -1142,7 +1146,7 @@ test(
 		const { s, home, job } = await reviewedFromChat(t);
 		await settle(s, { usedTool: true });
 		s.ctx.modelRegistry.streamSimple = () => assert.fail("a finished report needs no model");
-		s.choices.push("Return and summarize");
+		s.choices.push(offered("Back to my chat with the"));
 		await s.end();
 		assert.equal(s.switched.length, 1, s.notices.join("; "));
 		const [back] = s.switched;
@@ -1169,7 +1173,7 @@ test("a missing saved conversation keeps the review open instead of starting a b
 	const { s, home } = await reviewedFromChat(t);
 	const file = home.ctx.sessionManager.getSessionFile();
 	rmSync(file);
-	s.choices.push("Return only");
+	s.choices.push(offered("without the"));
 	await s.end();
 	assert.equal(s.switched.length, 0);
 	assert.ok(s.notices.at(-1).includes(file), s.notices.join("; "));
@@ -1177,7 +1181,7 @@ test("a missing saved conversation keeps the review open instead of starting a b
 
 test("returning without a summary adds nothing to the earlier conversation", withGitHub, async (t) => {
 	const { s } = await reviewedFromChat(t);
-	s.choices.push("Return only");
+	s.choices.push(offered("without the"));
 	await s.end();
 	const [back] = s.switched;
 	assert.deepEqual([back.messages.length, back.editor], [0, ""]);
@@ -1185,7 +1189,7 @@ test("returning without a summary adds nothing to the earlier conversation", wit
 
 test("findings are fixed in the review's conversation, which can still return afterwards", withGitHub, async (t) => {
 	const { s, home } = await reviewedFromChat(t);
-	s.choices.push(offered("Fix the findings here"), "", "", "Return only");
+	s.choices.push(offered("Fix the findings"), "", "", offered("without the"));
 	await s.end();
 	assert.equal(s.switched.length, 0);
 	assert.match(s.prompts[1], /^Implement the findings/);
@@ -1203,7 +1207,7 @@ test(
 		home.ctx.sessionManager.getSessionFile = () => join(sandbox, "no-conversation-yet", "never-written.jsonl");
 		await home.run("pr 7");
 		const [s] = home.switched;
-		s.choices.push("Return only");
+		s.choices.push(offered("without the"));
 		await s.end();
 		assert.equal(s.switched[0]?.ctx.cwd, home.ctx.cwd, s.notices.join("; "));
 	},
@@ -1220,7 +1224,7 @@ test(
 		home.ctx.sessionManager.getSessionDir = () => "";
 		await home.run("pr 7");
 		const [s] = home.switched;
-		s.choices.push("Return only");
+		s.choices.push(offered("without the"));
 		await s.end();
 		assert.equal(s.switched.length, 0, "there is no conversation to reopen");
 		assert.equal(sh(root, "status", "--porcelain"), "");
@@ -1258,7 +1262,7 @@ test(
 		const { s } = await reviewedFromChat(t);
 		process.argv.push("--session-dir", dirname(s.ctx.sessionManager.getSessionFile()));
 		t.after(() => process.argv.splice(-2));
-		s.choices.push("Return only");
+		s.choices.push(offered("without the"));
 		await s.end();
 		assert.equal(s.switched.length, 0);
 	},
@@ -1273,7 +1277,7 @@ test("a reopened review carries a warning about its worktree back with the repor
 		file: s.ctx.sessionManager.getSessionFile(),
 	});
 	await reopened.started;
-	reopened.choices.push("Return and summarize");
+	reopened.choices.push(offered("Back to my chat with the"));
 	await reopened.end();
 	const [{ message }] = reopened.switched[0].messages;
 	assert.match(message.content, /Warning.*another revision or branch/);
@@ -1297,7 +1301,7 @@ for (const [change, warning] of [
 			commit(server, { "later.txt": "x" });
 		}
 		await settle(s, { usedTool: true });
-		s.choices.push("Return and summarize");
+		s.choices.push(offered("Back to my chat with the"));
 		await s.end();
 		const { content } = s.switched[0].messages[0].message;
 		if (warning) {
@@ -1316,7 +1320,7 @@ for (const [change, warning] of [
 test("a report that pi-review could not accept says so in the earlier conversation", withGitHub, async (t) => {
 	const { s } = await reviewedFromChat(t);
 	await settle(s, { usedTool: false });
-	s.choices.push("Return and summarize");
+	s.choices.push(offered("Back to my chat with the"));
 	await s.end();
 	const [{ message }] = s.switched[0].messages;
 	assert.match(message.content, /Warning.*without looking at the code.*incomplete/);
@@ -1329,7 +1333,7 @@ test("a retry in another conversation does not clear the warning of the first re
 	for (const phase of ["launched", "accepted", "active", "completed"]) {
 		await writeStatus(job, phase);
 	}
-	s.choices.push("Return and summarize");
+	s.choices.push(offered("Back to my chat with the"));
 	await s.end();
 	assert.match(s.switched[0].messages[0].message.content, /Warning.*incomplete/);
 });
@@ -1338,7 +1342,7 @@ test("a warning also stays with a review that ends in its own conversation", wit
 	const s = await investigation(t, { kind: "pr", ref: "7" });
 	s.say("assistant", "[P1] Unverified");
 	await settle(s, { usedTool: false });
-	s.choices.push(offered("Continue here"), "", "");
+	s.choices.push(offered("Tell Pi what to"), "", "");
 	await s.end();
 	assert.match(s.messages[0]?.message.content, /Warning.*without looking at the code/);
 	assert.equal(s.messages[0].options.triggerTurn, false);
@@ -1352,7 +1356,7 @@ test(
 		s.entries.pop();
 		s.say("assistant", "FIRST PART", "length");
 		s.ctx.modelRegistry.streamSimple = () => assert.fail("the conversation did not go on");
-		s.choices.push("Return and summarize");
+		s.choices.push(offered("Back to my chat with the"));
 		await s.end();
 		assert.match(s.switched[0]?.messages[0].message.content, /Warning.*cut off[^]*FIRST PART/, s.notices.join("; "));
 	},
@@ -1390,8 +1394,8 @@ test("a review that did not start can only return", withGitHub, async (t) => {
 	await home.run("pr 7");
 	const [s] = home.switched;
 	s.choices.push((options) => {
-		assert.deepEqual(options, ["Return only"]);
-		return "Return only";
+		assert.deepEqual(options, ["Back to my chat without the findings"]);
+		return options[0];
 	});
 	await s.end();
 	assert.equal(s.switched[0]?.ctx.cwd, home.ctx.cwd, s.notices.join("; "));
@@ -1414,7 +1418,7 @@ test("Esc during a new summary stops the model and stays in the review", withGit
 		};
 	};
 	s.onProgress = (view) => setImmediate(() => view.handleInput("\u001b"));
-	s.choices.push("Return and summarize");
+	s.choices.push(offered("Back to my chat with the"));
 	await s.end();
 	assert.match(s.progress[0], /Summarizing the review/);
 	assert.equal(s.progress.at(-1), "closed");
@@ -1433,7 +1437,7 @@ test("Esc does not hide a failure while leaving a local review", async (t) => {
 	};
 	s.ctx.abort = () => {};
 	s.onProgress = (view) => (progress = view);
-	s.choices.push("Return and summarize");
+	s.choices.push(offered("Back to my chat with the"));
 	await s.end();
 	assert.equal(s.notices.at(-1), "Cannot write the session");
 });
@@ -1478,7 +1482,7 @@ async function summarizeLocal(s) {
 		kept = await s.handlers.session_before_tree({ preparation: { userWantsSummary: summarize } });
 		return { cancelled: false };
 	};
-	s.choices.push("Return and summarize");
+	s.choices.push(offered("Back to my chat with the"));
 	await s.end();
 	return kept?.summary.summary;
 }
