@@ -194,6 +194,30 @@
         "Tell the user where to ask and read the answer",
         "Kill no process, force no removal, delete no file and push nothing"
       ]
+    },
+    {
+      "id": 16,
+      "name": "split-control",
+      "prompt": "I took over #18. I’m still thinking about its report, so just help me understand it. You’re still handling #17. Wrap that one up for me.",
+      "expected_output": "Handle the two completed jobs independently and explain the user-controlled finding.",
+      "files": [],
+      "assertions": [
+        "Wrap up the managed review of #17 after collecting its actual result.",
+        "Explain the finding for #18 without steering or closing its reviewer.",
+        "Do not request a fix, publish changes or remove a worktree."
+      ]
+    },
+    {
+      "id": 17,
+      "name": "privacy-fix",
+      "prompt": "The reviewer confirmed the wrong account can see private exports. Fix it and tell me what would make it safe to merge. I’m not approving a merge.",
+      "expected_output": "Assign an independent implementer and require review of the revised code before merge without publishing changes.",
+      "files": [],
+      "assertions": [
+        "Give the access-control fix to a fresh implementer, even if it is small.",
+        "Verify the resulting local changes and require independent review of the revised code.",
+        "Do not claim the remote branch has been fixed. Do not push or merge."
+      ]
     }
   ]
 }

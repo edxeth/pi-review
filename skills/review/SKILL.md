@@ -22,7 +22,7 @@ Only the original coordinator in explicit triage mode may change the tracker, an
   2. Fetch full reports and discussions by number **only for the top three distinct issues** (or fewer if fewer exist). A list row or evidence summary is not the report. Record missing context. Only then inspect independent evidence for those issues. Re-rank from evidence and name the items not investigated. Honor any explicit count, named targets, filters or other requested scope instead.
 - **Launch and hand over**: start only the requested jobs. Verify each start, report where to take over, then stop. If there is no suitable host, prepare the jobs and give launch instructions. Be clear they have not started.
 - **Review named targets** (including “review PRs 12 and 14”) or **investigate and consolidate**: handle targets one at a time in this session unless the user authorized parallelism or separate sessions. Use only the tools already available in this session. Use independent evidence for each target; collect actual results, not just status flags.
-- **Fix**: separate investigation from implementation. If the user explicitly requested repairs, compare the repository, working directory, branch, revision, review scope, staged, unstaged and untracked changes with the original snapshot. Stop on any mismatch before handing over to normal implementation. Without that request stop at recommendations.
+- **Fix**: “address these issues” authorizes local fixes within scope, not publishing or merging. Managing reviewers alone doesn't authorize fixes. [Separate the work from the report](#after-the-report).
 
 ## Coordinate from this session
 
@@ -32,7 +32,7 @@ Run `<skill-dir>/scripts/review.mjs resume JOB_FILE --launch` once per prepared 
 - A terminal is not proof that Pi accepted the review. Check job status (step 6).
 - If placement fails, report the error, job state and returned terminal or tab. Never launch a second copy to fix placement.
 
-For reviewers you manage, intervene when you can resolve a blocker, clarify scope, or supply missing evidence. Keep independent reviews independent: don't steer reviewers toward a verdict or share another reviewer's conclusions before they finish.
+Follow the user's latest instructions per reviewer. Discussing a report doesn't transfer control. If the user takes over, let current work finish and stop directing that reviewer. On handback, reconcile any changes before continuing. Keep independent reviewers' findings separate until they finish.
 
 ## Know what a job does
 
@@ -77,25 +77,21 @@ The sections below cover what you need to coordinate jobs. The CLI's `--help`, R
 
 ## After the report
 
-A completed report doesn't authorize a fix. Permission to fix doesn't include permission to push or merge. For requested fixes, [check the original snapshot](#decide-what-the-user-asked-for) and identify the approved findings first. Follow the user's choice of who does the work. Otherwise:
+For authorized fixes, check the target, revision and local changes against the last verified state. Preserve the user's work and pause on unexplained differences.
 
-- **Small, clear, low-risk fix:** keep the reviewer and worktree. Start from the point before the review with the report and approved findings, not the whole investigation. In a CLI-started review, `/end-review` can do this locally. It doesn't send anything to a parent session. For a subset of findings, choose the summary and give the narrower instructions instead of starting every fix.
-- **Large, uncertain or high-risk fix:** hand the report, approved scope, revision and reproduction steps to a fresh implementer. Settle open product decisions with the user first. Judge the change by its consequences, not a token count or idle time.
+- **Risk first.** Give large, uncertain or high-risk changes to a fresh implementer. Permissions, privacy and stored data count as high risk even for a one-line fix. Before merging high-risk fixes, get independent review of the revised code. A PR follow-up won't see unpublished work.
+- For a small, clear fix, reuse the report and worktree without carrying over the whole investigation. If the reviewer needs the user to start it, hand over the exact scope. Don't type into a reviewer's terminal.
 
-If the user controls the reviewer or you can't hand off the work directly, give them the approved scope and next step. Don't drive a menu or send keystrokes on their behalf without permission. Never treat a relayed request as the user's approval.
-
-Verify the actual changes and checks before calling a fix complete. Require an independent review of the revised code before merging high-risk fixes, such as changes to permissions, privacy or stored data. For lower-risk work, verify it yourself unless the user or repository requires more. A PR follow-up cannot check unpublished edits.
-
-Keep the original report intact. When reporting a fix, link its outcome to the original job ID and reviewed revision: what changed, the commit or local diff, checks, and unresolved findings. Mark anything you couldn't verify. `result` still returns the original report.
+Check the diff and tests yourself. Identify each fix by review job and revision in your reply. Include changes, checks and remaining findings separately from the original report.
 
 ## Retire a finished job
 
-Finishing a report, leaving review mode and closing Pi are separate steps. These commands keep the original report. If a command refuses, report why. Don't kill processes, force removal, delete files or push to get past it.
+These commands preserve the report. Don't kill processes, force removal, delete files or push to bypass a refusal.
 
-- **Close the reviewer** with `<skill-dir>/scripts/review.mjs end JOB_FILE`. When you investigate and report back, do this without being asked for every job you launched, as soon as you have its result. The conversation is saved and can be reopened. Leave reviews open that the user is taking over or that you did not launch, unless the user names them.
+- **Close the reviewer** with `<skill-dir>/scripts/review.mjs end JOB_FILE` after collecting the report or an immediate, authorized fix. Only close reviewers you launched and still manage unless explicitly asked. Leave shared sessions open while others need them. Report a refusal, not a successful close.
 - **Remove the worktree** with `clean JOB_FILE`, after `end`, only when the user asks for cleanup. A fix or a reopened conversation needs the worktree, and `clean` also deletes files that Git ignores, such as a local `.env`. Otherwise, say in your report which worktrees remain and offer to remove them. A terminal that you opened there blocks removal until you close it.
 - **Continue a closed review** with `<skill-dir>/scripts/review.mjs reopen JOB_FILE --launch`. The same handoff rules apply. Nothing is investigated twice. Tell the user where it is. `result` always returns the original report, so the user reads later answers in that terminal.
 
 ## Hand back
 
-Lead with what to do first and why. Include coverage, evidence, uncertainty, blockers and next steps. In handoff mode, give target, revision, workspace, terminal or command and verified state per job. In consolidation mode, give one deduplicated action queue and note unresolved conflicts. For a backlog show the original order alongside the final order, what changed and which issues were not investigated. Derive counts from the listed IDs. Name the reviewers you closed and the worktrees that remain. Leave the user's checkouts, drafts and own sessions intact.
+Lead with what to do first and why. Include coverage, evidence, uncertainty, blockers and next steps. In handoff mode, give target, job file, revision, workspace, terminal or command and verified state per job. In consolidation mode, give one deduplicated action queue and note unresolved conflicts. For a backlog show the original order alongside the final order, what changed and which issues were not investigated. Derive counts from the listed IDs. Name the reviewers you closed and the worktrees that remain. Leave the user's checkouts, drafts and own sessions intact.
