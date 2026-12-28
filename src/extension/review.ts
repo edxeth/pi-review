@@ -14,9 +14,9 @@ import { parseReview } from "./arguments.ts";
 import type { ReviewMode } from "./arguments.ts";
 import { chooseMode, selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
-import { cancellation, identify, snapshot, resolveTarget } from "../targets/targets.mjs";
+import { cancellation, identify, MERGED_NOTICE, snapshot, resolveTarget } from "../targets/targets.mjs";
 import type { Request, Resolved } from "../targets/targets.mjs";
-import { conversationFile, isUntrustedWorktree, prepareJob, readStatus, titleOf } from "../jobs/jobs.mjs";
+import { conversationFile, isUntrustedWorktree, launchFor, prepareJob, readStatus, titleOf } from "../jobs/jobs.mjs";
 import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
@@ -123,6 +123,14 @@ function describeJob(job: Job) {
 		return "follow-up review from " + from;
 	}
 	return job.target.kind + " review";
+}
+
+/** How to come back to a review that was started from another conversation, or undefined for any other review. */
+async function reopeningHint(ctx: ExtensionContext, job: Job | undefined) {
+	const file = ctx.sessionManager.getSessionFile();
+	if (job && file && homeOf(ctx)) {
+		return "/resume does not list this review. To reopen it later, run:\n" + reopenCommand(await launchFor(job), file);
+	}
 }
 
 /** How to open a job that this terminal does not open itself, and why it does not. */
@@ -240,7 +248,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (target.head !== destination.head) {
 			throw new Error("The working revision differs from the requested review. Prepare a clean review job.");
 		}
-		for (const notice of target.notices) {
+		for (const notice of target.notices.filter((text) => text !== MERGED_NOTICE)) {
 			ctx.ui.notify(notice, "warning");
 		}
 		const original = currentSelection(ctx, pi);
@@ -274,7 +282,13 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				jobId: job?.id,
 			});
 			const subject = job ? reviewAt(job) : "Code review · " + target.head.slice(0, 12);
-			ctx.ui.notify("Starting " + subject, "info");
+			// One notice, because Pi replaces an info notice with the next one.
+			const facts = [
+				"Starting " + subject,
+				target.notices.find((text) => text === MERGED_NOTICE),
+				await reopeningHint(ctx, job),
+			];
+			ctx.ui.notify(facts.filter(Boolean).join("\n"), "info");
 			pi.sendUserMessage(prompt);
 		} catch (error) {
 			if (active) {
@@ -525,7 +539,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				ctx.ui.notify(CANCELLED_END, "info");
 				return;
 			}
-			const caveat = reportCaveat(managed.outcome(ctx), final?.complete);
+			const caveat = reportCaveat(managed.outcome(ctx), final?.complete, kind);
 			const title = job && "## " + reportTitle(job);
 			report = [title, REPORT_IS_EVIDENCE, caveat, report].filter(Boolean).join("\n\n") + (job ? fixLocation(job) : "");
 		}
@@ -583,7 +597,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		summarize: boolean,
 	) {
 		// Read before the return, which leaves the entries of the review behind.
-		const caveat = reportCaveat(jobId ? managed.outcome(ctx) : undefined, reviewReport(ctx)?.complete);
+		const caveat = reportCaveat(jobId ? managed.outcome(ctx) : undefined, reviewReport(ctx)?.complete, kind);
 		const nav = await returnInTree(ctx, originId, kind, summarize);
 		if (!nav || nav.cancelled) {
 			return false;

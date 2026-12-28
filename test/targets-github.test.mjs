@@ -5,7 +5,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { createWorktree } from "../src/jobs/checkout.mjs";
 import { parseReference, parseRemoteUrl } from "../src/targets/github.mjs";
-import { cancellation, checkFreshness, listTargets, resolveTarget, snapshot } from "../src/targets/targets.mjs";
+import {
+	cancellation,
+	checkFreshness,
+	checkTarget,
+	listTargets,
+	resolveTarget,
+	snapshot,
+} from "../src/targets/targets.mjs";
 import { holdableGit, settled, until } from "./support/held-git.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh, write } from "./support/target-repos.mjs";
 
@@ -174,7 +181,7 @@ test("a pull request is pinned to private refs and nothing else in the clone cha
 		[target.head, target.base, target.mergeBase, target.repo, target.number, target.title, target.remote],
 		[head, live, base, "github.com/acme/pinned", 7, "Add topic", true],
 	);
-	assert.match(target.notices.join(), /live branch is used/);
+	assert.deepEqual(target.notices, []);
 	const expected = [`refs/pi-review/${job.jobId}/base ${live}`, `refs/pi-review/${job.jobId}/head ${head}`];
 	assert.deepEqual(pins(root), expected);
 	assert.deepEqual(await localState(root), before);
@@ -352,6 +359,12 @@ test(
 		pr.head.sha = head;
 		commit(server, { "main.txt": "m" });
 		assert.equal(await checkFreshness(root, target), "stale");
+		assert.equal(await checkTarget(root, target), "base-moved");
+		sh(server, "branch", "-f", "topic", "main");
+		pr.head.sha = sh(server, "rev-parse", "main");
+		assert.equal(await checkTarget(root, target), "stale", "a changed head outweighs a moved base");
+		sh(server, "branch", "-f", "topic", head);
+		pr.head.sha = head;
 		sh(server, "reset", "-q", "--hard", target.base);
 		assert.equal(await checkFreshness(root, target), "current");
 
@@ -406,10 +419,11 @@ test("an issue is read with its discussion as attributed data and pinned to the 
 
 	assert.equal(await checkFreshness(root, target), "current");
 	timeline.push({ ...timeline[0], body: "Fixed in main" });
-	assert.equal(await checkFreshness(root, target), "stale", "a new comment");
+	assert.equal(await checkTarget(root, target), "stale", "a new comment");
 	timeline.pop();
 	sh(server, "branch", "-f", "trunk", "main");
 	assert.equal(await checkFreshness(root, target), "stale", "a moved default branch");
+	assert.equal(await checkTarget(root, target), "base-moved");
 });
 
 test("an issue can use an explicit local baseline, and incomplete comments are disclosed", options, async () => {

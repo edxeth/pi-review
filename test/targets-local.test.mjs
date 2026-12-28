@@ -16,6 +16,7 @@ import { run } from "../src/targets/process.mjs";
 import {
 	assertSafeCheckout,
 	checkFreshness,
+	checkTarget,
 	git,
 	identify,
 	inspect,
@@ -76,6 +77,10 @@ test("a branch is compared from its merge base with the named base, and base dri
 		remoteOnly,
 	);
 	await assert.rejects(resolveTarget(root, { kind: "branch", base: "origin/main" }, job), code("NO_CHANGES"));
+	sh(root, "reset", "-q", "--hard", "origin/main");
+	commit(root, { "unpushed.txt": "x" });
+	const ahead = await resolveTarget(root, { kind: "branch", ref: "topic", base: "main" }, job);
+	assert.deepEqual(ahead.notices, [], "unpushed commits are normal");
 });
 
 test("a branch target taken from HEAD goes stale when that branch moves, also when checked from another worktree", async () => {
@@ -91,6 +96,7 @@ test("a branch target taken from HEAD goes stale when that branch moves, also wh
 	sh(root, "reset", "-q", "--hard", head);
 	sh(root, "branch", "-f", "main", head);
 	assert.equal(await checkFreshness(isolated, target), "stale", "the base moved");
+	assert.equal(await checkTarget(isolated, target), "base-moved");
 	assert.equal(await checkFreshness(newRepo("other"), target), "unknown");
 });
 
@@ -335,7 +341,7 @@ test("folder paths start at the working directory and must stay in the checkout"
 		job,
 	);
 	assert.deepEqual(target.paths, ["src/lib", "docs", ".", "secret"]);
-	assert.match(target.notices.join(), /ignores secret/);
+	assert.deepEqual(target.notices, []);
 	for (const [input, expected] of [
 		["../..", "PATH_OUTSIDE_REPOSITORY"],
 		["../escape", "PATH_OUTSIDE_REPOSITORY"],

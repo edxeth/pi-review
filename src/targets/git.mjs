@@ -339,7 +339,7 @@ export async function resolveRevision(cwd, name) {
 	return { oid, ...(symbolic.exitCode === 0 && existing.has(ref) ? { ref } : null) };
 }
 
-/** Describe how a local branch differs from its upstream as last fetched, or return undefined. */
+/** Describe a local branch that lacks commits of its upstream as last fetched, or return undefined. */
 export async function upstreamDrift(cwd, ref) {
 	if (!ref?.startsWith("refs/heads/")) {
 		return undefined;
@@ -354,7 +354,9 @@ export async function upstreamDrift(cwd, ref) {
 			.split("\n")
 			.map((line) => line.split("\0"))
 			.find(([name]) => name === ref) ?? [];
-	return track ? `${ref} is ${track} compared with ${upstream}, as last fetched. The local branch is used.` : undefined;
+	return track?.includes("behind")
+		? `${ref} is ${track} compared with ${upstream}, as last fetched. The local branch is used.`
+		: undefined;
 }
 
 /**
@@ -465,21 +467,6 @@ export async function resolvePaths(cwd, root, commonDir, paths) {
 		resolved.add(path.relative(root, named).split(path.sep).join("/") || ".");
 	}
 	return [...resolved];
-}
-
-/** Return those of the given root-relative paths that Git ignores. */
-export async function ignoredPaths(root, paths) {
-	const candidates = paths.filter((item) => item !== ".");
-	if (candidates.length === 0) {
-		return [];
-	}
-	const result = await tryGit(root, ["check-ignore", "-z", "--stdin"], {
-		input: candidates.map((item) => `${item}\0`).join(""),
-	});
-	if (result.exitCode > 1) {
-		throw gitFailure(["check-ignore"], result);
-	}
-	return splitNul(result.stdout);
 }
 
 /** Paths are latin1 strings, one character per byte, so that names in any encoding survive. */

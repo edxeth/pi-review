@@ -1024,7 +1024,8 @@ for (const [outcome, change, error] of [
 /** A finished review of a pull request that was started from a saved conversation, up to /end-review. */
 async function reviewedFromChat(t, command = "pr 7") {
 	session(t);
-	const home = open(published().root);
+	const origin = published();
+	const home = open(origin.root);
 	const file = newPath("conversation");
 	const header = { type: "session", version: 3, id: "earlier", timestamp: "2026-01-02T03:04:05Z", cwd: home.ctx.cwd };
 	writeFileSync(file, JSON.stringify(header) + "\n");
@@ -1034,7 +1035,7 @@ async function reviewedFromChat(t, command = "pr 7") {
 	const job = await switchedJob(home);
 	const [s] = home.switched;
 	s.say("assistant", "[P1] The one finding");
-	return { s, home, job };
+	return { s, home, job, origin };
 }
 
 /** Let Pi report the end of the review to the extension, as after a real reply. */
@@ -1179,10 +1180,10 @@ test(
 	},
 );
 
-test("a reopened review carries the changed worktree warning back with the report", withGitHub, async (t) => {
+test("a reopened review carries a warning about its worktree back with the report", withGitHub, async (t) => {
 	const { s, job } = await reviewedFromChat(t);
 	await settle(s, { usedTool: true });
-	writeFileSync(join(job.checkout.root, "local-edit"), "a change since the review");
+	sh(job.checkout.root, "switch", "-qc", "elsewhere");
 	const reopened = open(job.checkout.root, undefined, {
 		resumed: s.entries,
 		file: s.ctx.sessionManager.getSessionFile(),
@@ -1191,9 +1192,42 @@ test("a reopened review carries the changed worktree warning back with the repor
 	reopened.choices.push("Return and summarize");
 	await reopened.end();
 	const [{ message }] = reopened.switched[0].messages;
-	assert.match(message.content, /Warning.*changed after/);
+	assert.match(message.content, /Warning.*another revision or branch/);
 	assert.ok(message.content.includes("[P1] The one finding"));
 });
+
+for (const [change, warning] of [
+	["the pull request", /The pull request changed after this review started/],
+	["only the base branch", undefined],
+]) {
+	test("a report warns about a change during the review, not about a moved base: " + change, withGitHub, async (t) => {
+		const { s, origin } = await reviewedFromChat(t);
+		const server = sh(origin.root, "config", "--get-regexp", "insteadof").split(".insteadof")[0].slice("url.".length);
+		if (warning) {
+			sh(server, "checkout", "-q", "topic");
+			const head = commit(server, { "later.txt": "x" });
+			sh(server, "update-ref", "refs/pull/7/head", head);
+			const [, pull] = [...github.routes].findLast(([route]) => route.endsWith("/pulls/7"));
+			pull.head.sha = head;
+		} else {
+			commit(server, { "later.txt": "x" });
+		}
+		await settle(s, { usedTool: true });
+		s.choices.push("Return and summarize");
+		await s.end();
+		const { content } = s.switched[0].messages[0].message;
+		if (warning) {
+			assert.match(content, warning);
+			assert.ok(
+				s.notices.some((text) => warning.test(text)),
+				s.notices.join("; "),
+			);
+		} else {
+			assert.ok(!content.includes("Warning"), content);
+			assert.ok(!s.notices.some((text) => /changed after/.test(text)), s.notices.join("; "));
+		}
+	});
+}
 
 test("a report that pi-review could not accept says so in the earlier conversation", withGitHub, async (t) => {
 	const { s } = await reviewedFromChat(t);

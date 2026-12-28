@@ -282,7 +282,8 @@ test("a review does not start outside its worktree", async () => {
 	assert.deepEqual([s.calls(), s.closed(), (await readStatus(job)).phase], [0, true, "failed"]);
 });
 for (const [name, change, notice] of [
-	["edits", (root) => write(root, { code: "preserve me" }), /changed after/],
+	// Fixing the findings changes files, so this needs no warning.
+	["edits", (root) => write(root, { code: "preserve me" }), undefined],
 	[
 		"a commit on another branch",
 		(root) => (sh(root, "switch", "-qc", "fix"), commit(root, { code: "fixed" })),
@@ -304,6 +305,11 @@ for (const [name, change, notice] of [
 		await saved.start();
 		assert.deepEqual([saved.closed(), saved.calls()], [false, 0]);
 		assert.deepEqual(await saved.events.input(), { action: "continue" });
+		if (!notice) {
+			assert.equal(saved.outcome().warning, undefined);
+			assert.ok(!notices.some((text) => /changed after|Recheck/.test(text)), notices.join("; "));
+			return;
+		}
 		assert.match(saved.outcome()?.warning ?? "", notice);
 		assert.ok(
 			notices.some((text) => notice.test(text)),
