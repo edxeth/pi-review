@@ -54,13 +54,7 @@ export function currentSelection(
  * selection-not-applied, or restore-failed when the previous model could not be restored either.
  */
 export async function applySelection(pi: ModelControls, ctx: ExtensionContext, selection: Selection): Promise<void> {
-	const model = selection.model === undefined ? sessionModel(ctx) : findModel(ctx, selection.model);
-	if (!model) {
-		throw new SettingsError("no-model", "No model is selected for this review. Choose one with /model.");
-	}
-	requireCredentials(ctx, model);
-	const thinking = thinkingFor(model, selection);
-
+	const { model, thinking } = usableSelection(ctx, selection);
 	const original = ctx.model && currentSelection(ctx, pi);
 	try {
 		await switchTo(pi, ctx, model, thinking);
@@ -75,6 +69,25 @@ export async function applySelection(pi: ModelControls, ctx: ExtensionContext, s
 		throw error;
 	}
 	reportSelection(ctx, selection, currentSelection(ctx, pi));
+}
+
+/** The model and thinking level of a selection, once everything is checked that can be before a switch. */
+function usableSelection(ctx: ExtensionContext, selection: Selection) {
+	const model = selection.model === undefined ? sessionModel(ctx) : findModel(ctx, selection.model);
+	if (!model) {
+		throw new SettingsError("no-model", "No model is selected for this review. Choose one with /model.");
+	}
+	requireCredentials(ctx, model);
+	return { model, thinking: thinkingFor(model, selection) };
+}
+
+/**
+ * Check that the session can switch to a selection, without changing it.
+ *
+ * @throws SettingsError like {@link applySelection}.
+ */
+export function assertSelection(ctx: ExtensionContext, selection: Selection): void {
+	usableSelection(ctx, selection);
 }
 
 /**
@@ -204,7 +217,12 @@ function missingCredentials(model: Model<Api>): SettingsError {
 	);
 }
 
-function parseThinking(value: string): ThinkingLevel {
+/**
+ * Read a stored thinking level.
+ *
+ * @throws SettingsError invalid-selection when Pi has no such level.
+ */
+export function parseThinking(value: string): ThinkingLevel {
 	const level = THINKING_LEVELS.find((candidate) => candidate === value);
 	if (!level) {
 		throw new SettingsError("invalid-selection", "Unknown thinking level " + JSON.stringify(value) + ".");

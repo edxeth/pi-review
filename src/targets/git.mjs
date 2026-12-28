@@ -567,6 +567,29 @@ async function fingerprint(cwd) {
 	return { digest: hash.digest("hex"), clean };
 }
 
+/** Implements the exported `changesSince`; see targets.d.mts. */
+export async function changesSince(cwd, revision) {
+	const { root, commonDir } = await checkoutState(cwd);
+	const lists = [
+		["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", revision, "--"],
+		["ls-files", "-z", "--others", "--exclude-standard"],
+	];
+	const files = new Set();
+	for (const args of lists) {
+		for (const file of splitNul(await gitRaw(root, args), "latin1")) {
+			files.add(file);
+		}
+	}
+	const changes = new Map();
+	for (const file of files) {
+		const target = bytePath(root, file.replace(/\/$/, ""));
+		if (!file.endsWith("/") || !(await isCheckoutOf(target, commonDir))) {
+			changes.set(Buffer.from(file, "latin1").toString("utf8"), await contentDigest(target));
+		}
+	}
+	return changes;
+}
+
 async function isCheckoutOf(directory, commonDir) {
 	const root = await nestedRoot(directory);
 	return root !== null && (await commonDirectory(root)) === commonDir;

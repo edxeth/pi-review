@@ -1,6 +1,6 @@
-import { constants } from "node:fs";
-import { open, readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { readArtifact } from "./result.mjs";
 import { JobError, loadJob, pathsOf, readStatus, registries, requireState, statOf } from "./state.mjs";
 import { hasCommit, identify, mergeBase, resolveRevision } from "../targets/git.mjs";
 import { formatRepository, parseReference, resolveRepository } from "../targets/github.mjs";
@@ -57,53 +57,11 @@ async function completedReviews(pr) {
 	return found.sort((a, b) => (a.job.createdAt < b.job.createdAt ? 1 : -1));
 }
 
-/** Content of a private regular file, or undefined when there is no such file. Never follows a symlink. */
-async function readPrivate(path) {
-	let handle;
-	try {
-		// Without O_NONBLOCK, opening a pipe would wait for a writer.
-		handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-	} catch (error) {
-		if (error.code === "ENOENT" || error.code === "ELOOP") {
-			return undefined;
-		}
-		throw error;
-	}
-	try {
-		const stats = await handle.stat();
-		if (!stats.isFile() || stats.uid !== process.getuid() || (stats.mode & 0o022) !== 0) {
-			return undefined;
-		}
-		return await handle.readFile("utf8");
-	} finally {
-		await handle.close();
-	}
-}
-
 /** The final answer of a completed review, once its file is shown to belong to this job, attempt and revision. */
 async function readReport(job, attempt) {
-	const refuse = () => unavailable(`The report of the earlier review ${job.id} is missing or does not match it.`);
-	const text = await readPrivate(join(dirname(job.file), `result-${attempt}.json`));
-	if (text === undefined) {
-		throw refuse();
-	}
-	let result;
-	try {
-		result = JSON.parse(text);
-	} catch (error) {
-		if (!(error instanceof SyntaxError)) {
-			throw error;
-		}
-		throw refuse();
-	}
-	const matches =
-		result?.schema === 1 &&
-		result.id === job.id &&
-		result.attempt === attempt &&
-		result.head === job.target.head &&
-		result.base === job.target.base;
-	if (!matches || typeof result.answer !== "string" || !result.answer.trim()) {
-		throw refuse();
+	const result = await readArtifact(job, attempt);
+	if (result === undefined) {
+		throw unavailable(`The report of the earlier review ${job.id} is missing or does not match it.`);
 	}
 	return result.answer;
 }
