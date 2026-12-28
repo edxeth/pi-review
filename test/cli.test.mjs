@@ -171,6 +171,41 @@ test("invalid invocations return a structured error without opening a session", 
 	assert.equal(res.error.code, "USAGE");
 });
 
+test("a prepared review cannot accept a fix or supply a report", (t) => {
+	const { run } = cli(t);
+	const { jobFile, id } = run("commit", "HEAD", "--prepare").items[0];
+	const report = run("result", jobFile);
+	assert.equal(report.status, 2);
+	assert.match(report.error.message, /prepared/);
+	const request = run("fix", jobFile, "--scope", "Fix finding A only");
+	assert.equal(request.error.code, "invalid-transition");
+	const outcome = run("fix", jobFile, "--result");
+	assert.deepEqual([outcome.status, outcome.id, outcome.fix], [0, id, null]);
+	assert.equal(run("status", jobFile).status.phase, "prepared");
+});
+
+test("a fix needs a single explicit scope or an outcome query, never a new review or a model override", (t) => {
+	const { run } = cli(t);
+	for (const args of [
+		["fix", "job.json"],
+		["fix", "job.json", "--scope", "   "],
+		["fix", "job.json", "--scope", "A", "--scope", "B"],
+		["fix", "job.json", "--scope", "A", "--result"],
+		["fix", "job.json", "--scope", "A", "--model", "other/model"],
+		["fix", "job.json", "--scope", "A", "--dry-run"],
+		["fix", "job.json", "other.json", "--scope", "A"],
+		["fix", "job.json", "--id", "1"],
+		["fix", "job.json", "--result", "--accept-changes"],
+		["fix", "job.json", "--result", "--accept-messages"],
+		["fix", "job.json", "--result", "--id", ""],
+		["resume", "job.json", "--scope", "A"],
+		["commit", "HEAD", "--result", "--dry-run"],
+	]) {
+		const { status, error } = run(...args);
+		assert.deepEqual([status, error?.code], [2, "USAGE"], args.join(" "));
+	}
+});
+
 test("scope options that would be ignored or contradict each other are refused", (t) => {
 	const { run } = cli(t);
 	for (const args of [
