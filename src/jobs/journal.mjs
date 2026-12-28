@@ -38,12 +38,13 @@ export async function createExclusive(directory, name, value) {
 }
 
 /**
- * Read the newest entry of an append-only journal.
+ * Read the newest entry of an append-only journal that `matches` accepts.
  *
  * @param {string} directory - Journal directory; it may not exist yet.
- * @returns {Promise<{seq: number, record: any} | undefined>} Undefined for an empty or missing journal.
+ * @param {(record: any) => boolean} matches
+ * @returns {Promise<{seq: number, record: any} | undefined>} Undefined when there is none, or no journal.
  */
-export async function readLast(directory) {
+export async function findLast(directory, matches) {
 	let names;
 	try {
 		names = await readdir(directory);
@@ -53,24 +54,37 @@ export async function readLast(directory) {
 		}
 		throw error;
 	}
-	const newest = names
+	const newestFirst = names
 		.filter((name) => ENTRY.test(name))
 		.sort()
-		.at(-1);
-	if (newest === undefined) {
-		return undefined;
-	}
-	let text;
-	try {
-		text = await readFile(join(directory, newest), "utf8");
-	} catch (error) {
-		// Entries are never replaced: a listed entry vanishes only when its whole job is discarded.
-		if (error.code === "ENOENT") {
-			return undefined;
+		.reverse();
+	for (const name of newestFirst) {
+		let text;
+		try {
+			text = await readFile(join(directory, name), "utf8");
+		} catch (error) {
+			// Entries are never replaced: a listed entry vanishes only when its whole job is discarded.
+			if (error.code === "ENOENT") {
+				return undefined;
+			}
+			throw error;
 		}
-		throw error;
+		const record = JSON.parse(text);
+		if (matches(record)) {
+			return { seq: Number.parseInt(name, 10), record };
+		}
 	}
-	return { seq: Number.parseInt(newest, 10), record: JSON.parse(text) };
+	return undefined;
+}
+
+/**
+ * Read the newest entry of an append-only journal.
+ *
+ * @param {string} directory - Journal directory; it may not exist yet.
+ * @returns {Promise<{seq: number, record: any} | undefined>} Undefined for an empty or missing journal.
+ */
+export async function readLast(directory) {
+	return findLast(directory, () => true);
 }
 
 /**

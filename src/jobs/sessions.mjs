@@ -119,7 +119,7 @@ export async function openSessions(jobId) {
 }
 
 /** Whether the session has let go of the job: its Pi has ended, or has moved on to another conversation. */
-async function isGone(session) {
+export async function isGone(session) {
 	return (
 		(await readIfPresent(join(session.directory, session.id + ".json"))) === undefined ||
 		(await processState(session.process)) === "dead"
@@ -127,7 +127,7 @@ async function isGone(session) {
 }
 
 /** Repeat `check` until it returns something, or return undefined when the time is over. */
-async function poll(timeoutMs, check) {
+export async function poll(timeoutMs, check) {
 	for (const end = Date.now() + timeoutMs; ;) {
 		const result = await check();
 		if (result !== undefined || Date.now() > end) {

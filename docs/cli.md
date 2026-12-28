@@ -71,6 +71,22 @@ Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted t
 
 `result` returns the visible answer for a completed job, not the transcript. Match the job ID, attempt, and revision before combining results. The freshness value describes the check at completion.
 
+### Request a scoped fix
+
+```sh
+pi-review fix JOB_FILE --scope "Fix only the README link. Leave the other findings alone."
+pi-review fix JOB_FILE --result
+pi-review fix JOB_FILE --result --id ID
+```
+
+Use a completed review with its reviewer still open. If you closed it, `reopen` the saved conversation first. A request returns a separate fix ID. Acceptance is not completion. Read the outcome by ID, or omit the ID for the latest request. `result JOB_FILE` still returns the original report.
+
+While `phase` is `requested` or `active`, the fix is in progress. `waiting` means Pi has a dialog open. Final phases are `completed`, `refused`, `cancelled`, `failed` and `interrupted`. Only `completed` has an answer. The outcome lists new `commits` and changed `files` when available. It includes changes by anyone during the fix and excludes ignored files.
+
+The reviewer starts from the report and your scope in the same worktree, not the full investigation. A scope is an instruction, not a sandbox. Review the actual local changes, tests and remaining findings before publishing. A failed or interrupted turn may have left edits. If delivery is uncertain, check the latest request before trying again.
+
+If the reviewer reports intervening edits, inspect them before using `--accept-changes`. If you continued the conversation, account for those decisions in the scope before using `--accept-messages`. Neither option overrides a busy session, a draft or a different checkout.
+
 ### Who controls the reviewer?
 
 You can run a reviewer yourself and use the original chat just to discuss findings. You can also ask the coordinator to manage some reviews and leave others to you. You don't need a terminal manager. To hand a review back later, give the coordinator the job file and say what you want it to do next.
@@ -83,7 +99,7 @@ Completing a report leaves Pi open and the worktree on disk. A coordinator norma
 
 For a small fix, the reviewer can start with the report in the same worktree. Give larger or riskier work to a fresh implementer. Check the actual changes either way. High-risk fixes need an independent review before merge.
 
-The CLI doesn't request fixes or track them in `result`. Report the fix separately with the job ID, reviewed revision, changes, checks and anything still open.
+Report the fix separately with the job ID, reviewed revision, changes, checks and anything still open.
 
 These commands never change the review's status or result:
 

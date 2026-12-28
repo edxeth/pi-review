@@ -1,8 +1,9 @@
 #!/usr/bin/env -S bun --no-env-file --config=/dev/null --tsconfig-override=/dev/null
 // Run this file directly. Bun must not read configuration from the target before the CLI starts.
 import { parseArgs } from "node:util";
-import { resolve, dirname, join } from "node:path";
-import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { readResult } from "../../../src/jobs/result.mjs";
+import { requestFix, fixResult } from "../../../src/jobs/fix.mjs";
 import { randomUUID } from "node:crypto";
 import { identify, listTargets, resolveTarget } from "../../../src/targets/targets.mjs";
 import { readSettings, resolveSettings } from "../../../src/settings.mjs";
@@ -28,6 +29,8 @@ pi-review [options] list pr|issue|branch|commit
 pi-review [options] history pr NUMBER_OR_URL
 pi-review [options] status JOB_FILE | result JOB_FILE | resume JOB_FILE | settings
 pi-review [options] reopen JOB_FILE | end JOB_FILE | clean JOB_FILE
+pi-review [options] fix JOB_FILE --scope TEXT [--accept-changes] [--accept-messages] | fix JOB_FILE --result [--id ID]
+  fix                Request a local fix in the open reviewer or read its separate outcome
   reopen             Open the saved conversation of a review again, without a new review
   end                Close the Pi that shows a completed review. Refuses while someone uses it
   clean              Remove the worktree of a completed review. Refuses if work could be lost
@@ -41,6 +44,8 @@ Options:
   --all [--drafts]   All PRs (excluding drafts unless requested) or open issues
   --dry-run          Read metadata without preparing a checkout
   --prepare          Return launch descriptions without starting Pi
+  --accept-changes   fix: use the current state after inspecting intervening changes
+  --accept-messages  fix: scope accounts for later conversation messages
   --launch           resume/reopen: choose a background tab, interactive terminal or handoff
   --json             Full JSON including launch arguments (use --prepare or --dry-run for new targets)
   --compact          Short JSON for agents (default when piped without --json)
@@ -63,6 +68,38 @@ function checkLaunch(kind, values) {
 	}
 	if (values.json && !values.prepare && !values["dry-run"] && (opensJob || !otherCommands.has(kind))) {
 		invalid("Use --prepare with --json to keep Pi interactive.");
+	}
+}
+
+/** Keep command-specific options from being silently ignored on another operation. */
+function usesCommandOptions(kind, values, command, flags) {
+	if (kind !== command) {
+		const unexpected = flags.find((key) => Object.hasOwn(values, key));
+		if (unexpected) {
+			invalid("--" + unexpected + " applies to " + command + " only.");
+		}
+		return false;
+	}
+	const allowed = new Set([...flags, "json", "compact"]);
+	const unsupported = Object.keys(values).find((key) => !allowed.has(key));
+	if (unsupported) {
+		invalid("Unsupported option for " + command + ": --" + unsupported);
+	}
+	return true;
+}
+
+function checkFix(kind, values) {
+	const request = ["scope", "accept-changes", "accept-messages"];
+	if (!usesCommandOptions(kind, values, "fix", [...request, "result", "id"])) {
+		return;
+	}
+	const { scope = [], result, id } = values;
+	if (result) {
+		if (request.some((key) => Object.hasOwn(values, key)) || id?.trim() === "") {
+			invalid("Use fix JOB_FILE --result [--id ID] without request options.");
+		}
+	} else if (scope.length !== 1 || !scope[0].trim() || id !== undefined) {
+		invalid("Use fix JOB_FILE --scope TEXT or fix JOB_FILE --result [--id ID].");
 	}
 }
 
@@ -102,6 +139,11 @@ function options() {
 	} = parseArgs({
 		allowPositionals: true,
 		options: Object.fromEntries([
+			["scope", { type: "string", multiple: true }],
+			["id", { type: "string" }],
+			["result", { type: "boolean" }],
+			["accept-changes", { type: "boolean" }],
+			["accept-messages", { type: "boolean" }],
 			...strings.map((k) => [k, { type: "string" }]),
 			...switches.map((k) => [k, { type: "boolean" }]),
 		]),
@@ -109,6 +151,7 @@ function options() {
 	if (values.help) {
 		return { help: true };
 	}
+	checkFix(kind, values);
 	if (values.compact || (!values.json && !process.stdout.isTTY)) {
 		values.compact = true;
 		values.json = true;
@@ -276,22 +319,15 @@ async function configuration(cwd, project) {
 	return readSettings((await identify(cwd)).root);
 }
 
-async function readResult(job) {
-	const status = await readStatus(job);
-	if (status.phase !== "completed") {
-		invalid("Review is " + status.phase + ". No verified result.");
+async function reviewResult(job) {
+	try {
+		return { result: await readResult(job) };
+	} catch (error) {
+		if (error.code === "invalid-transition") {
+			invalid("Review is " + error.phase + ". No verified result.");
+		}
+		throw error;
 	}
-	const result = JSON.parse(await readFile(join(dirname(job.file), "result-" + status.attempt + ".json"), "utf8"));
-	if (
-		result.schema !== 1 ||
-		result.id !== job.id ||
-		result.head !== job.target.head ||
-		result.attempt !== status.attempt ||
-		result.base !== job.target.base
-	) {
-		throw new Error("Result does not match the requested review.");
-	}
-	return result;
 }
 
 /** Only a coordinated launch selects a host. Plain CLI commands stay in this terminal. */
@@ -341,7 +377,16 @@ async function resume(job, values) {
 /** Commands that take one job file, and what each one prints. */
 const jobCommands = {
 	status: async (job) => ({ id: job.id, head: job.target.head, status: await readStatus(job) }),
-	result: async (job) => ({ result: await readResult(job) }),
+	result: reviewResult,
+	fix: async (job, values) => {
+		const fix = values.result
+			? await fixResult(job, values.id)
+			: await requestFix(job, values.scope[0], {
+					acceptChanges: values["accept-changes"],
+					acceptMessages: values["accept-messages"],
+				});
+		return { id: job.id, fix };
+	},
 	resume,
 	reopen: async (job, values) => openJob(job, await reopenFor(job), values, true),
 	end: async (job) => ({ id: job.id, wasOpen: await endConversation(job) }),
@@ -507,7 +552,7 @@ async function main() {
 }
 
 main().catch((error) => {
-	const diagnostic = { code: error.code ?? "REVIEW_FAILED", message: error.message };
+	const diagnostic = { code: error.code ?? "REVIEW_FAILED", message: error.message, fixId: error.fixId };
 	if (!process.stdout.isTTY || process.argv.includes("--compact") || process.argv.includes("--json")) {
 		console.log(JSON.stringify({ schema: 1, error: diagnostic }));
 	} else {

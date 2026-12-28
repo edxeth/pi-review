@@ -11,6 +11,7 @@ import { home } from "../home.mjs";
 //   jobs/<id>/status/      journal of phases
 //   jobs/<id>/sessions/    Pi sessions of this job
 //   jobs/<id>/open/        which processes have the job open, see sessions.mjs
+//   fixes/<digest>/        journal of the requested fixes in one checkout, see fix.mjs
 //   keys/<digest>/         journal that binds a request or a resolved target to its newest job
 //   checkouts/<digest>.json  worktrees made for reviews, kept for good. Their project review settings are not used.
 //
@@ -40,9 +41,9 @@ export class JobError extends Error {
 	/**
 	 * @param {string} code
 	 * @param {string} message
-	 * @param {{jobId?: string, phase?: string, cause?: unknown}} [context]
+	 * @param {{jobId?: string, phase?: string, fixId?: string, cause?: unknown}} [context]
 	 */
-	constructor(code, message, { jobId, phase, cause } = {}) {
+	constructor(code, message, { jobId, phase, fixId, cause } = {}) {
 		super(message, cause === undefined ? undefined : { cause });
 		this.name = "JobError";
 		this.code = code;
@@ -51,6 +52,9 @@ export class JobError extends Error {
 		}
 		if (phase !== undefined) {
 			this.phase = phase;
+		}
+		if (fixId !== undefined) {
+			this.fixId = fixId;
 		}
 	}
 }

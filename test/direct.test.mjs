@@ -275,6 +275,17 @@ test("ending a review offers to fix or summarize, also after files changed", asy
 	assert.match(s.prompts[1], /^Implement the findings/);
 });
 
+test("a delayed fix command cannot open the menu after its request expired", async (t) => {
+	const s = session(t);
+	await s.run("folder .");
+	s.choices.push("Return only");
+	await s.handlers["end-review"]("40b457d3-c851-4c5d-94d2-8eedd7609874", s.ctx);
+	assert.equal(s.entries.findLast((e) => e.customType === "review-session")?.data.active, true);
+	assert.equal(s.choices.length, 1, "the menu was not shown");
+	await s.end();
+	assert.equal(s.entries.findLast((e) => e.customType === "review-session")?.data.active, false);
+});
+
 test("a cancelled return keeps the active review and its thinking level", async (t) => {
 	const s = session(t);
 	await s.run("folder . --thinking high");

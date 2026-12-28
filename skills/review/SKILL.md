@@ -22,7 +22,7 @@ Only the original coordinator in explicit triage mode may change the tracker, an
   2. Fetch full reports and discussions by number **only for the top three distinct issues** (or fewer if fewer exist). A list row or evidence summary is not the report. Record missing context. Only then inspect independent evidence for those issues. Re-rank from evidence and name the items not investigated. Honor any explicit count, named targets, filters or other requested scope instead.
 - **Launch and hand over**: start only the requested jobs. Verify each start, report where to take over, then stop. If there is no suitable host, prepare the jobs and give launch instructions. Be clear they have not started.
 - **Review named targets** (including “review PRs 12 and 14”) or **investigate and consolidate**: handle targets one at a time in this session unless the user authorized parallelism or separate sessions. Use only the tools already available in this session. Use independent evidence for each target; collect actual results, not just status flags.
-- **Fix**: “address these issues” authorizes local fixes within scope, not publishing or merging. Managing reviewers alone doesn't authorize fixes. [Separate the work from the report](#after-the-report).
+- **Fix with reviewers**: “address these issues” authorizes local fixes within scope, not publishing or merging. Managing reviewers alone doesn't authorize fixes. [Separate the work from the report](#after-the-report).
 
 ## Coordinate from this session
 
@@ -36,10 +36,10 @@ Follow the user's latest instructions per reviewer. Discussing a report doesn't 
 
 ## Know what a job does
 
-The sections below cover what you need to coordinate jobs. The CLI's `--help`, README and source add nothing to them, so go straight to the work.
+The sections below cover what you need to coordinate jobs. Use the bundled `scripts/review.mjs` directly for all CLI examples.
 
 - A job is one interactive Pi session that reviews one target. Issue, PR, branch and commit jobs get their own worktree at a pinned revision. `uncommitted` and `folder` jobs use the current checkout.
-- The reviewer has Pi's normal tools. Its prompt tells it to report, and not to commit, push or write to the tracker until the user asks for changes in that session. It may edit files, for example to reproduce a bug. For `uncommitted` and `folder` jobs, these are the user's own files. The CLI can neither request changes nor collect them.
+- The reviewer has Pi's normal tools. Its prompt tells it to report, and not to commit, push or write to the tracker until the user asks for changes in that session. It may edit files, for example to reproduce a bug. For `uncommitted` and `folder` jobs, these are the user's own files.
 - `--prepare --json` returns `items`, one per target: `{target, decision: "new" | "existing", id, phase, jobFile, checkout, head, base?, mergeBase?, mode?, from?, previousId?, notices, profile?, selection, launch: {executable, argv, cwd, title, jobFile}}`. A failed item has `phase: "failed"` and `error`.
 - For a branch or full PR review, compare `mergeBase` to `head`. `base` is the base branch tip, which may have advanced. For `mode: "since"` or `"follow-up"`, compare `from` to `head` instead. A follow-up also rechecks findings from the job named by `previousId`.
 - `status` reports `status.phase`: `prepared`, `accepted`, `active`, then `completed`. `failed`, `cancelled` and `interrupted` are unfinished ends. `waiting` means Pi has a question open that needs a person: tell the user instead of polling on.
@@ -80,7 +80,7 @@ The sections below cover what you need to coordinate jobs. The CLI's `--help`, R
 For authorized fixes, check the target, revision and local changes against the last verified state. Preserve the user's work and pause on unexplained differences.
 
 - **Risk first.** Give large, uncertain or high-risk changes to a fresh implementer. Permissions, privacy and stored data count as high risk even for a one-line fix. Before merging high-risk fixes, get independent review of the revised code. A PR follow-up won't see unpublished work.
-- For a small, clear fix, reuse the report and worktree without carrying over the whole investigation. If the reviewer needs the user to start it, hand over the exact scope. Don't type into a reviewer's terminal.
+- For a small, clear fix in a reviewer you manage, run `fix JOB_FILE --scope TEXT` with the approved findings, exclusions and decisions since the report. It starts from the report in the review worktree. Read `fix JOB_FILE --result --id ID` until the fix ends. If a request is uncertain, check the latest `--result` before retrying. Don't type into a reviewer's terminal.
 
 Check the diff and tests yourself. Identify each fix by review job and revision in your reply. Include changes, checks and remaining findings separately from the original report.
 
