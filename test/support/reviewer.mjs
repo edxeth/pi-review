@@ -29,6 +29,7 @@ const ctx = {
 	cwd,
 	hasUI: true,
 	model: { provider: "fixture", id: "test" },
+	isProjectTrusted: () => false,
 	isIdle: () => !busy,
 	hasPendingMessages: () => false,
 	shutdown: async () => {

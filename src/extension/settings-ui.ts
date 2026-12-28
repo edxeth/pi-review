@@ -104,6 +104,33 @@ export async function restoreSelection(
 	}
 }
 
+/** Whether the project's Pi settings choose a model, and the default model in the user's own settings. */
+function modelSettings(cwd: string) {
+	const settings = SettingsManager.create(cwd);
+	const project = settings.getProjectSettings();
+	const { defaultProvider, defaultModel } = settings.getGlobalSettings();
+	return {
+		// Pi starts with the first enabled model when its default is not among them.
+		projectChooses: Boolean(project.defaultProvider || project.defaultModel || project.enabledModels),
+		ownDefault: defaultProvider && defaultModel ? defaultProvider + "/" + defaultModel : undefined,
+	};
+}
+
+/**
+ * Whether this session may use a model that the Pi settings of a reviewed change chose. For a review worktree where
+ * nothing could call {@link replaceProjectModel}.
+ *
+ * @param trusted - Models that the user or the review chose, as provider/model.
+ */
+export function mayUseProjectModel(ctx: ExtensionContext, trusted: ReadonlyArray<string | undefined>): boolean {
+	const model = sessionModel(ctx);
+	if (!model || !ctx.isProjectTrusted()) {
+		return false;
+	}
+	const { projectChooses, ownDefault } = modelSettings(ctx.cwd);
+	return projectChooses && ![...trusted, ownDefault].includes(modelRef(model));
+}
+
 /**
  * Replace the model that the Pi settings of a reviewed change chose for this session. A reviewed change must not
  * choose the provider that receives its code, neither for the review nor for the conversation after it.
@@ -111,21 +138,19 @@ export async function restoreSelection(
  * Uses the model of the review, or else the default in the user's own Pi settings. Does nothing when the project's
  * settings choose no model. Call it only in a trusted review worktree, before the review starts.
  *
+ * @param reviewModel - The model of the review as provider/model, or undefined when it names none.
  * @throws SettingsError no-model when the user's settings name no default, or as {@link applySelection}.
  */
 export async function replaceProjectModel(
 	pi: ModelControls,
 	ctx: ExtensionContext,
-	selection: Selection,
+	reviewModel: string | undefined,
 ): Promise<void> {
-	const settings = SettingsManager.create(ctx.cwd);
-	const project = settings.getProjectSettings();
-	// Pi starts with the first enabled model when its default is not among them.
-	if (!project.defaultProvider && !project.defaultModel && !project.enabledModels) {
+	const { projectChooses, ownDefault } = modelSettings(ctx.cwd);
+	if (!projectChooses) {
 		return;
 	}
-	const { defaultProvider, defaultModel } = settings.getGlobalSettings();
-	const ref = selection.model ?? (defaultProvider && defaultModel ? defaultProvider + "/" + defaultModel : undefined);
+	const ref = reviewModel ?? ownDefault;
 	if (ref === undefined) {
 		throw new SettingsError(
 			"no-model",

@@ -21,14 +21,7 @@ import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
 import type { Selection } from "../settings.mjs";
-import {
-	applySelection,
-	chooseProfile,
-	configureSettings,
-	currentSelection,
-	replaceProjectModel,
-	restoreSelection,
-} from "./settings-ui.ts";
+import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "./settings-ui.ts";
 import { homeOf, managedReview, launchCommand, reopenCommand, returnHome, switchToJob } from "./managed.ts";
 import type { Home } from "./managed.ts";
 import { withProgress } from "./progress.ts";
@@ -185,12 +178,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		setReviewWidget(ctx, state.active);
 	}
 
-	const managed = managedReview(pi, async (ctx, job) => {
-		if (ctx.isProjectTrusted() && (await isUntrustedWorktree(ctx.cwd))) {
-			await replaceProjectModel(pi, ctx, job.selection);
-		}
-		await start(ctx, job.target, job.selection, job.instructions ?? job.extra, job);
-	});
+	const managed = managedReview(pi, (ctx, job) =>
+		start(ctx, job.target, job.selection, job.instructions ?? job.extra, job),
+	);
 
 	pi.on("session_start", (_event, ctx) => {
 		const saved = getReviewState(ctx);
