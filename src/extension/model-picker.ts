@@ -3,6 +3,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import {
 	ModelSelectorComponent,
+	parseArgs,
 	resolveModelScopeWithDiagnostics,
 	SettingsManager,
 	ThinkingSelectorComponent,
@@ -12,7 +13,8 @@ import { isUntrustedWorktree } from "../jobs/jobs.mjs";
 import type { ThinkingLevel } from "../settings.mjs";
 import { pick } from "./picker.ts";
 
-function refOf(model: Model<Api>): string {
+/** The provider/model form in which settings and reviews name a model. */
+export function modelRef(model: Model<Api>): string {
 	return model.provider + "/" + model.id;
 }
 
@@ -37,18 +39,33 @@ function runtimeOf(ctx: ExtensionContext): ModelRuntime {
 
 /**
  * The scoped models of this session. In the worktree of a review they can come from the settings of the reviewed change,
- * which must not suggest who receives its code. The user's own settings decide there.
+ * which must not suggest who receives its code. There, only --models and the user's own settings count, whatever the
+ * project's settings say now: Pi read them when the session started.
  */
 async function scopedModels(ctx: ExtensionContext): Promise<ReadonlyArray<ScopedModel>> {
 	if (!ctx.isProjectTrusted() || !(await isUntrustedWorktree(ctx.cwd))) {
 		return ctx.scopedModels;
 	}
-	const settings = SettingsManager.create(ctx.cwd);
-	if (!settings.getProjectSettings().enabledModels) {
+	// Pi then ignores enabledModels in all settings.
+	if (parseArgs(process.argv.slice(2)).models) {
 		return ctx.scopedModels;
 	}
-	const own = settings.getGlobalSettings().enabledModels ?? [];
-	return own.length > 0 ? (await resolveModelScopeWithDiagnostics(own, runtimeOf(ctx))).scopedModels : [];
+	const settings = SettingsManager.create(ctx.cwd, undefined, { projectTrusted: false });
+	const patterns = settings.getGlobalSettings().enabledModels ?? [];
+	const { scopedModels: scoped, diagnostics } = await resolveModelScopeWithDiagnostics(patterns, runtimeOf(ctx));
+	const problems = [
+		...settings.drainErrors().map(({ scope, path, error }) => (path ?? scope + " settings") + ": " + error.message),
+		...diagnostics.map(({ message }) => message),
+	];
+	if (problems.length > 0) {
+		ctx.ui.notify(
+			"Cannot use all scoped models of your Pi settings:\n" +
+				problems.join("\n") +
+				(scoped.length === 0 ? "\nThe list shows all models instead." : ""),
+			"warning",
+		);
+	}
+	return scoped;
 }
 
 /** Let the user choose a model, first among the scoped ones. Returns undefined when the user cancels. */
@@ -56,7 +73,14 @@ export async function pickModel(
 	ctx: ExtensionContext,
 	current: Model<Api> | undefined,
 ): Promise<Model<Api> | undefined> {
-	const scoped = await scopedModels(ctx);
+	return pickScopedModel(ctx, current, await scopedModels(ctx));
+}
+
+async function pickScopedModel(
+	ctx: ExtensionContext,
+	current: Model<Api> | undefined,
+	scoped: ReadonlyArray<ScopedModel>,
+): Promise<Model<Api> | undefined> {
 	if (ctx.mode === "tui") {
 		return ctx.ui.custom<Model<Api> | undefined>(
 			(tui, _theme, _keys, done) =>
@@ -65,7 +89,7 @@ export async function pickModel(
 		);
 	}
 	const models = new Map(
-		[...scoped.map(({ model }) => model), ...ctx.modelRegistry.getAvailable()].map((model) => [refOf(model), model]),
+		[...scoped.map(({ model }) => model), ...ctx.modelRegistry.getAvailable()].map((model) => [modelRef(model), model]),
 	);
 	const ref = await pick(ctx, {
 		title: "Model",
@@ -98,9 +122,10 @@ export async function pickModelAndThinking(
 	ctx: ExtensionContext,
 	thinking: ThinkingLevel,
 ): Promise<{ model: string; thinking: ThinkingLevel } | undefined> {
+	const scoped = await scopedModels(ctx);
 	let current: Model<Api> | undefined = ctx.model;
 	for (;;) {
-		const model = await pickModel(ctx, current);
+		const model = await pickScopedModel(ctx, current, scoped);
 		if (!model) {
 			return undefined;
 		}
@@ -108,7 +133,7 @@ export async function pickModelAndThinking(
 		const [only] = levels;
 		const level = levels.length === 1 ? only : await pickThinking(ctx, clampThinkingLevel(model, thinking), levels);
 		if (level) {
-			return { model: refOf(model), thinking: level };
+			return { model: modelRef(model), thinking: level };
 		}
 		current = model;
 	}

@@ -17,7 +17,7 @@ import {
 	updateSettings,
 } from "../settings.mjs";
 import type { Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
-import { pickModel, pickThinking } from "./model-picker.ts";
+import { modelRef, pickModel, pickThinking } from "./model-picker.ts";
 import { pick } from "./picker.ts";
 
 /** The part of Pi's extension API that changes the session's model and thinking level. */
@@ -173,10 +173,6 @@ export async function replaceProjectModel(
 	const model = findModel(ctx, ref);
 	requireCredentials(ctx, model);
 	await switchTo(pi, ctx, model, undefined);
-}
-
-function modelRef(model: Model<Api>): string {
-	return model.provider + "/" + model.id;
 }
 
 function messageOf(error: unknown): string {

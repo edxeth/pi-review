@@ -30,7 +30,7 @@ Use `/end-review` to choose what happens next. The choices depend on how you sta
 
 When you take the findings along without starting a fix, Pi puts `Act on the review findings` in an empty editor. Change it as you like. Pi sends nothing until you press Enter.
 
-When Pi asks for a model and thinking level, it shows its own pickers, starting on the ones that the review used. If you have scoped models, the list starts with those. Press Tab to see all models. The choice applies to this conversation only.
+When Pi asks for a model and thinking level, it shows its own pickers, starting on the ones that the review used. If you have scoped models, the list starts with those. In a review's worktree that you trust, only `--models` and `enabledModels` in your own Pi settings count, because the reviewed change could name others. Press Tab to see all models. If Pi refuses the model, you stay in the review and can choose another. The choice applies to this conversation only.
 
 The findings are the reviewer's report as written. If you continued the conversation after the report, or if there is no report yet, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete, cut off or out of date, Pi adds a warning to the findings.
 

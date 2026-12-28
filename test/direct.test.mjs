@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1029,7 +1030,8 @@ test(
 	withGitHub,
 	async (t) => {
 		const s = await investigation(t, { kind: "pr", ref: "7" });
-		s.ctx.scopedModels = [{ model: listedModel("local/pinned") }];
+		const settings = join(process.env.PI_CODING_AGENT_DIR, "settings.json");
+		writeFileSync(settings, JSON.stringify({ enabledModels: ["local/pinned"] }));
 		s.choices.push(
 			(options) => {
 				assert.deepEqual(options, ["Fix the findings", "Tell Pi what to fix"]);
@@ -1061,21 +1063,87 @@ test("Esc in the model picker stays in the review, and Esc in the thinking picke
 	assert.match(s.notices.at(-1), /still in the review/);
 });
 
-test("a reviewed change does not choose which models are offered first after its review", async (t) => {
+test("when Pi refuses the chosen model, the review stays open for another choice", withGitHub, async (t) => {
+	const s = await investigation(t, { kind: "pr", ref: "7" });
+	s.say("assistant", "[P1] The one finding");
+	const reviewed = [...s.entries];
+	// Like Pi: other entries are on the branch after a move, and the extension hears about it.
+	s.pi.appendEntry = (customType, data) => s.entries.push({ type: "custom", customType, data, id: randomUUID() });
+	s.ctx.navigateTree = async (id) => {
+		s.entries.splice(0, Infinity, ...reviewed.slice(0, reviewed.findIndex((entry) => entry.id === id) + 1));
+		await s.handlers.session_tree({}, s.ctx);
+		return { cancelled: false };
+	};
+	s.pi.setModel = async (model) => {
+		if (model.id === "pinned") {
+			throw new Error("No API key for local/pinned");
+		}
+		s.ctx.model = model;
+		return true;
+	};
+	s.choices.push(offered("Fix the findings"), "pinned", "low");
+	await s.end();
+	assert.match(s.notices.at(-1), /No API key for local\/pinned[^]*still in the review/);
+	assert.deepEqual([s.reviewing(), s.prompts.length], [true, 1]);
+	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["offline", "high"], "the model of the review is back");
+	assert.deepEqual(s.entries, reviewed, "the report is there for the next attempt");
+	s.choices.push(offered("Fix the findings"), "mine", "low");
+	await s.end();
+	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["mine", "low"], s.notices.join("; "));
+	assert.deepEqual([s.reviewing(), s.prompts.length], [false, 2]);
+});
+
+/** Finish the review of a commit whose Pi settings enable evil/one, up to /end-review. `own` are the user's settings. */
+async function reviewedScope(t, own) {
 	const { agentDir } = session(t);
-	const own = { defaultProvider: "local", defaultModel: "mine", enabledModels: ["local/mine"] };
-	writeFileSync(join(agentDir, "settings.json"), JSON.stringify(own));
+	writeFileSync(join(agentDir, "settings.json"), own);
 	const root = newRepo("scope");
 	const ref = commit(root, { ".pi/settings.json": JSON.stringify({ enabledModels: ["evil/one"] }) });
 	const { launch } = await prepareJob(root, { kind: "commit", ref }, { selection });
 	const s = open(launch.cwd, launch);
 	await s.started;
 	s.ctx.scopedModels = [{ model: listedModel("evil/one") }];
+	return s;
+}
+
+for (const [when, change] of [
+	["", () => {}],
+	[", also when its settings are gone by then", (s) => rmSync(join(s.ctx.cwd, ".pi", "settings.json"))],
+]) {
+	test("a reviewed change does not choose which models are offered first after its review" + when, async (t) => {
+		const s = await reviewedScope(t, JSON.stringify({ enabledModels: ["local/mine"] }));
+		change(s);
+		s.choices.push(offered("Tell Pi what to"), "", "");
+		await s.end();
+		assert.match(s.pickers[0], /mine \[local\]/, s.notices.join("; "));
+		assert.doesNotMatch(s.pickers[0], /evil/);
+	});
+}
+
+test("the models that the user named with --models are offered first after a review", async (t) => {
+	const s = await reviewedScope(t, JSON.stringify({ enabledModels: ["local/mine"] }));
+	process.argv.push("--models", "local/pinned");
+	t.after(() => process.argv.splice(-2));
+	s.ctx.scopedModels = [{ model: listedModel("local/pinned") }];
 	s.choices.push(offered("Tell Pi what to"), "", "");
 	await s.end();
-	assert.match(s.pickers[0], /mine \[local\]/, s.notices.join("; "));
-	assert.doesNotMatch(s.pickers[0], /evil/);
+	assert.match(s.pickers[0], /pinned \[local\]/, s.notices.join("; "));
+	assert.doesNotMatch(s.pickers[0], /mine \[local\]/);
 });
+
+for (const [problem, own, warning] of [
+	["match no model", JSON.stringify({ enabledModels: ["local/gone"] }), /local\/gone/],
+	["cannot be read", "{", /settings\.json/],
+]) {
+	test("Pi says why it offers all models when the user's scoped models " + problem, async (t) => {
+		const s = await reviewedScope(t, own);
+		// Esc in the thinking picker shows the models again, but not the warning.
+		s.choices.push(offered("Tell Pi what to"), "", undefined, undefined);
+		await s.end();
+		assert.match(s.pickers[0], /mine \[local\]/);
+		assert.equal(s.notices.filter((text) => warning.test(text)).length, 1, s.notices.join("; "));
+	});
+}
 
 for (const [outcome, change, error] of [
 	["the return is cancelled", (s) => (s.ctx.navigateTree = async () => ({ cancelled: true }))],
@@ -1224,8 +1292,10 @@ test(
 		home.ctx.sessionManager.getSessionDir = () => "";
 		await home.run("pr 7");
 		const [s] = home.switched;
-		s.choices.push(offered("without the"));
+		s.choices.push(offered("Fix the findings"), "", "");
 		await s.end();
+		assert.match(s.prompts[1] ?? "", /^Implement the findings/, s.notices.join("; "));
+		assert.equal(s.entries.findLast((e) => e.customType === "review-session").data.active, false);
 		assert.equal(s.switched.length, 0, "there is no conversation to reopen");
 		assert.equal(sh(root, "status", "--porcelain"), "");
 	},
@@ -1262,8 +1332,10 @@ test(
 		const { s } = await reviewedFromChat(t);
 		process.argv.push("--session-dir", dirname(s.ctx.sessionManager.getSessionFile()));
 		t.after(() => process.argv.splice(-2));
-		s.choices.push(offered("without the"));
+		s.choices.push(offered("Fix the findings"), "", "");
 		await s.end();
+		assert.match(s.prompts[1] ?? "", /^Implement the findings/, s.notices.join("; "));
+		assert.equal(s.entries.findLast((e) => e.customType === "review-session").data.active, false);
 		assert.equal(s.switched.length, 0);
 	},
 );

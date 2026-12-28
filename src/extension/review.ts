@@ -597,60 +597,88 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		return nav;
 	}
 
-	/** Go back in this conversation, and show there why the findings need care. Returns false when the user cancels. */
-	async function returnWithWarning(
+	/** Go back to where the review started. Returns false, and says so, when the user cancels. */
+	async function returnToOrigin(
 		ctx: ExtensionCommandContext,
-		originId: string,
-		{ kind, jobId }: ReviewSessionState,
+		{ originId, kind }: ReviewSessionState,
 		summarize: boolean,
+		keepModel: boolean,
 	) {
-		// Read before the return, which leaves the entries of the review behind.
-		const caveat = reportCaveat(jobId ? managed.outcome(ctx) : undefined, reviewReport(ctx)?.complete, kind);
-		const nav = await returnInTree(ctx, originId, kind, summarize);
-		if (!nav || nav.cancelled) {
-			return false;
+		if (!originId) {
+			throw new Error("No saved review origin. Stay in this session.");
 		}
-		// Not both: Pi would draw the notice above and below the message.
-		if (summarize && caveat) {
-			pi.sendMessage({ customType: REPORT_TYPE, content: caveat, display: true }, { triggerTurn: false });
-		} else if (summarize) {
-			ctx.ui.notify(FINISHED_WITH_REPORT, "info");
+		// Otherwise session_tree restores the earlier model.
+		navigating = keepModel;
+		const nav = await returnInTree(ctx, originId, kind, summarize).finally(() => {
+			navigating = false;
+		});
+		if (!nav || nav.cancelled) {
+			ctx.ui.notify(CANCELLED_END, "info");
+			return false;
 		}
 		return true;
 	}
 
+	/** Why the report of the active review needs care. The return leaves the entries that say so behind. */
+	function caveatHere(ctx: ExtensionContext, { jobId, kind }: ReviewSessionState) {
+		return reportCaveat(jobId ? managed.outcome(ctx) : undefined, reviewReport(ctx)?.complete, kind);
+	}
+
+	/** Say that the report came along, or why it needs care. */
+	function announceReport(ctx: ExtensionCommandContext, caveat: string | undefined) {
+		// Not both: Pi would draw the notice above and below the message.
+		if (caveat) {
+			pi.sendMessage({ customType: REPORT_TYPE, content: caveat, display: true }, { triggerTurn: false });
+		} else {
+			ctx.ui.notify(FINISHED_WITH_REPORT, "info");
+		}
+	}
+
+	/** Switch to the model that the user chose for what follows the review, or go back to `place` in the review. */
+	async function switchOrReopen(
+		ctx: ExtensionCommandContext,
+		{ next, place }: { readonly next: Selection; readonly place: string },
+	) {
+		try {
+			await applySelection(pi, ctx, next);
+		} catch (error) {
+			// Pi can refuse a model that it listed, for example when its credentials have expired.
+			const { cancelled } = await ctx.navigateTree(place, { summarize: false });
+			const advice = cancelled
+				? "Another extension kept Pi from reopening the review. Choose a model with /model."
+				: "You are still in the review. Use /end-review to choose another model.";
+			throw new Error(errorText(error) + "\n" + advice, { cause: error });
+		}
+	}
+
 	/**
-	 * Return to where the review started, with the earlier model settings or with `selection`. Returns false when the user
-	 * cancels.
+	 * End the review where it started, with the earlier model settings or with those of `next`. The review stays open when
+	 * Pi refuses `next`. Returns false when the user cancels.
 	 */
 	async function leave(
 		ctx: ExtensionCommandContext,
 		state: ReviewSessionState,
 		summarize: boolean,
-		selection?: Selection,
+		next: Selection | undefined,
 	) {
-		if (selection) {
-			await applySelection(pi, ctx, selection);
-		}
-		if (state.mode !== "current") {
-			if (!state.originId) {
-				throw new Error("No saved review origin. Stay in this session.");
-			}
-			// Otherwise session_tree restores the earlier model.
-			navigating = selection !== undefined;
-			const returned = await returnWithWarning(ctx, state.originId, state, summarize).finally(() => {
-				navigating = false;
-			});
-			if (!returned) {
-				ctx.ui.notify(CANCELLED_END, "info");
-				return false;
-			}
+		const handover = next && { next, place: originHere(ctx) };
+		const caveat = caveatHere(ctx, state);
+		const returns = state.mode !== "current";
+		if (returns && !(await returnToOrigin(ctx, state, summarize, false))) {
+			return false;
 		}
 		// Tree navigation normally restored the model in session_tree. Current mode has no navigation.
-		if (!selection && active && state.original) {
+		if (active && state.original) {
 			await restoreSelection(pi, ctx, state.original);
 		}
+		if (handover) {
+			// After the return, so that Pi saves the choice with the conversation that goes on.
+			await switchOrReopen(ctx, handover);
+		}
 		record(ctx, { active: false });
+		if (returns && summarize) {
+			announceReport(ctx, caveat);
+		}
 		return true;
 	}
 
@@ -667,9 +695,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 		const previous = currentSelection(ctx, pi);
 		try {
-			if (!(await leave(ctx, review, false, selection))) {
+			await applySelection(pi, ctx, selection);
+			if (!(await returnToOrigin(ctx, review, false, true))) {
 				throw new Error("Another extension kept Pi in the review.");
 			}
+			record(ctx, { active: false });
 			const { model, thinking } = currentSelection(ctx, pi);
 			if (model !== selection.model || thinking !== selection.thinking) {
 				throw new Error("The session uses " + model + " with thinking " + thinking + ", not the model of the review.");
@@ -752,12 +782,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (ownConversation && !next) {
 			return ctx.ui.notify(CANCELLED_END, "info");
 		}
-		if (!(await leave(ctx, state, choice !== only))) {
+		if (!(await leave(ctx, state, choice !== only, next))) {
 			return;
-		}
-		if (next) {
-			// After the return, so that Pi saves the choice with the conversation that goes on.
-			await applySelection(pi, ctx, next);
 		}
 		if (choice === only) {
 			ctx.ui.notify("Review finished.", "info");
