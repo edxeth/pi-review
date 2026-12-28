@@ -58,6 +58,9 @@ export function wakeOnJobs(pi: ExtensionAPI, { readFix }: { readonly readFix?: R
 			return;
 		}
 		const watched = await watchedJobs(coordinator);
+		if (watched.length === 0) {
+			return;
+		}
 		const found = (await Promise.all(watched.map((job) => eventsOf(ctx, job)))).flat();
 		const events = (await unseen(found, coordinator)).filter(({ mark }) => !sent.has(mark));
 		// The user can have started something meanwhile. The next check finds the same news again.

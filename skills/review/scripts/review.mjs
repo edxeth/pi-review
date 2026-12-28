@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { readResult } from "../../../src/jobs/result.mjs";
 import { requestFix, fixResult } from "../../../src/jobs/fix.mjs";
 import { randomUUID } from "node:crypto";
+import { waitForJobs } from "../../../src/jobs/wait.mjs";
+import { acknowledge, isWatchedByOthers, unwatchJobs, watchJobs } from "../../../src/jobs/wake.mjs";
 import { identify, listTargets, resolveTarget } from "../../../src/targets/targets.mjs";
 import { readSettings, resolveSettings } from "../../../src/settings.mjs";
 import { listCheckpoints, resolveFollowUp } from "../../../src/jobs/follow-up.mjs";
@@ -27,6 +29,12 @@ const usage = `pi-review [options] pr|issue NUMBER_OR_URL ... | commit SHA ... |
 pi-review [options] uncommitted | folder PATH ...
 pi-review [options] list pr|issue|branch|commit
 pi-review [options] history pr NUMBER_OR_URL
+pi-review [options] wait JOB_FILE ... [--timeout SECONDS] [--after CURSOR] [--fix ID]
+pi-review [options] wait JOB_FILE ... --notify | --release
+  wait               Return when any review needs attention or the timeout expires
+  --fix ID           Wait only for this fix on one job
+  --notify           Subscribe the calling Pi session instead of blocking
+  --release          Stop notifications for this session without closing Pi
 pi-review [options] status JOB_FILE | result JOB_FILE | resume JOB_FILE | settings
 pi-review [options] reopen JOB_FILE | end JOB_FILE | clean JOB_FILE
 pi-review [options] fix JOB_FILE --scope TEXT [--accept-changes] [--accept-messages] | fix JOB_FILE --result [--id ID]
@@ -117,12 +125,17 @@ function options() {
 		"base",
 		"limit",
 		"offset",
+		"timeout",
+		"after",
+		"fix",
 	];
 	const switches = [
 		"follow-up",
 		"full",
 		"all",
 		"drafts",
+		"notify",
+		"release",
 		"dry-run",
 		"prepare",
 		"launch",
@@ -202,6 +215,7 @@ function options() {
 	if (kind === "list" && !["pr", "issue", "branch", "commit"].includes(refs[0])) {
 		invalid("Expected a kind: pr, issue, branch or commit.");
 	}
+	checkWait(kind, refs, values);
 	checkScope(kind, refs, values);
 	if (values.retry && values["second-opinion"]) {
 		invalid("Choose either --retry or --second-opinion.");
@@ -214,6 +228,33 @@ function options() {
 	}
 	checkLaunch(kind, values);
 	return { kind, refs, cwd, settings, values };
+}
+
+function waitTimeout(seconds) {
+	if (seconds === undefined) {
+		return undefined;
+	}
+	if (!/^\d+$/.test(seconds) || Number(seconds) > 86_400) {
+		invalid("--timeout expects whole seconds from 0 to 86400.");
+	}
+	return Number(seconds) * 1000;
+}
+
+function checkWait(kind, refs, values) {
+	const flags = ["after", "timeout", "fix", "notify", "release"];
+	if (!usesCommandOptions(kind, values, "wait", flags)) {
+		return;
+	}
+	if (!refs.length) {
+		invalid("Specify at least one job file for wait.");
+	}
+	const { fix, notify, release } = values;
+	if ((notify || release) && flags.filter((key) => Object.hasOwn(values, key)).length !== 1) {
+		invalid("Use --notify or --release without other wait options.");
+	}
+	if (fix !== undefined && (refs.length !== 1 || !fix.trim())) {
+		invalid("--fix requires one job file and a fix ID.");
+	}
 }
 
 /** Refuse options that would otherwise be ignored: the review would then cover something else than requested. */
@@ -389,19 +430,51 @@ const jobCommands = {
 	},
 	resume,
 	reopen: async (job, values) => openJob(job, await reopenFor(job), values, true),
-	end: async (job) => ({ id: job.id, wasOpen: await endConversation(job) }),
+	end: async (job) => {
+		if (await isWatchedByOthers(job, caller)) {
+			invalid("Another coordinator is watching this review. Use wait JOB_FILE --release to leave it open.");
+		}
+		const wasOpen = await endConversation(job);
+		await unwatchJobs([job], caller);
+		return { id: job.id, wasOpen };
+	},
 	clean: async (job) => {
 		await cleanJob(job);
 		return { id: job.id, removed: job.checkout.root, keptBranch: job.checkout.branch };
 	},
 };
 /** Commands that do not prepare a review, so review options do not apply to them. */
-const otherCommands = new Set(["settings", "list", "history", ...Object.keys(jobCommands)]);
+const otherCommands = new Set(["settings", "list", "history", "wait", ...Object.keys(jobCommands)]);
+
+const caller = { sessionId: process.env.PI_SESSION_ID };
+
+async function wait(refs, values) {
+	const timeoutMs = waitTimeout(values.timeout);
+	const jobs = await Promise.all(refs.map((file) => loadJob(resolve(file))));
+	if (values.notify) {
+		return display(await watchJobs(jobs, caller), values.json);
+	}
+	if (values.release) {
+		await unwatchJobs(jobs, caller);
+		return display({ notifies: false }, values.json);
+	}
+	const result = await waitForJobs(jobs, {
+		after: values.after,
+		timeoutMs,
+		readFix: fixResult,
+		fixId: values.fix,
+	});
+	display(result, values.json);
+	await acknowledge(result.events, caller);
+}
 
 async function main() {
 	const { help, kind, refs, cwd, settings, values } = options();
 	if (help) {
 		return console.log(usage);
+	}
+	if (kind === "wait") {
+		return wait(refs, values);
 	}
 	if (kind === "settings") {
 		const config = await configuration(cwd, values["project-settings"]);
@@ -446,7 +519,20 @@ async function main() {
 	}
 	if (Object.hasOwn(jobCommands, kind)) {
 		const job = await loadJob(resolve(refs[0]));
-		return display(await jobCommands[kind](job, values), values.json);
+		const response = await jobCommands[kind](job, values);
+		display(response, values.json);
+		if (caller.sessionId && kind === "result") {
+			await acknowledge((await waitForJobs([job], { timeoutMs: 0 })).events, caller);
+		}
+		if (caller.sessionId && kind === "fix" && values.result && response.fix) {
+			const seen = await waitForJobs([job], {
+				timeoutMs: 0,
+				readFix: async () => response.fix,
+				fixId: response.fix.id,
+			});
+			await acknowledge(seen.events, caller);
+		}
+		return;
 	}
 	const targets = values.all
 		? (await listTargets(cwd, kind, { repo: values.repo, drafts: !!values.drafts })).map((row) => row.ref)

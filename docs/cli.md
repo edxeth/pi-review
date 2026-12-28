@@ -63,7 +63,7 @@ pi-review clean JOB_FILE
 
 A job file identifies one review. A prepared job hasn't started. `resume` starts a prepared job in an interactive terminal. Without a terminal, use `--prepare`.
 
-For automatic placement, use `resume JOB_FILE --launch` or `reopen JOB_FILE --launch`. In a Herdr space this opens a new background tab. The reviewer keeps running if the coordinator exits. If a repeat launch returns `ALREADY_OPEN`, use the terminal it names. Outside Herdr, Pi runs in the current interactive terminal. With piped input or output or `--json`, the terminal fallback returns the launch description and `terminalStarted: "no"` instead. A tab is not proof of acceptance: check `status` before reporting startup. If placement fails, check the returned terminal or tab before retrying.
+For automatic placement, use `resume JOB_FILE --launch` or `reopen JOB_FILE --launch`. In a Herdr space this opens a new background tab. The reviewer keeps running if the coordinator exits. If a repeat launch returns `ALREADY_OPEN`, check the terminal it names. For a retry, close the previous failed review there before launching the prepared retry. Outside Herdr, Pi runs in the current interactive terminal. With piped input or output or `--json`, the terminal fallback returns the launch description and `terminalStarted: "no"` instead. A tab is not proof of acceptance: check `status` before reporting startup. If placement fails, check the returned terminal or tab before retrying.
 
 Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted the job. A stopped job reports `failed`, `cancelled`, or `interrupted`. Check the status before a retry.
 
@@ -84,6 +84,22 @@ Use a completed review with its reviewer still open. If you closed it, `reopen` 
 The reviewer starts from the report and your scope in the same worktree, not the full investigation. A scope is an instruction, not a sandbox. Review the actual local changes, tests and remaining findings before publishing. A failed or interrupted turn may have left edits. If delivery is uncertain, check the latest request before trying again.
 
 If the reviewer reports intervening edits, inspect them before using `--accept-changes`. If you continued the conversation, account for those decisions in the scope before using `--accept-messages`. Neither option overrides a busy session, a draft or a different checkout.
+
+### Wait for any review
+
+```sh
+pi-review wait JOB_A JOB_B --timeout 30
+pi-review wait JOB_A JOB_B --after CURSOR
+pi-review wait JOB_A --fix FIX_ID
+```
+
+`wait` reports new questions and finished jobs without waiting for every reviewer. It returns `events`, `pending`, a `cursor` and a reason: `attention`, `timeout` or `finished` (all outcomes already reported). Pass the cursor back with `--after` to skip events you've seen. `pending` lists unfinished work, including a reviewer that still needs an answer. Timeouts use whole seconds, from 0 (check once) to 86400. The default is 60. Use `--fix` with one job to wait for a particular fix instead of its original review.
+
+A notification isn't the report. Read `result JOB_FILE` or `fix JOB_FILE --result --id FIX_ID` and check the revision and actual changes. A waiting reviewer may need a person in its terminal. The CLI cannot answer a trust prompt.
+
+### Optional notifications
+
+From a coordinating Pi session, `wait JOB_A JOB_B --notify` asks pi-review to notify that session when a job needs attention. If it returns `notifies: false`, use ordinary `wait` instead. When a user takes over, `wait JOB_A --release` stops your notifications for that job without closing the reviewer. Other coordinators keep theirs. Use `wait` or `status` to catch up if your session ends.
 
 ### Who controls the reviewer?
 
@@ -124,7 +140,7 @@ A review that is still open in an earlier version of pi-review can't be ended fr
 
 ## Output
 
-Piped output defaults to compact JSON. To open tabs or spaces, pass the full launch instructions to a terminal host such as Herdr. Use `--compact` for short lists and summaries. Use `--json` to get full launch instructions. Pass `launch.executable`, `launch.argv`, and `launch.cwd` directly to a process launcher. Do not join arguments into a shell command.
+Piped output defaults to compact JSON. Use `--launch` for automatic placement and duplicate protection in Herdr. Only use the launch arguments directly if you supply your own host. Use `--compact` for short lists and summaries. Use `--json` to get full launch instructions. Pass `launch.executable`, `launch.argv`, and `launch.cwd` directly to a process launcher. Do not join arguments into a shell command.
 
 For a selected profile, the item includes `profile.id` and `profile.name`. The item does not repeat the profile instructions. `settings --compact` omits those instructions too. With an explicit review mode, check `mode`, the starting revision in `from`, and the earlier job in `previousId` when present.
 

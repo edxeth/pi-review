@@ -86,8 +86,8 @@ test("a new review and its reopened conversation each get their own named tab in
 		const { args, caller } = (await calls("hc run")).at(-1);
 		const labels = ["--label", "herdr.space=space-parent", "--label", "herdr.tab=" + result.tab];
 		const program = [launch.executable, ...launch.argv];
-		// The coordinator stays the parent and gets hc's notices, but the review must survive when the coordinator ends.
-		const lifetime = ["--bg", "--outlive-parent", "--name", "review-" + job.id.slice(0, 25)];
+		// The reviewer survives its parent. Only pi-review delivers job notifications to the coordinator.
+		const lifetime = ["--bg", "--outlive-parent", "--no-notify", "--name", "review-" + job.id.slice(0, 25)];
 		assert.deepEqual(args, ["run", ...lifetime, "--json", "--cwd", job.checkout.root, ...labels, "--", ...program]);
 		assert.equal(caller, "t1");
 		opened.push(result);

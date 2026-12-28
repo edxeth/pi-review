@@ -83,7 +83,8 @@ async function waitForPane({ space, tab, terminal }) {
  */
 async function startTerminal(name, launch, labels, progress) {
 	// By default hc ends a terminal together with its parent. A review goes on when its coordinator has ended.
-	const lifetime = ["--bg", "--outlive-parent", "--name", name];
+	// Host exit notes would be a second input path beside Pi, even after a user takes over.
+	const lifetime = ["--bg", "--outlive-parent", "--no-notify", "--name", name];
 	const program = ["--", launch.executable, ...launch.argv];
 	try {
 		return await herdrJson("hc", "run", ...lifetime, "--json", "--cwd", launch.cwd, ...labels, ...program);

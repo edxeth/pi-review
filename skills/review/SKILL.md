@@ -32,19 +32,21 @@ Run `<skill-dir>/scripts/review.mjs resume JOB_FILE --launch` once per prepared 
 - A terminal is not proof that Pi accepted the review. Check job status (step 6).
 - If placement fails, report the error, job state and returned terminal or tab. Never launch a second copy to fix placement.
 
+In Herdr, read [coordination](references/coordination.md) only if the user delegated management. If they're undecided at handoff, offer once to collect results without waiting for a reply. Skip the offer when unattended.
+
 Follow the user's latest instructions per reviewer. Discussing a report doesn't transfer control. If the user takes over, let current work finish and stop directing that reviewer. On handback, reconcile any changes before continuing. Keep independent reviewers' findings separate until they finish.
 
 ## Know what a job does
 
-The sections below cover what you need to coordinate jobs. Use the bundled `scripts/review.mjs` directly for all CLI examples.
+Short commands below use the bundled `scripts/review.mjs` executable.
 
 - A job is one interactive Pi session that reviews one target. Issue, PR, branch and commit jobs get their own worktree at a pinned revision. `uncommitted` and `folder` jobs use the current checkout.
 - The reviewer has Pi's normal tools. Its prompt tells it to report, and not to commit, push or write to the tracker until the user asks for changes in that session. It may edit files, for example to reproduce a bug. For `uncommitted` and `folder` jobs, these are the user's own files.
 - `--prepare --json` returns `items`, one per target: `{target, decision: "new" | "existing", id, phase, jobFile, checkout, head, base?, mergeBase?, mode?, from?, previousId?, notices, profile?, selection, launch: {executable, argv, cwd, title, jobFile}}`. A failed item has `phase: "failed"` and `error`.
 - For a branch or full PR review, compare `mergeBase` to `head`. `base` is the base branch tip, which may have advanced. For `mode: "since"` or `"follow-up"`, compare `from` to `head` instead. A follow-up also rechecks findings from the job named by `previousId`.
-- `status` reports `status.phase`: `prepared`, `accepted`, `active`, then `completed`. `failed`, `cancelled` and `interrupted` are unfinished ends. `waiting` means Pi has a question open that needs a person: tell the user instead of polling on.
+- `status` reports `status.phase`: `prepared`, `accepted`, `active`, then `completed`. `failed`, `cancelled` and `interrupted` are unfinished ends. `waiting` means Pi has a dialog open. Never answer on the user's behalf. When unattended, defer only blocked actions and continue the rest. Report what remains for later, without prompting the absent user.
 - A launched job reports `prepared` (or `launched` after `resume`) until Pi has checked the target. If it stays there, tell the user where its terminal is: Pi may be asking whether to trust the worktree, or may not have loaded the extension.
-- Nothing announces completion, so check `status` at intervals. `result` on an unfinished job exits with code 2, as invalid arguments do.
+- For separate reviews, run independent jobs in parallel unless directed otherwise. `wait JOB_FILE...` returns as soon as any job needs attention. Use `--after CURSOR` for later changes. Prefer background waits; otherwise use short `--timeout` values (seconds). Process each result as it arrives.
 - A completed job stays open until you [retire it](#retire-a-finished-job).
 - `--instructions` applies to every target in the command. Run one command per target when their guidance differs.
 - `--model PROVIDER/MODEL`, `--thinking LEVEL` and `--profile ID` override the configured choice. `selection` and `profile` repeat what this command asked for. `modelSource: "pi"` means that no model is configured and Pi uses its default. Once Pi accepts the job, `status.detail` names the model and thinking level in use. Run `settings` only to find a profile ID, or the configured model before you investigate inline.
@@ -80,7 +82,7 @@ The sections below cover what you need to coordinate jobs. Use the bundled `scri
 For authorized fixes, check the target, revision and local changes against the last verified state. Preserve the user's work and pause on unexplained differences.
 
 - **Risk first.** Give large, uncertain or high-risk changes to a fresh implementer. Permissions, privacy and stored data count as high risk even for a one-line fix. Before merging high-risk fixes, get independent review of the revised code. A PR follow-up won't see unpublished work.
-- For a small, clear fix in a reviewer you manage, run `fix JOB_FILE --scope TEXT` with the approved findings, exclusions and decisions since the report. It starts from the report in the review worktree. Read `fix JOB_FILE --result --id ID` until the fix ends. If a request is uncertain, check the latest `--result` before retrying. Don't type into a reviewer's terminal.
+- For a small, clear fix in a reviewer you manage, run `fix JOB_FILE --scope TEXT` with the approved findings, exclusions and decisions since the report. It starts from the report in the review worktree. Use `wait JOB_FILE --fix ID`, then `fix JOB_FILE --result --id ID`. Inspect `files`, the answer and any blockers. If a request is uncertain, check the latest `--result` before retrying. Don't type into a reviewer's terminal.
 
 Check the diff and tests yourself. Identify each fix by review job and revision in your reply. Include changes, checks and remaining findings separately from the original report.
 

@@ -37,7 +37,7 @@ export type WaitResult = {
 	readonly reason: "attention" | "finished" | "timeout";
 	/** Everything new that needs attention: a review or fix that ended, or one with a question open for a person. */
 	readonly events: Array<JobEvent>;
-	/** What has not ended, except for `events`. A question that `after` covers is listed as `waiting`. */
+	/** Everything that has not ended. An open question stays pending even after it was reported. */
 	readonly pending: Array<Entry>;
 	/** Pass it as `after` to wait for the next news of the same jobs. Repeating the old cursor repeats the events. */
 	readonly cursor: string;
@@ -55,8 +55,8 @@ export type WaitOptions = {
 };
 
 /**
- * Wait until any of these reviews needs attention. Reads their recorded state, so nothing that happened before the call
- * or between two calls is missed, and a reviewer whose process ended without a word is found as `interrupted`.
+ * Return the latest states that need attention, including those already recorded before this call. A reviewer whose
+ * process ended without a word is found as `interrupted`. This is not a history of transient state changes.
  *
  * @throws JobError "invalid-options", "invalid-cursor", "job-not-found" or, with `fixId`, "fix-not-found"; the reason of `signal` when it aborts.
  */

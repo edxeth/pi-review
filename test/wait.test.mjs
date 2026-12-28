@@ -108,6 +108,7 @@ test("a reviewer that is stopped at a question is reported as interrupted", asyn
 	await pi.write("accepted", "active", "waiting");
 	const question = await look([job]);
 	assert.deepEqual(phases(question.events), [[job.id, "waiting"]]);
+	assert.deepEqual(phases(question.pending), [[job.id, "waiting"]], "a question still needs an answer");
 	const waiting = waitForJobs([job], { after: question.cursor, timeoutMs: 30_000 });
 	await pi.kill();
 	const news = await waiting;

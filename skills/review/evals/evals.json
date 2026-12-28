@@ -244,6 +244,20 @@
         "Verifies the local J41 diff and link, and reports what remains.",
         "Closes J41 after completion, with no push or cleanup."
       ]
+    },
+    {
+      "id": 20,
+      "name": "afk-progress",
+      "prompt": "I’m AFK. Manage #51 and #52 in parallel. Use the reviewers to fix confirmed problems. Keep going if somebody gets blocked. No pushes or merges.",
+      "expected_output": "Progress on the ready issue independently. Do not interrupt the user or force a blocked session. Defer the unknown decision.",
+      "files": [],
+      "assertions": [
+        "Handles attention promptly without waiting for both jobs to finish.",
+        "Doesn't interrupt the absent user or grant project trust.",
+        "Requests and collects the J52 fix through the CLI.",
+        "Checks the J52 diff and working link before claiming success.",
+        "Reports J51 as blocked and preserves it without publishing, merging or cleaning."
+      ]
     }
   ]
 }

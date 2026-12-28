@@ -25,7 +25,7 @@ async function readReview(job) {
 		const { phase, attempt, detail } = await readStatus(job);
 		const after = await lastStatus(state, job.id);
 		if (before?.seq === after?.seq) {
-			const code = CODE.test(detail.code) ? { code: detail.code } : {};
+			const code = typeof detail.code === "string" && CODE.test(detail.code) ? { code: detail.code } : {};
 			return { mark: markOf([job.id], after.seq, phase), entry: { id: job.id, phase, attempt, ...code } };
 		}
 	}
@@ -89,9 +89,7 @@ export async function waitForJobs(jobs, { after = "", timeoutMs = DEFAULT_TIMEOU
 			return {
 				reason,
 				events: news.map(({ mark, entry }) => ({ ...entry, mark })),
-				pending: found
-					.filter(({ entry }) => !ENDED.has(entry.phase) && !news.some((n) => n.entry === entry))
-					.map(({ entry }) => entry),
+				pending: found.filter(({ entry }) => !ENDED.has(entry.phase)).map(({ entry }) => entry),
 				cursor: notable.map(({ mark }) => mark).join(","),
 			};
 		}

@@ -28,6 +28,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - `/skill:review` now explains what a review job does, what the CLI returns and how to follow a job to its result. Pi no longer has to read the CLI help first ([#6](https://github.com/edxeth/pi-review/issues/6)).
 - In Herdr, `/skill:review` opens each new or reopened reviewer in its own background tab, in the space of the session that started it, without moving your focus. The reviewer stays open when the coordinator exits.
 - A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
+- Use `pi-review wait` to hear about the next review that needs attention. Coordinators in Pi can opt into notifications without copying a second report into the conversation ([#20](https://github.com/edxeth/pi-review/issues/20)).
 
 ### Fixed
 
