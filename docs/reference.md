@@ -28,7 +28,10 @@ Use `/end-review` to choose what happens next:
 - **Return and fix findings** goes back with the findings and starts on the fixes.
 - **Return and summarize** goes back with the findings and puts `Act on the review findings` in the editor. Pi sends nothing until you press Enter.
 
-A review of a pull request, commit, or issue has its own conversation. Returning reopens the one in which you ran `/review`. There, **Fix the findings here** replaces **Return and fix findings**: the fixes are made in the review's worktree, and you can use `/end-review` again afterwards to go back. Pi doesn't push them. A review that was first started with a command in another terminal, or from `pi --no-session`, has no earlier conversation. Returning then goes to the start of the review. Before you return from a review that you reopened, close the earlier conversation if it is still open in another terminal: Pi doesn't keep two terminals in step.
+Where you land depends on how you started:
+
+- **From an earlier Pi conversation:** For a pull request, commit or issue, you can go back to that conversation. **Fix the findings here** keeps the work in the review's worktree. Pi doesn't push it. Use `/end-review` again afterwards to go back. If you reopened the review, close the earlier conversation in any other terminal first. Pi doesn't keep two terminals in step.
+- **From the CLI, or without a saved conversation:** “Return” takes you to the point just before the review began, in the same worktree. It doesn't send anything to the coordinator. You can start a fix with the report without carrying the whole investigation into the next prompt.
 
 The findings are the reviewer's report as written. If you continued the conversation after the report, or if there is no report yet, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete, cut off or out of date, Pi adds a warning to the findings.
 

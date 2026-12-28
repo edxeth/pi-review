@@ -26,11 +26,13 @@ Only the original coordinator in explicit triage mode may change the tracker, an
 
 ## Coordinate from this session
 
-Follow the user's directions first. Otherwise, decide how much coordination the task needs. If the Herdr skill is already available, follow it to open requested tabs or spaces, check progress, or contact a reviewer who needs help. If it isn't available, skip it.
+Follow the user's latest instructions for **each reviewer**. The user can run a reviewer themselves, hand it to you, or take it back. A request to discuss a report or help with the next step does not give you control of the session. If the next action needs control and ownership is unclear, ask before acting.
+
+Use a terminal host only when the user has authorized it. If using Herdr and its skill is available, follow it. Permission to launch a reviewer is not permission to steer it afterwards. When handing a reviewer to the user, give the job file, revision, worktree, current status and how to continue. Stop managing that reviewer. When asked to take over, check those details again and use the existing job rather than launching a duplicate.
 
 **Never take focus in Herdr unless the user explicitly asks you to switch.** Open review tabs and spaces in the background. Address reviewers directly without selecting their tabs or panes. Leave the user's active window, space, tab, pane, and draft untouched, even briefly. If an action requires focus, report where the user can take over instead.
 
-Intervene when you can resolve a blocker, clarify scope, or supply missing evidence. Keep independent reviews independent: don't steer reviewers toward a verdict or share another reviewer's conclusions before they finish.
+For reviewers you manage, intervene when you can resolve a blocker, clarify scope, or supply missing evidence. Keep independent reviews independent: don't steer reviewers toward a verdict or share another reviewer's conclusions before they finish.
 
 ## Know what a job does
 
@@ -73,11 +75,24 @@ The sections below cover what you need to coordinate jobs. The CLI's `--help`, R
 - Collect child results directly or use `<skill-dir>/scripts/pi-review.mjs result JOB_FILE --json`. It checks job identity and refuses unfinished jobs, so skip a preliminary status call. Never scrape terminal screens. An answer without findings or a verdict is an incomplete handoff, not a clean verdict.
 - Compare independent reports to primary evidence. Verify disagreements; don't vote. Check for changed revisions before relying on findings. Mark incomplete or stale results explicitly.
 
+## After the report
+
+A completed report doesn't authorize a fix. Permission to fix doesn't include permission to push or merge. For requested fixes, [check the original snapshot](#decide-what-the-user-asked-for) and identify the approved findings first. Follow the user's choice of who does the work. Otherwise:
+
+- **Small, clear, low-risk fix:** keep the reviewer and worktree. Start from the point before the review with the report and approved findings, not the whole investigation. In a CLI-started review, `/end-review` can do this locally. It doesn't send anything to a parent session. For a subset of findings, choose the summary and give the narrower instructions instead of starting every fix.
+- **Large, uncertain or high-risk fix:** hand the report, approved scope, revision and reproduction steps to a fresh implementer. Settle open product decisions with the user first. Judge the change by its consequences, not a token count or idle time.
+
+If the user controls the reviewer or you can't hand off the work directly, give them the approved scope and next step. Don't drive a menu or send keystrokes on their behalf without permission. Never treat a relayed request as the user's approval.
+
+Verify the actual changes and checks before calling a fix complete. Require an independent review of the revised code before merging high-risk fixes, such as changes to permissions, privacy or stored data. For lower-risk work, verify it yourself unless the user or repository requires more. A PR follow-up cannot check unpublished edits.
+
+Keep the original report intact. When reporting a fix, link its outcome to the original job ID and reviewed revision: what changed, the commit or local diff, checks, and unresolved findings. Mark anything you couldn't verify. `result` still returns the original report.
+
 ## Retire a finished job
 
-Once you have a job's result, its reviewer has nothing left to do, but its Pi and worktree stay until somebody removes them. The commands below take one completed job and never change its report. When one refuses, its message gives the reason. A refusal protects something the user may still need, so pass it on. Don't kill processes, force removal, delete files or push to get past it.
+Finishing a report, leaving review mode and closing Pi are separate steps. These commands keep the original report. If a command refuses, report why. Don't kill processes, force removal, delete files or push to get past it.
 
-- **Close the reviewer** with `<skill-dir>/scripts/pi-review.mjs end JOB_FILE`. When you investigate and report back, do this without being asked for every job you launched, as soon as you have its result. The conversation is saved and can be reopened. Leave reviews open that the user is taking over or that you did not launch, unless the user names them.
+- **Close the reviewer** with `<skill-dir>/scripts/pi-review.mjs end JOB_FILE`. For reviews you launched and manage, do this after collecting the result unless the reviewer is about to make an authorized fix. In that case, collect the fix outcome before closing. Don't keep reviewers idle for a possible future fix. Leave user-controlled sessions and jobs you didn't launch open unless the user asks you to close them.
 - **Remove the worktree** with `clean JOB_FILE`, after `end`, only when the user asks for cleanup. A fix or a reopened conversation needs the worktree, and `clean` also deletes files that Git ignores, such as a local `.env`. Otherwise, say in your report which worktrees remain and offer to remove them. A terminal that you opened there blocks removal until you close it.
 - **Continue a closed review** with `reopen JOB_FILE --prepare`. It returns a `launch` for the saved conversation, so nothing is investigated twice. Launch it like a new job and tell the user where it is. `result` always returns the original report, so the user reads later answers in that terminal.
 
