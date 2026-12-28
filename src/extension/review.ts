@@ -21,7 +21,15 @@ import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
 import type { Selection } from "../settings.mjs";
-import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "./settings-ui.ts";
+import { pickModelAndThinking } from "./model-picker.ts";
+import {
+	applySelection,
+	assertSelection,
+	chooseProfile,
+	configureSettings,
+	currentSelection,
+	restoreSelection,
+} from "./settings-ui.ts";
 import { homeOf, managedReview, launchCommand, reopenCommand, returnHome, switchToJob } from "./managed.ts";
 import type { Home } from "./managed.ts";
 import { wakeOnJobs } from "./wake.ts";
@@ -674,6 +682,16 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		pi.sendUserMessage(prompt + fixLocation(job));
 	}
 
+	/** Let the user choose the model that works on the result, starting on the model of the review. */
+	async function pickNext(ctx: ExtensionCommandContext, kind: Request["kind"] | undefined) {
+		const chosen = await pickModelAndThinking(ctx, pi.getThinkingLevel());
+		const next = chosen && resolveSettings({ version: 1 }, kind ?? "pr", {}, chosen);
+		if (next) {
+			assertSelection(ctx, next);
+		}
+		return next;
+	}
+
 	async function finish(ctx: ExtensionCommandContext) {
 		const state = active;
 		// A review of local changes inside the conversation of another review ends in that conversation.
@@ -684,21 +702,29 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const job = managed.currentJob();
 		const kind = state?.kind ?? job?.target.kind;
 		const issue = isIssue(kind);
+		// This conversation was opened for the review. Work on the result stays here: this folder holds the reviewed code.
+		const ownConversation = state?.jobId !== undefined;
+		const startsHere = ownConversation && !home;
 		const only = "Return only";
-		const summary = issue ? "Return with investigation summary" : "Return and summarize";
-		// With an earlier conversation to return to, work on the result stays here: this folder holds the reviewed code.
-		const work = home
-			? {
-					fix: issue ? "Implement the proposal here" : "Fix the findings here",
-					draft: "Draft a reply here",
-					plan: "Plan a fix here",
-				}
-			: {
-					fix: issue ? "Return and implement proposal" : "Return and fix findings",
-					draft: "Return and draft a reply",
-					plan: "Return and plan a fix",
-				};
-		const options = [only];
+		const summary = startsHere
+			? "Continue here with the report"
+			: issue
+				? "Return with investigation summary"
+				: "Return and summarize";
+		const work =
+			home || ownConversation
+				? {
+						fix: issue ? "Implement the proposal here" : "Fix the findings here",
+						draft: "Draft a reply here",
+						plan: "Plan a fix here",
+					}
+				: {
+						fix: issue ? "Return and implement proposal" : "Return and fix findings",
+						draft: "Return and draft a reply",
+						plan: "Return and plan a fix",
+					};
+		// Without an earlier conversation, returning would only leave an empty one.
+		const options = startsHere ? [] : [only];
 		if (state) {
 			options.push(work.fix);
 		}
@@ -719,8 +745,20 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			await goHome(ctx, home, kind, choice === summary);
 			return;
 		}
-		if (!state || !(await leave(ctx, state, choice !== only))) {
+		if (!state) {
 			return;
+		}
+		// An earlier conversation gets its own model back. Here, nobody has chosen the model for what comes next.
+		const next = ownConversation ? await pickNext(ctx, kind) : undefined;
+		if (ownConversation && !next) {
+			return ctx.ui.notify(CANCELLED_END, "info");
+		}
+		if (!(await leave(ctx, state, choice !== only))) {
+			return;
+		}
+		if (next) {
+			// After the return, so that Pi saves the choice with the conversation that goes on.
+			await applySelection(pi, ctx, next);
 		}
 		if (choice === only) {
 			ctx.ui.notify("Review finished.", "info");

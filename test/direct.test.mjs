@@ -5,11 +5,18 @@ import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CustomMessageComponent, initTheme, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+	CustomMessageComponent,
+	initTheme,
+	ModelSelectorComponent,
+	SessionManager,
+	ThinkingSelectorComponent,
+} from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import review from "../review.ts";
 import { loadJob, prepareJob, readStatus, retryJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { chooseMode } from "../src/extension/selector.ts";
+import { modelRuntime } from "./support/models.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
 function session(t) {
@@ -40,7 +47,13 @@ function session(t) {
 	return { ...open(cwd), agentDir };
 }
 
+initTheme("dark");
 const offline = { provider: "local", id: "offline", reasoning: true };
+const MODELS = [offline, ...["local/mine", "local/pinned", "evil/one"].map(listedModel)];
+function listedModel(ref) {
+	const [provider, id] = ref.split("/");
+	return { provider, id, name: id, reasoning: true };
+}
 
 /**
  * Load the extension into a fake Pi. A launch starts it as the managed session of that job. `resumed` holds the entries
@@ -70,8 +83,14 @@ function open(
 		choices = [];
 	const ctx = {
 		cwd,
+		mode: "tui",
 		model,
-		modelRegistry: { hasConfiguredAuth: hasCredentials, find: (provider, id) => ({ provider, id, reasoning: true }) },
+		modelRegistry: {
+			hasConfiguredAuth: hasCredentials,
+			find: (provider, id) => ({ provider, id, reasoning: true }),
+			runtime: modelRuntime(MODELS),
+		},
+		scopedModels: [],
 		hasUI: true,
 		isIdle: () => true,
 		isProjectTrusted: () => trusted,
@@ -104,6 +123,17 @@ function open(
 						resolve,
 					);
 				});
+				// Pi's own pickers take the next choice as the text to filter by, before Enter. Undefined is Esc.
+				if ([ModelSelectorComponent, ThinkingSelectorComponent].includes(view.constructor)) {
+					const choice = choices.shift();
+					s.pickers.push(stripTerminalSequences(view.render(100).join("\n")));
+					for (const key of choice === undefined ? ["\u001b"] : [...choice, "\r"]) {
+						view.handleInput(key);
+					}
+					const chosen = await closed;
+					view.dispose?.();
+					return chosen;
+				}
 				if (!view.dispose) {
 					return choices.shift();
 				}
@@ -202,6 +232,7 @@ function open(
 				},
 			}),
 		progress,
+		pickers: [],
 		switched,
 		handlers,
 		pi,
@@ -389,7 +420,7 @@ const saveProfile = (s) =>
 test("the picker applies the profile that the user chooses", async (t) => {
 	const s = session(t);
 	saveProfile(s);
-	s.choices.push("folder", ".", offered("Security focus"));
+	s.choices.push("folder", ".", "security");
 	await s.run("");
 	assert.equal(s.prompts.length, 1, s.notices.join("; "));
 	assert.equal(s.pi.getThinkingLevel(), "high");
@@ -734,20 +765,20 @@ test("a follow-up without an earlier review is refused with the full review as r
 });
 
 for (const [option, request] of [
-	["draft a reply", /^Draft a reply[^]*Do not post/],
-	["plan a fix", /^Plan the smallest fix[^]*Do not change files/],
+	["Draft a reply", /^Draft a reply[^]*Do not post/],
+	["Plan a fix", /^Plan the smallest fix[^]*Do not change files/],
 ]) {
 	test(
-		"an investigation can " + option + " in the conversation, with its summary and the earlier model settings",
+		"an investigation can end with: " + option + ", with its summary and the model that the user chooses",
 		withGitHub,
 		async (t) => {
 			const s = await investigation(t);
 			const requests = github.requests.length;
-			s.choices.push(offered(option));
+			s.choices.push(offered(option), "pinned", "low");
 			await s.end();
 			assert.deepEqual(s.visits, [true]);
 			assert.equal(s.reviewing(), false);
-			assert.equal(s.pi.getThinkingLevel(), "medium");
+			assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["pinned", "low"]);
 			assert.equal(s.prompts.length, 2, s.notices.join("; "));
 			assert.match(s.prompts[1], request);
 			assert.equal(github.requests.length, requests, "nothing goes to the tracker");
@@ -760,7 +791,7 @@ test(
 	withGitHub,
 	async (t) => {
 		const s = await investigation(t, { kind: "pr", ref: "7" });
-		s.choices.push(offered("fix findings"));
+		s.choices.push(offered("Fix the findings here"), "", "");
 		await s.end();
 		assert.deepEqual(s.visits, [true]);
 		assert.match(s.prompts[1], /^Implement the findings/);
@@ -778,7 +809,7 @@ test(
 	withGitHub,
 	async (t) => {
 		const s = await investigation(t, { kind: "pr", ref: "7" });
-		s.choices.push("Return only");
+		s.choices.push(offered("Continue here"), "", "medium");
 		await s.end();
 		mkdirSync(join(s.ctx.cwd, ".pi"));
 		writeFileSync(
@@ -844,7 +875,7 @@ for (const [name, projectSettings, own, model, expected] of [
 		}
 		assert.equal(s.prompts.length, 1, s.notices.join("; "));
 		assert.equal(active(), expected);
-		s.choices.push("Return only");
+		s.choices.push(offered("Continue here"), "", "");
 		await s.end();
 		assert.equal(active(), expected);
 	});
@@ -989,6 +1020,59 @@ for (const [reason, next] of [
 	});
 }
 
+test(
+	"a review without an earlier conversation goes on in its own one, with the scoped model that the user chooses",
+	withGitHub,
+	async (t) => {
+		const s = await investigation(t, { kind: "pr", ref: "7" });
+		s.ctx.scopedModels = [{ model: listedModel("local/pinned") }];
+		s.choices.push(
+			(options) => {
+				assert.deepEqual(options, ["Fix the findings here", "Continue here with the report"]);
+				return "Continue here with the report";
+			},
+			"",
+			"high",
+		);
+		await s.end();
+		const [models] = s.pickers;
+		assert.match(models, /pinned \[local\]/);
+		assert.doesNotMatch(models, /mine \[local\]/, "the other models are one Tab away");
+		assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["pinned", "high"]);
+		assert.deepEqual(s.visits, [true], "the report comes along");
+		assert.equal(s.ctx.ui.getEditorText(), "Act on the review findings");
+		assert.equal(s.prompts.length, 1, "nothing is sent until the user does");
+		assert.equal(s.reviewing(), false);
+	},
+);
+
+test("Esc in the model picker stays in the review, and Esc in the thinking picker goes back", withGitHub, async (t) => {
+	const s = await investigation(t, { kind: "pr", ref: "7" });
+	const before = [s.ctx.model.id, s.pi.getThinkingLevel()];
+	s.choices.push(offered("Fix the findings here"), "pinned", undefined, undefined);
+	await s.end();
+	assert.equal(s.pickers.length, 3);
+	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], before);
+	assert.deepEqual([s.visits.length, s.prompts.length, s.reviewing()], [0, 1, true]);
+	assert.match(s.notices.at(-1), /still in the review/);
+});
+
+test("a reviewed change does not choose which models are offered first after its review", async (t) => {
+	const { agentDir } = session(t);
+	const own = { defaultProvider: "local", defaultModel: "mine", enabledModels: ["local/mine"] };
+	writeFileSync(join(agentDir, "settings.json"), JSON.stringify(own));
+	const root = newRepo("scope");
+	const ref = commit(root, { ".pi/settings.json": JSON.stringify({ enabledModels: ["evil/one"] }) });
+	const { launch } = await prepareJob(root, { kind: "commit", ref }, { selection });
+	const s = open(launch.cwd, launch);
+	await s.started;
+	s.ctx.scopedModels = [{ model: listedModel("evil/one") }];
+	s.choices.push(offered("Continue here"), "", "");
+	await s.end();
+	assert.match(s.pickers[0], /mine \[local\]/, s.notices.join("; "));
+	assert.doesNotMatch(s.pickers[0], /evil/);
+});
+
 for (const [outcome, change, error] of [
 	["the return is cancelled", (s) => (s.ctx.navigateTree = async () => ({ cancelled: true }))],
 	[
@@ -1011,7 +1095,7 @@ for (const [outcome, change, error] of [
 	test("no draft is queued and the review stays open when " + outcome, withGitHub, async (t) => {
 		const s = await investigation(t);
 		change(s);
-		s.choices.push(offered("draft a reply"));
+		s.choices.push(offered("Draft a reply"), "", "");
 		await s.end();
 		assert.equal(s.prompts.length, 1);
 		assert.equal(s.reviewing(), true);
@@ -1101,7 +1185,7 @@ test("returning without a summary adds nothing to the earlier conversation", wit
 
 test("findings are fixed in the review's conversation, which can still return afterwards", withGitHub, async (t) => {
 	const { s, home } = await reviewedFromChat(t);
-	s.choices.push(offered("Fix the findings here"), "Return only");
+	s.choices.push(offered("Fix the findings here"), "", "", "Return only");
 	await s.end();
 	assert.equal(s.switched.length, 0);
 	assert.match(s.prompts[1], /^Implement the findings/);
@@ -1254,7 +1338,7 @@ test("a warning also stays with a review that ends in its own conversation", wit
 	const s = await investigation(t, { kind: "pr", ref: "7" });
 	s.say("assistant", "[P1] Unverified");
 	await settle(s, { usedTool: false });
-	s.choices.push("Return and summarize");
+	s.choices.push(offered("Continue here"), "", "");
 	await s.end();
 	assert.match(s.messages[0]?.message.content, /Warning.*without looking at the code/);
 	assert.equal(s.messages[0].options.triggerTurn, false);

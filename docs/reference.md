@@ -28,10 +28,12 @@ Use `/end-review` to choose what happens next:
 - **Return and fix findings** goes back with the findings and starts on the fixes.
 - **Return and summarize** goes back with the findings and puts `Act on the review findings` in the editor. Pi sends nothing until you press Enter.
 
-Where you land depends on how you started:
+Where you land, and which model continues, depends on how you started:
 
-- **From an earlier Pi conversation:** For a pull request, commit or issue, you can go back to that conversation. **Fix the findings here** keeps the work in the review's worktree. Pi doesn't push it. Use `/end-review` again afterwards to go back. If you reopened the review, close the earlier conversation in any other terminal first. Pi doesn't keep two terminals in step.
-- **From the CLI, or without a saved conversation:** “Return” takes you to the point just before the review began, in the same worktree. It doesn't send anything to the coordinator. You can start a fix with the report without carrying the whole investigation into the next prompt.
+- **From an earlier Pi conversation:** For a pull request, commit or issue, you can go back to that conversation, which keeps its own model. **Fix the findings here** keeps the work in the review's worktree instead, and asks for a model. Pi doesn't push the fixes. Use `/end-review` again afterwards to go back. If you reopened the review, close the earlier conversation in any other terminal first. Pi doesn't keep two terminals in step.
+- **From the CLI, or without a saved conversation:** There is nothing to return to, so the choices are **Fix the findings here** and **Continue here with the report**. Both stay in the review's worktree, set the investigation aside and ask for a model. Nothing goes to the coordinator, which collects the report itself. Press Esc to stay in the review.
+
+When Pi asks for a model and thinking level, it shows its own pickers, starting on the ones that the review used. If you have scoped models, the list starts with those. Press Tab to see all models. The choice applies to this conversation only.
 
 The findings are the reviewer's report as written. If you continued the conversation after the report, or if there is no report yet, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete, cut off or out of date, Pi adds a warning to the findings.
 
@@ -57,7 +59,7 @@ Use `--instructions "check retry behavior"` for one review. The previous `--extr
 
 In an existing conversation, **Empty branch** separates the review from earlier messages. **Current session** keeps the conversation. These are conversation choices, not Git branches.
 
-`/end-review` restores the previous model and thinking level. You can return with a summary from a separate conversation branch.
+When `/end-review` returns to an earlier conversation, it restores the previous model and thinking level. You can return with a summary from a separate conversation branch.
 
 `/skill:review` runs only when invoked. It can rank a backlog, plan reviews, or coordinate investigations. An advice request doesn't start new jobs. A request to review the backlog includes linked pull requests and investigates three issues unless you specify another scope.
 

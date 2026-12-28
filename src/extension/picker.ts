@@ -17,7 +17,7 @@ import type { Component, Focusable, SelectItem } from "@earendil-works/pi-tui";
 import { listTheme } from "./list-theme.ts";
 
 /** A review target or setting and the choices available in this terminal. */
-export type PickerOptions = {
+type PickerOptions = {
 	readonly title: string;
 	/** What needs attention, shown beside the title. */
 	readonly status?: string | undefined;
@@ -162,4 +162,17 @@ export function pickInTerminal(
 		},
 		{ blocked: { kind: "question", message: title } },
 	);
+}
+
+/** Returns the chosen value, or undefined when the user cancels. */
+export async function pick(ctx: ExtensionContext, options: PickerOptions): Promise<string | undefined> {
+	if (ctx.mode === "tui") {
+		return pickInTerminal(ctx, { noMatch: "No matches", ...options });
+	}
+	// Custom components exist only in the terminal; other hosts show their own dialog.
+	const labels = options.items.map((item) => (item.description ? item.label + ": " + item.description : item.label));
+	const heading = options.status ? options.title + " (" + options.status + ")" : options.title;
+	const title = options.note ? heading + "\n" + options.note : heading;
+	const chosen = await ctx.ui.select(title, labels);
+	return chosen === undefined ? undefined : options.items[labels.indexOf(chosen)]?.value;
 }
