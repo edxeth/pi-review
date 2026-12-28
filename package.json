@@ -1,6 +1,6 @@
 {
   "name": "pi-review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Investigate GitHub issues and review changes in Pi, from a single diff to separate worktrees.",
   "type": "module",
   "exports": {

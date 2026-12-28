@@ -2,7 +2,14 @@
 
 Changes since this project branched from [Earendil Works' pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-28
+
+### New Features
+
+- **Reviews in the same terminal**: Start a pull request, commit or issue review with `/review`, then return to your earlier conversation with `/end-review`. See [Start a review](https://github.com/edxeth/pi-review/blob/v0.2.0/README.md#start-a-review).
+- **Scoped fixes**: Ask the reviewer to fix only what you choose with `pi-review fix`, and read the outcome separately from the report. See [Request a scoped fix](https://github.com/edxeth/pi-review/blob/v0.2.0/docs/cli.md#request-a-scoped-fix).
+- **Finished reviews**: Close, reopen or clean up a review with `pi-review end`, `reopen` and `clean`. See [After a review is completed](https://github.com/edxeth/pi-review/blob/v0.2.0/docs/cli.md#after-a-review-is-completed).
+- **Review updates**: Hear when any review needs attention with `pi-review wait`, or get notified in Pi. See [Wait for any review](https://github.com/edxeth/pi-review/blob/v0.2.0/docs/cli.md#wait-for-any-review).
 
 ### Breaking Changes
 
@@ -17,6 +24,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 - Request a [scoped local fix](docs/cli.md#request-a-scoped-fix) with `pi-review fix JOB_FILE --scope TEXT`. If the reviewer is closed, reopen it first. `pi-review fix JOB_FILE --result` shows the fix outcome. `pi-review result JOB_FILE` still shows the original report ([#14](https://github.com/edxeth/pi-review/issues/14)).
 - `pi-review end` closes a completed, idle CLI reviewer and `pi-review reopen` opens the saved conversation without repeating the review ([#8](https://github.com/edxeth/pi-review/issues/8)). `pi-review clean` checks for local changes and unpublished commits before removing the worktree, but deletes ignored files. [Close terminals and stop services first](docs/setup.md#remove-a-finished-worktree) ([#16](https://github.com/edxeth/pi-review/issues/16)).
+- Use `pi-review wait` to hear about the next review that needs attention. Coordinators in Pi can opt into notifications without copying a second report into the conversation ([#20](https://github.com/edxeth/pi-review/issues/20)).
 
 ### Changed
 
@@ -31,7 +39,6 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - You can [take over one reviewer](docs/cli.md#who-controls-the-reviewer) and leave others with `/skill:review`. The skill closes reviewers it launched and still manages after collecting their reports or finishing an immediate, approved fix. It leaves shared sessions open while others need them and removes worktrees only on request ([#22](https://github.com/edxeth/pi-review/issues/22)).
 - Managing reviews doesn't authorize changes. If you request fixes, `/skill:review` uses the reviewer for small, clear fixes and a fresh implementer for large, uncertain or high-risk work. High-risk fixes need independent review before merging. Permission to fix doesn't include publishing or merging.
 - A saved review conversation always reopens, also after you change or commit files. `/new` in a review terminal starts an ordinary session instead of closing Pi.
-- Use `pi-review wait` to hear about the next review that needs attention. Coordinators in Pi can opt into notifications without copying a second report into the conversation ([#20](https://github.com/edxeth/pi-review/issues/20)).
 
 ### Fixed
 
@@ -44,6 +51,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - You can retry a review that left files in its worktree. The retry gets a new worktree and keeps the old one.
 - Pi no longer lets a reviewed change choose the review model. If a same-terminal review fails to start, Pi stays on a trusted model or closes ([#9](https://github.com/edxeth/pi-review/issues/9)). Wait for the session switch to finish before sending a message. If pi-review doesn't load in the new session, a message sent during the switch can still reach the project's model.
 - Reviews that you prepare at the same time in one repository no longer fail because Git reads a worktree that is only partly created. pi-review now creates worktrees and fetches in a repository one at a time, also across terminals. If the URL of the remote changes while a review waits, the review stops instead of fetching from the other repository. This does not cover Git commands that you run yourself, or a Git command that goes on after its pi-review process was killed. On Linux it needs the `flock` program from util-linux ([#23](https://github.com/edxeth/pi-review/issues/23)).
+- If a pull request has several merge bases, the error now shows a command that previews a branch comparison. Before, it asked for a base commit that the `pr` command doesn't accept ([#19](https://github.com/edxeth/pi-review/pull/19) by [@jianguo1115](https://github.com/jianguo1115)).
 
 ## [0.1.0] - 2026-12-27
 
