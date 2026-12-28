@@ -26,9 +26,15 @@ Only the original coordinator in explicit triage mode may change the tracker, an
 
 ## Coordinate from this session
 
-Follow the user's directions first. Otherwise, decide how much coordination the task needs. If the Herdr skill is already available, follow it to open requested tabs or spaces, check progress, or contact a reviewer who needs help. If it isn't available, skip it.
+Follow the user's directions first. Otherwise, decide how much coordination the task needs. If the Herdr skill is available, follow it for host operations. Outside Herdr, use the normal launch or handoff below.
 
-**Never take focus in Herdr unless the user explicitly asks you to switch.** Open review tabs and spaces in the background. Address reviewers directly without selecting their tabs or panes. Leave the user's active window, space, tab, pane, and draft untouched, even briefly. If an action requires focus, report where the user can take over instead.
+**Never take focus in Herdr unless the user explicitly asks you to switch.** Open review tabs and spaces in the background. When the parent has a Herdr pane, give each new or reopened reviewer its own regular tab in the parent's space unless the user requests another layout. Address reviewers directly without selecting their tabs or panes. Leave the user's active window, space, tab, pane, and draft untouched, even briefly. If an action requires focus, report where the user can take over instead.
+
+For each Herdr tab launch:
+
+- Read the parent's `herdr.space` label with `hc get "$HC_TERMINAL_ID"` and choose a fresh tab ID such as `pi-review-<uuid>`. Never reuse the parent's tab ID or assume the focused space is the parent's.
+- Pass this argument array to `hc` without a shell: `["run", "--bg", "--json", "--cwd", launch.cwd, "--label", "herdr.space=" + space, "--label", "herdr.tab=" + tab, "--", launch.executable, ...launch.argv]`. Keep the default parent. Bare `--bg` leaves the reviewer without a pane, so Alt+Up/Down skips it.
+- Allow a moment for the tab to appear in `herdr-app ls`. Check that the returned terminal address has a pane in that tab, then name it with `herdr-app do tab.rename --id TAB --name TITLE` using `launch.title`. Check job startup separately (step 6). If placement fails, report the terminal address and job state. Never start a second copy to fix placement.
 
 Intervene when you can resolve a blocker, clarify scope, or supply missing evidence. Keep independent reviews independent: don't steer reviewers toward a verdict or share another reviewer's conclusions before they finish.
 
