@@ -78,8 +78,9 @@ test("a new review and its reopened conversation each get their own named tab in
 		const { args, caller } = (await calls("hc run")).at(-1);
 		const labels = ["--label", "herdr.space=space-parent", "--label", "herdr.tab=" + result.tab];
 		const program = [launch.executable, ...launch.argv];
-		// No --parent, --no-parent or --outlive-parent: hc makes the calling terminal the parent.
-		assert.deepEqual(args, ["run", "--bg", "--json", "--cwd", job.checkout.root, ...labels, "--", ...program]);
+		// The coordinator stays the parent and gets hc's notices, but the review must survive when the coordinator ends.
+		const lifetime = ["--bg", "--outlive-parent"];
+		assert.deepEqual(args, ["run", ...lifetime, "--json", "--cwd", job.checkout.root, ...labels, "--", ...program]);
 		assert.equal(caller, "t1");
 		opened.push(result);
 		if (command === "resume") {

@@ -75,7 +75,9 @@ export async function open(space, launch) {
 		Object.assign(progress, { terminalStarted: "unknown", jobFile: launch.jobFile, title: launch.title, space, tab });
 		const labels = ["--label", `herdr.space=${space}`, "--label", `herdr.tab=${tab}`];
 		const program = ["--", launch.executable, ...launch.argv];
-		const { address } = await herdrJson("hc", "run", "--bg", "--json", "--cwd", launch.cwd, ...labels, ...program);
+		// By default hc ends a terminal together with its parent. A review goes on when its coordinator has ended.
+		const lifetime = ["--bg", "--outlive-parent"];
+		const { address } = await herdrJson("hc", "run", ...lifetime, "--json", "--cwd", launch.cwd, ...labels, ...program);
 		if (!address) {
 			fail("HERDR_FAILED", "hc run did not return a terminal address.");
 		}
