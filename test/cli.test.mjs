@@ -61,7 +61,7 @@ async function tracker() {
 	const agent = newPath("agent");
 	mkdirSync(agent);
 	const env = { ...process.env, PI_CODING_AGENT_DIR: agent };
-	const script = fileURLToPath(new URL("../skills/review/scripts/pi-review.mjs", import.meta.url));
+	const script = fileURLToPath(new URL("../skills/review/scripts/review.mjs", import.meta.url));
 	// Asynchronous, because this process also serves the tracker.
 	const run = (...args) =>
 		new Promise((resolve) => {
@@ -120,7 +120,7 @@ function cli(t) {
 	const head = git("rev-parse", "HEAD");
 	git("switch", "-q", "main");
 	const run = (...args) => {
-		const { stdout, status, stderr } = spawnSync(join(root, "skill", "scripts", "pi-review.mjs"), ["--json", ...args], {
+		const { stdout, status, stderr } = spawnSync(join(root, "skill", "scripts", "review.mjs"), ["--json", ...args], {
 			cwd,
 			encoding: "utf8",
 			env: { ...process.env, PI_CODING_AGENT_DIR: agent, HOME: root },
@@ -320,7 +320,7 @@ test("the bundled CLI ignores the target directory's Bun configuration and envir
 		join(cwd, "tsconfig.json"),
 		JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "*": ["./empty.mjs"] } } }),
 	);
-	const result = execFileSync(join(root, "skill", "scripts", "pi-review.mjs"), ["settings", "--json"], {
+	const result = execFileSync(join(root, "skill", "scripts", "review.mjs"), ["settings", "--json"], {
 		cwd,
 		env: { PATH: process.env.PATH, HOME: root },
 		encoding: "utf8",
