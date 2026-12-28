@@ -303,7 +303,7 @@ async function openJob(job, launch, values, reopen) {
 	if (values.launch) {
 		const space = await parentSpace();
 		if (space) {
-			return openHerdrTab(space, launch);
+			return openHerdrTab(space, job.id, launch);
 		}
 		if (values.json || !interactive()) {
 			return { ...result, terminalStarted: "no" };

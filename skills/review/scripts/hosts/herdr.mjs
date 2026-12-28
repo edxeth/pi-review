@@ -13,10 +13,21 @@ function fail(code, message) {
 const execute = (program, args) =>
 	run(program, args, { cwd: process.cwd(), env: process.env, timeoutMs: PROGRAM_TIMEOUT_MS });
 
+function isNameTaken(stderr) {
+	try {
+		return JSON.parse(stderr).error.kind === "name_taken";
+	} catch {
+		return false;
+	}
+}
+
 /** Output of a Herdr program. Its output can hold screens and titles of other terminals, so an error does not repeat it. */
 async function herdr(program, ...args) {
-	const { exitCode, stdout } = await execute(program, args);
+	const { exitCode, stdout, stderr } = await execute(program, args);
 	if (exitCode !== 0) {
+		if (isNameTaken(stderr)) {
+			fail("NAME_TAKEN", `${program} ${args[0]} refused a name that a live terminal has.`);
+		}
 		fail("HERDR_FAILED", `${program} ${args[0]} exited with code ${exitCode}.`);
 	}
 	return stdout.toString("utf8");
@@ -66,18 +77,41 @@ async function waitForPane({ space, tab, terminal }) {
 	}
 }
 
+/**
+ * Start the program under a name that belongs to the job. hc gives a name to one live terminal at a time, so a second
+ * launch is refused even before Pi has recorded that it has the job open. The name is free again when the program ends.
+ */
+async function startTerminal(name, launch, labels, progress) {
+	// By default hc ends a terminal together with its parent. A review goes on when its coordinator has ended.
+	const lifetime = ["--bg", "--outlive-parent", "--name", name];
+	const program = ["--", launch.executable, ...launch.argv];
+	try {
+		return await herdrJson("hc", "run", ...lifetime, "--json", "--cwd", launch.cwd, ...labels, ...program);
+	} catch (error) {
+		if (error.code !== "NAME_TAKEN") {
+			throw error;
+		}
+	}
+	const { address, labels: place } = await herdrJson("hc", "get", name, "--json");
+	const [space, tab] = [place["herdr.space"], place["herdr.tab"]];
+	Object.assign(progress, { terminalStarted: "yes", terminal: address, space, tab });
+	return fail(
+		"ALREADY_OPEN",
+		`Terminal ${address} already has this review. Return to it, or close it to launch again.`,
+	);
+}
+
 /** Open the job in a new tab. `progress` keeps what is known when a step fails. */
-export async function open(space, launch) {
+export async function open(space, jobId, launch) {
 	const progress = {};
 	try {
 		const tab = `pi-review-${randomUUID()}`;
 		// From here on, a failure does not prove that nothing runs. The labels find a terminal whose address was lost.
 		Object.assign(progress, { terminalStarted: "unknown", jobFile: launch.jobFile, title: launch.title, space, tab });
 		const labels = ["--label", `herdr.space=${space}`, "--label", `herdr.tab=${tab}`];
-		const program = ["--", launch.executable, ...launch.argv];
-		// By default hc ends a terminal together with its parent. A review goes on when its coordinator has ended.
-		const lifetime = ["--bg", "--outlive-parent"];
-		const { address } = await herdrJson("hc", "run", ...lifetime, "--json", "--cwd", launch.cwd, ...labels, ...program);
+		// hc allows 32 characters. The start of the random job ID is enough to tell jobs apart.
+		const name = `review-${jobId.slice(0, 25)}`;
+		const { address } = await startTerminal(name, launch, labels, progress);
 		if (!address) {
 			fail("HERDR_FAILED", "hc run did not return a terminal address.");
 		}
