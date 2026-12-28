@@ -71,9 +71,21 @@ Only `accepted`, `active`, `waiting`, or `completed` confirms that Pi accepted t
 
 `result` returns the visible answer for a completed job, not the transcript. Match the job ID, attempt, and revision before combining results. The freshness value describes the check at completion.
 
+### Who controls the reviewer?
+
+You can run a reviewer yourself and use the original chat just to discuss findings. You can also ask the coordinator to manage some reviews and leave others to you. You don't need a terminal manager. To hand a review back later, give the coordinator the job file and say what you want it to do next.
+
+For example, “Take over the review of #17 and check the report. Leave #18 open for me.” The coordinator can read #17's saved result without starting another review. It won't take control of #18.
+
 ### After a review is completed
 
-A completed review stays open in Pi, and its worktree stays on disk. These commands never change its status or result.
+Completing a report leaves Pi open and the worktree on disk. A coordinator normally closes reviewers it launched and still manages after collecting their reports, unless an approved fix is about to start there. You can [leave review mode](reference.md#end-a-review) without closing Pi.
+
+For a small fix, the reviewer can start with the report in the same worktree. Give larger or riskier work to a fresh implementer. Check the actual changes either way. High-risk fixes need an independent review before merge.
+
+The CLI doesn't request fixes or track them in `result`. Report the fix separately with the job ID, reviewed revision, changes, checks and anything still open.
+
+These commands never change the review's status or result:
 
 - `reopen` opens the saved conversation again, without a new review. Use `--prepare` to get the launch instructions instead. It also works for a review that stopped early.
 - `end` asks the Pi that shows the review to quit, and waits until it has. It refuses with `session-busy` while Pi is working, runs a command that you started with `!`, has a question open or holds an unsent message. It also refuses when you started the review with `/review`, because that would close your own Pi. `wasOpen` tells whether there was anything to close.
