@@ -6,10 +6,10 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Changed
 
-- `/end-review` asks which model and thinking level should continue when you stay in the review's worktree. Before, it silently switched to Pi's default.
+- `/end-review` asks which model and thinking level should continue when you stay in the review's worktree. Before, it silently switched to Pi's default. If Pi refuses the model, you stay in the review and can choose another.
 - The choices of `/end-review` now say where you go and whether the findings come along, such as **Back to my chat with the findings** instead of **Return and summarize**. See [End a review](docs/reference.md#end-a-review).
 - A review without an earlier conversation, such as one from the CLI, no longer offers to return without the findings. That led to an empty conversation. The choices there are **Fix the findings** and **Tell Pi what to fix**.
-- `/review settings` and `/end-review` use Pi's own model and thinking pickers. They start with your scoped models, and Tab shows all. To unset a value in the settings, use **Clear model** or **Clear thinking**.
+- `/review settings` and `/end-review` use Pi's own model and thinking pickers. They start with your scoped models, and Tab shows all. In a review's worktree that you trust, only `--models` and your own Pi settings decide which models come first, not those of the reviewed change. To unset a value in the settings, use **Clear model** or **Clear thinking**.
 - Pi no longer warns about routine events: a base branch that moved, unpushed commits, an ignored path that you named, or files that changed because you fixed the findings. `pi-review result` still reports `stale` when the base branch moved.
 - If a pull request, issue or branch changed during its review, the warning now says so in plain words instead of `Review freshness: stale`.
 - The command that reopens a review now appears in the start message instead of in a separate warning.
