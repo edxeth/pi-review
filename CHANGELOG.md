@@ -2,6 +2,14 @@
 
 Changes since this project branched from [Earendil Works' pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb).
 
+## [Unreleased]
+
+### Changed
+
+- Pi no longer warns about routine events: a base branch that moved, unpushed commits, an ignored path that you named, or files that changed because you fixed the findings. `pi-review result` still reports `stale` when the base branch moved.
+- If a pull request, issue or branch changed during its review, the warning now says so in plain words instead of `Review freshness: stale`.
+- The command that reopens a review now appears in the start message instead of in a separate warning.
+
 ## [0.2.0] - 2026-12-28
 
 ### New Features

@@ -4,7 +4,6 @@ import {
 	gitRaw,
 	hasCommit,
 	identify,
-	ignoredPaths,
 	inspect,
 	mergeBase,
 	pinRemoteRefs,
@@ -27,6 +26,9 @@ import { TargetError } from "./process.mjs";
 export { assertSafeCheckout, changesSince, git, identify, inspect, snapshot } from "./git.mjs";
 export { cancellation, TargetError } from "./process.mjs";
 export { inTurn } from "./turn.mjs";
+
+/** A fact, not a problem, so Pi does not show it as a warning. */
+export const MERGED_NOTICE = "This pull request is merged. It is compared with the base commit that GitHub recorded.";
 
 const DEFAULT_COMMIT_LIMIT = 200;
 
@@ -92,12 +94,10 @@ const RESOLVERS = {
 
 	folder: async ({ cwd, identity: { root, commonDir, head }, request }) => {
 		const paths = await resolvePaths(cwd, root, commonDir, request.paths);
-		const ignored = await ignoredPaths(root, paths);
 		return {
 			head,
 			paths,
 			snapshot: await snapshot(root),
-			notices: ignored.map((item) => `Git ignores ${item}. It is included because you named it.`),
 		};
 	},
 
@@ -147,9 +147,7 @@ const RESOLVERS = {
 		const merged = pr.state === "merged";
 		const base = merged ? pr.reportedBase : liveBase;
 		if (merged) {
-			notices.push("This pull request is merged. It is compared with the base commit that GitHub recorded.");
-		} else if (pr.reportedBase !== liveBase) {
-			notices.push("GitHub's recorded base commit is older than the base branch. The live branch is used.");
+			notices.push(MERGED_NOTICE);
 		}
 		const complete = (await hasCommit(root, pr.head)) && (await hasCommit(root, base));
 		if (!complete && !context.dryRun) {
@@ -243,12 +241,20 @@ async function locate({ identity: { root }, request }) {
 
 /** See targets.d.mts. */
 export async function checkFreshness(cwd, resolved) {
+	return freshnessOf(await checkTarget(cwd, resolved));
+}
+
+/** See targets.d.mts. */
+export const freshnessOf = (state) => (state === "base-moved" ? "stale" : state);
+
+/** See targets.d.mts. */
+export async function checkTarget(cwd, resolved) {
 	try {
 		const { root, commonDir } = await identify(cwd);
 		if (commonDir !== resolved.commonDir) {
 			return "unknown";
 		}
-		return (await isCurrent(root, resolved)) ? "current" : "stale";
+		return await compareTarget(root, resolved);
 	} catch (error) {
 		if (error instanceof TargetError) {
 			return "unknown";
@@ -257,42 +263,56 @@ export async function checkFreshness(cwd, resolved) {
 	}
 }
 
-async function isCurrent(root, resolved) {
-	const { kind, head, base, sourceRef, baseRef, number } = resolved;
+const unlessBaseMoved = (same) => (same ? "current" : "base-moved");
+
+async function compareTarget(root, resolved) {
+	const { kind, head, base, sourceRef, baseRef } = resolved;
 	if (kind === "uncommitted" || kind === "folder") {
-		return (await snapshot(root)) === resolved.snapshot;
+		return (await snapshot(root)) === resolved.snapshot ? "current" : "stale";
 	}
 	if (!(await hasCommit(root, head))) {
 		throw new TargetError("MISSING_HISTORY", "The reviewed commit is not in this repository.");
 	}
 	if (kind === "commit") {
-		return true;
+		return "current";
 	}
 	if (kind === "branch") {
-		return (await localRefIs(root, sourceRef, head)) && localRefIs(root, baseRef, base);
+		return (await localRefIs(root, sourceRef, head)) ? unlessBaseMoved(await localRefIs(root, baseRef, base)) : "stale";
 	}
 
 	const [host, owner, name] = resolved.repo.split("/");
 	const repo = { host, owner, name };
 	const source = remoteSource(repo, resolved.remoteName);
-	if (kind === "issue") {
-		if ((await readIssue(root, repo, number)).body !== resolved.body) {
-			return false;
-		}
-		if (!resolved.remote) {
-			return localRefIs(root, sourceRef, head);
-		}
-		return (await remoteRefs(root, source, [sourceRef])).get(sourceRef) === head;
+	return kind === "issue"
+		? compareIssue(root, repo, source, resolved)
+		: comparePullRequest(root, repo, source, resolved);
+}
+
+async function compareIssue(root, repo, source, { number, body, remote, head, sourceRef }) {
+	if ((await readIssue(root, repo, number)).body !== body) {
+		return "stale";
 	}
+	// The code that an issue is checked against is its base, usually the default branch.
+	return unlessBaseMoved(
+		remote
+			? (await remoteRefs(root, source, [sourceRef])).get(sourceRef) === head
+			: await localRefIs(root, sourceRef, head),
+	);
+}
+
+async function comparePullRequest(root, repo, source, { number, state, head, base, sourceRef, baseRef }) {
 	const [pr, live] = await Promise.all([
 		readPullRequest(root, repo, number),
 		remoteRefs(root, source, [sourceRef, baseRef]),
 	]);
-	const wasMerged = resolved.state === "merged";
+	const wasMerged = state === "merged";
 	if (pr.head !== head || `refs/heads/${pr.baseBranch}` !== baseRef || (pr.state === "merged") !== wasMerged) {
-		return false;
+		return "stale";
 	}
-	return live.get(sourceRef) === head && (wasMerged || live.get(baseRef) === base);
+	if (live.get(sourceRef) !== head) {
+		return "stale";
+	}
+	return unlessBaseMoved(wasMerged || live.get(baseRef) === base);
 }
 
 // Without a ref the revision was a commit ID, which cannot move.

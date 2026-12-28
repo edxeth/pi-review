@@ -215,7 +215,21 @@ export function resolveTarget(
  * when the merge base stays the same. "unknown": it could not be checked, for example because the remote is unavailable.
  * For uncommitted and folder targets, cwd must be the reviewed checkout. Otherwise any checkout of the repository works.
  */
-export function checkFreshness(cwd: string, resolved: Resolved): Promise<"current" | "stale" | "unknown">;
+export function checkFreshness(cwd: string, resolved: Resolved): Promise<Freshness>;
+
+export type Freshness = "current" | "stale" | "unknown";
+
+/** "base-moved": only the base branch moved, or for an issue the branch that it is checked against. */
+export type TargetState = Freshness | "base-moved";
+
+/** Like `checkFreshness`, but tells a moved base from a change to what was reviewed. */
+export function checkTarget(cwd: string, resolved: Resolved): Promise<TargetState>;
+
+/** The freshness that job results record, which counts a moved base as "stale". */
+export function freshnessOf(state: TargetState): Freshness;
+
+/** The notice of a merged pull request. It is a fact, not a problem. */
+export const MERGED_NOTICE: string;
 
 /**
  * Fingerprint HEAD, branch, index and the content of changed and untracked files, including those in submodules and

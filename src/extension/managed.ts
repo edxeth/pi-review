@@ -21,10 +21,11 @@ import {
 	writeStatus,
 } from "../jobs/jobs.mjs";
 import type { Job } from "../jobs/jobs.mjs";
-import { checkFreshness, snapshot, TargetError } from "../targets/targets.mjs";
+import { checkFreshness, checkTarget, freshnessOf, snapshot, TargetError } from "../targets/targets.mjs";
 import { scopedFixes } from "./fix.ts";
 import { reviewAt, reviewWidget } from "./previews.ts";
 import { trackOpenSession } from "./open-session.ts";
+import { changeWarning } from "./report.ts";
 import type { Outcome } from "./report.ts";
 import { currentSelection, mayUseProjectModel, replaceProjectModel } from "./settings-ui.ts";
 
@@ -307,13 +308,18 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			const job = await loadJob(file);
 			await adopt(ctx, job);
 			ctx.ui.notify("Reopened " + reviewAt(job), "info");
-			const freshness = await checkFreshness(job.origin.root, job.target);
+			const freshness = await checkTarget(job.origin.root, job.target);
 			reopened = { freshness };
-			if (freshness !== "current") {
-				ctx.ui.notify("Review freshness: " + freshness + ". Recheck the findings before acting.", "warning");
+			const changed = changeWarning(job.target.kind, freshness);
+			if (changed) {
+				ctx.ui.notify(changed, "warning");
 			}
 			await verifyJob(job, { resume: true });
 		} catch (error) {
+			// Fixing the findings changes these files, so that is no reason to doubt them.
+			if (error instanceof JobError && error.code === "checkout-changed") {
+				return;
+			}
 			const message = error instanceof Error ? error.message : String(error);
 			const warning = "Recheck the findings before acting: " + message;
 			reopened = { ...reopened, warning };
@@ -361,16 +367,6 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			}
 			const job = await loadJob(file);
 			const launch = await launchFor(job);
-			const sessionFile = ctx.sessionManager.getSessionFile();
-			if (saved && sessionFile && event.previousSessionFile && existsSync(event.previousSessionFile)) {
-				// Pi replaces an info notice with the next one. A warning stays in the conversation.
-				ctx.ui.notify(
-					"Your earlier conversation is saved. Use /end-review to return to it." +
-						"\n/resume does not list this review. To reopen it later, run:\n" +
-						reopenCommand(launch, sessionFile),
-					"warning",
-				);
-			}
 			if (refusal) {
 				throw new Error(refusal);
 			}
@@ -483,19 +479,28 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		if (phase === "failed" && noEvidence) {
 			ctx.ui.notify("The agent answered without looking at the code. Review incomplete.", "error");
 		}
-		const freshness = await checkFreshness(job.origin.root, job.target);
-		if (freshness !== "current") {
-			ctx.ui.notify("Review freshness: " + freshness + ". Verify before acting.", "warning");
+		const state = await checkTarget(job.origin.root, job.target);
+		const changed = changeWarning(job.target.kind, state);
+		if (changed) {
+			ctx.ui.notify(changed, "warning");
 		}
 		const status = await readStatus(job);
 		const conclude = async (
 			ended: "completed" | "cancelled" | "failed",
 			facts: { code: string | null; message?: string; snapshot?: string | null },
 		) => {
-			pi.appendEntry(outcomeMarker, { phase: ended, code: facts.code ?? undefined, freshness } satisfies Outcome);
+			pi.appendEntry(outcomeMarker, {
+				phase: ended,
+				code: facts.code ?? undefined,
+				freshness: state,
+			} satisfies Outcome);
 			await writeStatus(job, ended, { ...detail, ...facts });
 		};
-		const detail = { freshness, replyModel: reply?.model ?? null, stopReason: reply?.stopReason ?? null };
+		const detail = {
+			freshness: freshnessOf(state),
+			replyModel: reply?.model ?? null,
+			stopReason: reply?.stopReason ?? null,
+		};
 		if (phase === "completed" && reply) {
 			// Only the visible final answer is shared with the coordinator. A retry gets its own file.
 			const artifact = {
