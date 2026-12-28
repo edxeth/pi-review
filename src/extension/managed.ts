@@ -21,7 +21,8 @@ import {
 	writeStatus,
 } from "../jobs/jobs.mjs";
 import type { Job } from "../jobs/jobs.mjs";
-import { checkFreshness } from "../targets/targets.mjs";
+import { checkFreshness, snapshot, TargetError } from "../targets/targets.mjs";
+import { scopedFixes } from "./fix.ts";
 import { trackOpenSession } from "./open-session.ts";
 import type { Outcome } from "./report.ts";
 import { currentSelection, mayUseProjectModel, replaceProjectModel } from "./settings-ui.ts";
@@ -197,6 +198,18 @@ function provenance({ followUp, full, selection: { profile } }: Job) {
 	};
 }
 
+/** The state of the checkout after a review, or null when it cannot be read. The report does not depend on it. */
+async function leftBehind({ checkout }: Job) {
+	try {
+		return await snapshot(checkout.root);
+	} catch (error) {
+		if (error instanceof TargetError) {
+			return null;
+		}
+		throw error;
+	}
+}
+
 /** Tell the user when a review covers less than its target. */
 function scopeNotice({ followUp, target }: Job) {
 	if (followUp) {
@@ -235,12 +248,17 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 	let blocked = false;
 	let reply: { model: string; stopReason: string; text: string } | undefined;
 	pi.registerFlag("review-job", { type: "string", description: "Start a prepared pi-review job by absolute path." });
+	const fixes = scopedFixes(pi, outcomeMarker);
 	// First, so that the record exists before a review starts.
-	const tracker = trackOpenSession(pi, (event, ctx) => {
-		const flag = pi.getFlag("review-job");
-		const starts = event.reason === "startup" && !ctx.sessionManager.getEntries().some((e) => e.type === "message");
-		return sessionJob(ctx) ?? (starts && typeof flag === "string" ? flag : undefined);
-	});
+	const tracker = trackOpenSession(
+		pi,
+		(event, ctx) => {
+			const flag = pi.getFlag("review-job");
+			const starts = event.reason === "startup" && !ctx.sessionManager.getEntries().some((e) => e.type === "message");
+			return sessionJob(ctx) ?? (starts && typeof flag === "string" ? flag : undefined);
+		},
+		fixes,
+	);
 	pi.on("input", async () => (blocked ? { action: "handled" } : { action: "continue" }));
 	const adopt = async (ctx: ExtensionContext, job: Job) => {
 		current = job;
@@ -471,7 +489,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		const status = await readStatus(job);
 		const conclude = async (
 			ended: "completed" | "cancelled" | "failed",
-			facts: { code: string | null; message?: string },
+			facts: { code: string | null; message?: string; snapshot?: string | null },
 		) => {
 			pi.appendEntry(outcomeMarker, { phase: ended, code: facts.code ?? undefined, freshness } satisfies Outcome);
 			await writeStatus(job, ended, { ...detail, ...facts });
@@ -503,7 +521,11 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				throw error;
 			}
 		}
-		await conclude(phase, { code: phase === "failed" && noEvidence ? "NO_SOURCE_READ" : null });
+		// A review may leave files behind. A later fix must be able to tell them from edits that came afterwards.
+		await conclude(phase, {
+			code: phase === "failed" && noEvidence ? "NO_SOURCE_READ" : null,
+			snapshot: phase === "completed" ? await leftBehind(job) : null,
+		});
 	});
 	pi.on("session_shutdown", async () => {
 		const interrupted = pending;
@@ -523,6 +545,8 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				...selected,
 			});
 		},
+		/** The requested fix that `/end-review` was called for, or undefined when a person called it. */
+		takeFix: (args: string) => fixes.take(args),
 		/** The job of this session, or undefined outside a managed review. */
 		currentJob: () => current,
 		/** How the review in this conversation ended, with what was found out when it was reopened. */

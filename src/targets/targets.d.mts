@@ -231,6 +231,15 @@ export function snapshot(cwd: string): Promise<string>;
 export function inspect(cwd: string): Promise<{ readonly snapshot: string; readonly clean: boolean }>;
 
 /**
+ * Files whose working copy differs from a commit, also when the change is staged or committed since, and untracked files.
+ * Each has a digest of its present content, so two readings tell what changed between them. Ignored files are left out.
+ *
+ * @param revision - Full commit ID.
+ * @returns Content digests by path relative to the checkout root.
+ */
+export function changesSince(cwd: string, revision: string): Promise<ReadonlyMap<string, string>>;
+
+/**
  * List every open PR or issue, every local and remote-tracking branch, or the latest commits of HEAD.
  *
  * @param options.repo - GitHub repository, for pr and issue.

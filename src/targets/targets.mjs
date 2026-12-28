@@ -24,7 +24,7 @@ import {
 } from "./github.mjs";
 import { TargetError } from "./process.mjs";
 
-export { assertSafeCheckout, git, identify, inspect, snapshot } from "./git.mjs";
+export { assertSafeCheckout, changesSince, git, identify, inspect, snapshot } from "./git.mjs";
 export { cancellation, TargetError } from "./process.mjs";
 export { inTurn } from "./turn.mjs";
 

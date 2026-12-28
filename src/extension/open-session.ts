@@ -1,22 +1,25 @@
 import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import { setTimeout as delay } from "node:timers/promises";
 import { JobError, loadJob, worktreeJob } from "../jobs/jobs.mjs";
+import type { Job } from "../jobs/jobs.mjs";
 import { answerCloseRequest, forgetSession, recordSession, takeCloseRequest } from "../jobs/sessions.mjs";
 import type { OpenSession } from "../jobs/sessions.mjs";
+import type { scopedFixes } from "./fix.ts";
 
 const CHECK_MS = 500;
 /** The result is readable a moment before Pi has settled. Do not refuse a request that comes right then. */
 const SETTLE_MS = 3000;
 
 /**
- * Record which job this Pi session has open, and let `pi-review end` close it. Closing goes through Pi itself, so it
- * works in any terminal and can be refused while the user is in the middle of something.
+ * Record which job this Pi session has open, let `pi-review end` close it, and pass on requested fixes. Both go through
+ * Pi itself, so they work in any terminal and can be refused while the user is in the middle of something.
  *
  * @param conversationOf - The job file of the review whose conversation this session shows.
  */
 export function trackOpenSession(
 	pi: ExtensionAPI,
 	conversationOf: (event: SessionStartEvent, ctx: ExtensionContext) => string | undefined,
+	fixes: ReturnType<typeof scopedFixes>,
 ) {
 	const open: Array<OpenSession> = [];
 	let timer: NodeJS.Timeout | undefined;
@@ -41,27 +44,34 @@ export function trackOpenSession(
 		}
 	};
 
+	const activity = (ctx: ExtensionContext) =>
+		!ctx.isIdle() || ctx.hasPendingMessages() ? "Pi is still working on a later message" : userActivity(ctx);
+
+	const settledActivity = async (ctx: ExtensionContext) => {
+		for (const end = Date.now() + SETTLE_MS; !ctx.isIdle() && Date.now() < end;) {
+			await delay(100);
+		}
+		return activity(ctx);
+	};
+
 	const refusal = async (ctx: ExtensionContext, jobFile: string) => {
 		// Both the launch and the reopening command name the job. Without it, the user opened this Pi for something else.
 		if (!process.argv.includes(jobFile)) {
 			return "it was opened from another Pi conversation. Use /end-review there, or close that Pi yourself";
 		}
-		for (const end = Date.now() + SETTLE_MS; !ctx.isIdle() && Date.now() < end;) {
-			await delay(100);
-		}
-		if (!ctx.isIdle() || ctx.hasPendingMessages()) {
-			return "Pi is still working on a later message";
-		}
-		return userActivity(ctx);
+		return fixes.isActive() ? "a requested fix is not finished" : settledActivity(ctx);
 	};
 
-	const check = async (ctx: ExtensionContext, session: OpenSession, jobFile: string) => {
+	const check = async (ctx: ExtensionContext, session: OpenSession, job: Job) => {
 		const request = await takeCloseRequest(session);
 		// The session can end during each wait. Its context is unusable then, and the sender sees that it is gone.
-		if (!request || !timer) {
+		if (!timer) {
 			return;
 		}
-		const reason = await refusal(ctx, jobFile);
+		if (!request) {
+			return fixes.check(job, session, () => settledActivity(ctx), activity);
+		}
+		const reason = await refusal(ctx, job.file);
 		if (!timer) {
 			return;
 		}
@@ -87,17 +97,21 @@ export function trackOpenSession(
 			if (!jobFile) {
 				return;
 			}
-			const session = await record((await loadJob(jobFile)).id, true);
+			const job = await loadJob(jobFile);
+			const session = await record(job.id, true);
 			timer = setInterval(() => {
 				if (checking) {
 					return;
 				}
 				checking = true;
-				check(ctx, session, jobFile)
+				check(ctx, session, job)
 					.catch((error: unknown) => {
 						if (timer) {
 							clearInterval(timer);
-							ctx.ui.notify("pi-review can no longer close this review from outside: " + String(error), "warning");
+							ctx.ui.notify(
+								"pi-review can no longer close or fix this review from outside: " + String(error),
+								"warning",
+							);
 						}
 					})
 					.finally(() => {
