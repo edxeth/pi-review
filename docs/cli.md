@@ -81,6 +81,8 @@ pi-review fix JOB_FILE --result --id ID
 
 Use a completed review with its reviewer still open. If you closed it, `reopen` the saved conversation first. A request returns a separate fix ID. Acceptance is not completion. Read the outcome by ID, or omit the ID for the latest request. `result JOB_FILE` still returns the original report.
 
+While `phase` is `requested` or `active`, the fix is in progress. `waiting` means Pi has a dialog open. Final phases are `completed`, `refused`, `cancelled`, `failed` and `interrupted`. Only `completed` has an answer. The outcome lists new `commits` and changed `files` when available. It includes changes by anyone during the fix and excludes ignored files.
+
 The reviewer starts from the report and your scope in the same worktree, not the full investigation. A scope is an instruction, not a sandbox. Review the actual local changes, tests and remaining findings before publishing. A failed or interrupted turn may have left edits. If delivery is uncertain, check the latest request before trying again.
 
 If the reviewer reports intervening edits, inspect them before using `--accept-changes`. If you continued the conversation, account for those decisions in the scope before using `--accept-messages`. Neither option overrides a busy session, a draft or a different checkout.
