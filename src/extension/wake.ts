@@ -23,6 +23,7 @@ export function wakeOnJobs(pi: ExtensionAPI, { readFix }: { readonly readFix?: R
 	let coordinator = { sessionId: "" };
 	let check = Promise.resolve();
 	let checking = false;
+	let warned = false;
 	/** Pi has a question open for the user. */
 	let asking = false;
 	/** The user stopped the last run. Only the user continues then. */
@@ -87,10 +88,14 @@ export function wakeOnJobs(pi: ExtensionAPI, { readFix }: { readonly readFix?: R
 			}
 			checking = true;
 			check = wake(ctx)
+				.then(() => {
+					warned = false;
+				})
 				.catch((error: unknown) => {
-					if (timer) {
-						clearInterval(timer);
-						ctx.ui.notify("pi-review can no longer report on reviews here: " + String(error), "warning");
+					// Keep the receiver live: a transient read failure must not silence existing subscriptions.
+					if (timer && !warned) {
+						warned = true;
+						ctx.ui.notify("pi-review couldn't check for updates. Retrying: " + String(error), "warning");
 					}
 				})
 				.finally(() => {

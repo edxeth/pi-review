@@ -1,6 +1,7 @@
 // The coordinator is a real Pi session with an offline model. Only its terminal is simulated.
 import assert from "node:assert/strict";
-import { mkdir, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,6 +15,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { wakeOnJobs } from "../src/extension/wake.ts";
 import { prepareJob, writeStatus } from "../src/jobs/jobs.mjs";
+import { requireState } from "../src/jobs/state.mjs";
 import { waitForJobs } from "../src/jobs/wait.mjs";
 import { acknowledge, isWatchedByOthers, unwatchJobs, watchJobs } from "../src/jobs/wake.mjs";
 import { settled, until } from "./support/held-git.mjs";
@@ -105,6 +107,51 @@ test("news starts one turn in an idle session, and an unsent message stays", asy
 	assert.ok(pi.wakes()[1].endsWith(second.id + ": waiting"));
 	assert.equal(pi.terminal.draft, "please do NOT touch auth, only ");
 	assert.deepEqual(pi.terminal.notices, []);
+});
+
+test("a temporary failure reading watches warns once and delivers missed news after recovery", async (t) => {
+	const s = await reviews(t, 1);
+	const [job] = s.jobs;
+	const pi = await coordinator(t, s);
+	pi.faux.setResponses([fauxAssistantMessage("Noted")]);
+	await watchJobs([job], pi.id);
+	const directory = join(await requireState(job.id), "watches");
+	// A file in place of the directory makes reads fail even under a privileged test runner.
+	await rename(directory, directory + ".saved");
+	await writeFile(directory, "");
+	await until(() => pi.terminal.notices.length > 0, "a warning about the failed read");
+	await finish(job);
+	await delay(QUIET_MS);
+	assert.equal(pi.terminal.notices.length, 1);
+	assert.deepEqual(pi.wakes(), []);
+	await rm(directory);
+	await rename(directory + ".saved", directory);
+	await until(() => pi.wakes().length === 1, "the completion after the watch directory returns");
+	assert.ok(pi.wakes()[0].includes(job.id));
+	assert.equal(pi.terminal.notices.length, 1);
+});
+
+test("notification registration identifies jobs that Pi has not accepted yet", async (t) => {
+	const s = await reviews(t, 1);
+	const pi = await coordinator(t, s);
+	const { job } = await prepareJob(s.repo, { kind: "branch", ref: "feature", base: "main" }, options);
+	const script = join(import.meta.dirname, "../skills/review/scripts/review.mjs");
+	const cli = (...args) =>
+		JSON.parse(
+			execFileSync(script, [...args, "--json"], {
+				cwd: s.repo,
+				env: { ...process.env, PI_SESSION_ID: pi.id.sessionId },
+				encoding: "utf8",
+			}),
+		);
+	// Register asynchronously: Pi and the CLI need to exchange the session ID.
+	await watchJobs(s.jobs, pi.id);
+	const result = cli("wait", job.file, s.jobs[0].file, "--notify");
+	assert.equal(result.notifies, true);
+	assert.deepEqual(result.unaccepted, [{ id: job.id, phase: "prepared" }]);
+	assert.equal(await isWatchedByOthers(job), true);
+	cli("wait", job.file, "--release");
+	assert.equal(await isWatchedByOthers(job), false);
 });
 
 test("news waits for an open question and for the user after a stopped turn", async (t) => {

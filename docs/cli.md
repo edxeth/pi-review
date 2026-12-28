@@ -101,7 +101,9 @@ A notification isn't the report. Read `result JOB_FILE` or `fix JOB_FILE --resul
 
 ### Optional notifications
 
-From a coordinating Pi session, `wait JOB_A JOB_B --notify` asks pi-review to notify that session when a job needs attention. If it returns `notifies: false`, use ordinary `wait` instead. When a user takes over, `wait JOB_A --release` stops your notifications for that job without closing the reviewer. Other coordinators keep theirs. Use `wait` or `status` to catch up if your session ends.
+From a coordinating Pi session, `wait JOB_A JOB_B --notify` asks pi-review to notify that session when a job needs attention. If it returns `notifies: false`, use ordinary `wait` instead. Registration doesn't prove startup. `unaccepted` lists jobs still in `prepared` or `launched`. They can stop before Pi accepts them without generating a notification. Check their status before relying on notifications.
+
+When a user takes over, `wait JOB_A --release` stops your notifications for that job without closing the reviewer. Other coordinators keep theirs. A plain shell can't release another session's subscription. If `end` refuses, have each watching coordinator release its own subscription first. Use `wait` or `status` to catch up if your session ends.
 
 ### Who controls the reviewer?
 

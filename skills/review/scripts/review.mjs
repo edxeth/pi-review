@@ -432,7 +432,7 @@ const jobCommands = {
 	reopen: async (job, values) => openJob(job, await reopenFor(job), values, true),
 	end: async (job) => {
 		if (await isWatchedByOthers(job, caller)) {
-			invalid("Another coordinator is watching this review. Use wait JOB_FILE --release to leave it open.");
+			invalid("Another coordinator is watching this review. Ask it to run wait JOB_FILE --release before closing.");
 		}
 		const wasOpen = await endConversation(job);
 		await unwatchJobs([job], caller);
@@ -452,7 +452,13 @@ async function wait(refs, values) {
 	const timeoutMs = waitTimeout(values.timeout);
 	const jobs = await Promise.all(refs.map((file) => loadJob(resolve(file))));
 	if (values.notify) {
-		return display(await watchJobs(jobs, caller), values.json);
+		const subscription = await watchJobs(jobs, caller);
+		// Subscribing doesn't prove the launch worked. Pi can be waiting for trust before it records any activity.
+		const { pending } = await waitForJobs(jobs, { timeoutMs: 0 });
+		const unaccepted = pending
+			.filter(({ phase }) => phase === "prepared" || phase === "launched")
+			.map(({ id, phase }) => ({ id, phase }));
+		return display({ ...subscription, unaccepted }, values.json);
 	}
 	if (values.release) {
 		await unwatchJobs(jobs, caller);
