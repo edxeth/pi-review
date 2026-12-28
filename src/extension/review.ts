@@ -588,23 +588,67 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		return true;
 	}
 
-	/** Return to where the review started, with the earlier model settings. Returns false when the user cancels. */
-	async function leave(ctx: ExtensionCommandContext, state: ReviewSessionState, summarize: boolean) {
+	/**
+	 * Return to where the review started, with the earlier model settings or with `selection`. Returns false when the user
+	 * cancels.
+	 */
+	async function leave(
+		ctx: ExtensionCommandContext,
+		state: ReviewSessionState,
+		summarize: boolean,
+		selection?: Selection,
+	) {
+		if (selection) {
+			await applySelection(pi, ctx, selection);
+		}
 		if (state.mode !== "current") {
 			if (!state.originId) {
 				throw new Error("No saved review origin. Stay in this session.");
 			}
-			if (!(await returnWithWarning(ctx, state.originId, state, summarize))) {
+			// Otherwise session_tree restores the earlier model.
+			navigating = selection !== undefined;
+			const returned = await returnWithWarning(ctx, state.originId, state, summarize).finally(() => {
+				navigating = false;
+			});
+			if (!returned) {
 				ctx.ui.notify(CANCELLED_END, "info");
 				return false;
 			}
 		}
 		// Tree navigation normally restored the model in session_tree. Current mode has no navigation.
-		if (active && state.original) {
+		if (!selection && active && state.original) {
 			await restoreSelection(pi, ctx, state.original);
 		}
 		record(ctx, { active: false });
 		return true;
+	}
+
+	/** Start a requested fix: like "Return and fix findings", but with the model of the review and only this prompt. */
+	async function enterFix(ctx: ExtensionCommandContext, job: Job, selection: Selection, prompt: string) {
+		// Not only on this branch: an earlier fix has left the branch of the review.
+		const review = ctx.sessionManager
+			.getEntries()
+			.filter(isReviewState)
+			.filter(({ data }) => data?.active && data.jobId === job.id)
+			.at(-1)?.data;
+		if (!review) {
+			throw new Error("This conversation does not show where the review started.");
+		}
+		const previous = currentSelection(ctx, pi);
+		try {
+			if (!(await leave(ctx, review, false, selection))) {
+				throw new Error("Another extension kept Pi in the review.");
+			}
+			const { model, thinking } = currentSelection(ctx, pi);
+			if (model !== selection.model || thinking !== selection.thinking) {
+				throw new Error("The session uses " + model + " with thinking " + thinking + ", not the model of the review.");
+			}
+		} catch (error) {
+			await restoreSelection(pi, ctx, previous);
+			throw error;
+		}
+		// Not queued behind another message: Pi then refuses it, and the fix is recorded as not started.
+		pi.sendUserMessage(prompt + fixLocation(job));
 	}
 
 	async function finish(ctx: ExtensionCommandContext) {
@@ -700,6 +744,18 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	});
 	pi.registerCommand("end-review", {
 		description: "Finish a review or investigation and return to your original model",
-		handler: (_args, ctx) => run(ctx, () => finish(ctx)),
+		handler: async (args, ctx) => {
+			const startFix = managed.takeFix(args);
+			if (!startFix) {
+				return run(ctx, () => finish(ctx));
+			}
+			const reason = busy ? "a review command is running" : undefined;
+			busy = true;
+			try {
+				await startFix(ctx, enterFix, reason);
+			} finally {
+				busy = reason !== undefined;
+			}
+		},
 	});
 }

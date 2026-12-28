@@ -128,6 +128,17 @@ export type JobErrorCode =
 	| "checkout-moved"
 	/** Files in the checkout changed since preparation. */
 	| "checkout-changed"
+	/** The stored report is missing or belongs to something else. */
+	| "result-invalid"
+	/** No Pi shows the review, so it cannot take a request. */
+	| "session-closed"
+	/** An earlier fix in this checkout has not settled. */
+	| "fix-active"
+	| "fix-not-found"
+	/** The user wrote in the review's conversation since its report or last fix. */
+	| "conversation-changed"
+	/** The model of the review cannot be used now. */
+	| "model-unavailable"
 	| "job-not-found"
 	| "job-invalid"
 	| "job-version"
@@ -139,11 +150,17 @@ export type JobErrorCode =
 
 /** Failure of this module. Failures of targets.mjs pass through with their own codes. */
 export class JobError extends Error {
-	constructor(code: JobErrorCode, message: string, context?: { jobId?: string; phase?: string; cause?: unknown });
+	constructor(
+		code: JobErrorCode,
+		message: string,
+		context?: { jobId?: string; phase?: string; fixId?: string; cause?: unknown },
+	);
 	readonly code: JobErrorCode;
 	readonly jobId?: string;
 	/** The phase that refused the operation. */
 	readonly phase?: string;
+	/** The fix that was refused, or that is in the way. */
+	readonly fixId?: string;
 }
 
 /**
