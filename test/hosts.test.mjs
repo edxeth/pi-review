@@ -45,9 +45,16 @@ async function coordinator(t, setting = {}) {
 		const all = JSON.parse(await readFile(stateFile, "utf8")).calls;
 		return all.filter(({ program, args }) => name === program + " " + args[0]);
 	};
+	/** The program in every reviewer's terminal ends. hc keeps the finished terminals. */
+	const endReviewers = async () => {
+		const now = JSON.parse(await readFile(stateFile, "utf8"));
+		now.terminals = now.terminals.map((terminal) => ({ ...terminal, finished: terminal.address !== "t1" }));
+		await writeFile(stateFile, JSON.stringify(now));
+	};
 	return {
 		job,
 		calls,
+		endReviewers,
 		tab: (command, over) => run(piReview, [command, job.file, "--launch"], over),
 		cli: (...args) => run(piReview, [...args, "--json"]),
 	};
@@ -62,11 +69,12 @@ async function complete(job) {
 }
 
 test("a new review and its reopened conversation each get their own named tab in the coordinator's space", async (t) => {
-	const { job, calls, tab, cli } = await coordinator(t, { lag: 2 });
+	const { job, calls, tab, cli, endReviewers } = await coordinator(t, { lag: 2 });
 	const opened = [];
 	for (const command of ["resume", "reopen"]) {
 		if (command === "reopen") {
 			await complete(job);
+			await endReviewers();
 		}
 		const { launch, error } = await cli(command, job.file, "--prepare");
 		assert.equal(error, undefined);
@@ -78,8 +86,9 @@ test("a new review and its reopened conversation each get their own named tab in
 		const { args, caller } = (await calls("hc run")).at(-1);
 		const labels = ["--label", "herdr.space=space-parent", "--label", "herdr.tab=" + result.tab];
 		const program = [launch.executable, ...launch.argv];
-		// No --parent, --no-parent or --outlive-parent: hc makes the calling terminal the parent.
-		assert.deepEqual(args, ["run", "--bg", "--json", "--cwd", job.checkout.root, ...labels, "--", ...program]);
+		// The coordinator stays the parent and gets hc's notices, but the review must survive when the coordinator ends.
+		const lifetime = ["--bg", "--outlive-parent", "--name", "review-" + job.id.slice(0, 25)];
+		assert.deepEqual(args, ["run", ...lifetime, "--json", "--cwd", job.checkout.root, ...labels, "--", ...program]);
 		assert.equal(caller, "t1");
 		opened.push(result);
 		if (command === "resume") {
@@ -94,6 +103,26 @@ test("a new review and its reopened conversation each get their own named tab in
 		(await calls("herdr-app do")).map(({ args }) => args),
 		opened.map(({ tab: id, title }) => ["do", "tab.rename", "--id", id, "--name", title]),
 	);
+});
+
+test("launching again before Pi has recorded itself returns the live terminal instead of starting a second Pi", async (t) => {
+	const { job, tab, endReviewers } = await coordinator(t);
+	const terminals = [];
+	for (const command of ["resume", "reopen"]) {
+		if (command === "reopen") {
+			await complete(job);
+			await endReviewers();
+		}
+		const first = await tab(command);
+		assert.equal(first.error, undefined);
+		const again = await tab(command);
+		assert.deepEqual(
+			[again.exit, again.error.code, again.terminalStarted, again.terminal, again.space, again.tab],
+			[1, "ALREADY_OPEN", "yes", first.terminal, first.space, first.tab],
+		);
+		terminals.push(first.terminal);
+	}
+	assert.deepEqual(terminals, ["t101", "t102"], "nothing else was started, and an ended reviewer frees the job");
 });
 
 test("nothing is started without a Herdr space for the coordinator or when the CLI refuses the job", async (t) => {
