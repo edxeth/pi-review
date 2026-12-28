@@ -749,16 +749,22 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	pi.registerCommand("end-review", {
 		description: "Finish a review or investigation and return to your original model",
 		handler: async (args, ctx) => {
-			const startFix = managed.takeFix(args);
-			if (!startFix) {
+			if (!args.trim()) {
 				return run(ctx, () => finish(ctx));
 			}
-			const reason = busy ? "a review command is running" : undefined;
+			// A delayed command can arrive after its request expired. It must not open the user's menu.
+			const startFix = managed.takeFix(args);
+			if (!startFix) {
+				return;
+			}
+			if (busy) {
+				return startFix(ctx, enterFix, "a review command is running");
+			}
 			busy = true;
 			try {
-				await startFix(ctx, enterFix, reason);
+				await startFix(ctx, enterFix, undefined);
 			} finally {
-				busy = reason !== undefined;
+				busy = false;
 			}
 		},
 	});

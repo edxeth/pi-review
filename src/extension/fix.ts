@@ -247,7 +247,7 @@ export function scopedFixes(pi: ExtensionAPI, outcomeMarker: string) {
 		if (hasNewMessages(ctx, outcomeMarker, record)) {
 			const file = ctx.sessionManager.getSessionFile();
 			const message =
-				"The user wrote in the review since its report or last fix. Read that first, in Pi or in " +
+				"The conversation has messages since the report or last recorded fix. Check them in Pi or in " +
 				file +
 				", and say in the request what still applies";
 			return refuse(fix, "conversation-changed", message);
