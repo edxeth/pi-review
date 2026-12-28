@@ -2,7 +2,7 @@
 
 Changes since this project branched from [Earendil Works' pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-28
 
 ### Changed
 
