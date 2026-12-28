@@ -24,6 +24,8 @@ import type { Selection } from "../settings.mjs";
 import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "./settings-ui.ts";
 import { homeOf, managedReview, launchCommand, reopenCommand, returnHome, switchToJob } from "./managed.ts";
 import type { Home } from "./managed.ts";
+import { wakeOnJobs } from "./wake.ts";
+import { fixResult } from "../jobs/fix.mjs";
 import { withProgress } from "./progress.ts";
 import { finalReport, reportCaveat, reportTitle, summarizeConversation } from "./report.ts";
 
@@ -161,6 +163,7 @@ function fixLocation({ checkout, target }: Job) {
 
 /** Install one pair of commands, with state scoped to this Pi instance. */
 export default function reviewExtension(pi: ExtensionAPI) {
+	wakeOnJobs(pi, { readFix: fixResult });
 	let active: ReviewSessionState | undefined;
 	let busy = false;
 	let navigating = false;
@@ -244,6 +247,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const prompt = await instructions(destination.root, target, guidance, {
 			profile: selection.profile,
 			followUp: job?.followUp,
+			managed: job !== undefined,
 		});
 		if (!originId && mode === "branch") {
 			originId = originHere(ctx);

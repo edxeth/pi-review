@@ -123,7 +123,7 @@ function cli(t) {
 		const { stdout, status, stderr } = spawnSync(join(root, "skill", "scripts", "review.mjs"), ["--json", ...args], {
 			cwd,
 			encoding: "utf8",
-			env: { ...process.env, PI_CODING_AGENT_DIR: agent, HOME: root },
+			env: { ...process.env, PI_SESSION_ID: undefined, PI_CODING_AGENT_DIR: agent, HOME: root },
 		});
 		assert.ok(stdout, stderr);
 		const data = JSON.parse(stdout);
@@ -145,6 +145,62 @@ test("symlinked CLI dry run compares the requested source with its explicit base
 	assert.equal(git("branch", "--show-current"), "main");
 	assert.equal(existsSync(join(root, "agent")), false);
 });
+test("wait observes the prepared job without starting it or assuming a notification host", (t) => {
+	const { run } = cli(t);
+	const { jobFile, id } = run("commit", "HEAD", "--prepare").items[0];
+	const check = run("wait", jobFile, "--timeout", "0");
+	assert.equal(check.status, 0, JSON.stringify(check.error));
+	assert.equal(check.reason, "timeout");
+	assert.deepEqual(check.events, []);
+	assert.equal(check.pending[0].id, id);
+	assert.equal(check.pending[0].phase, "prepared");
+	assert.equal(run("wait", jobFile, "--notify").notifies, false);
+	assert.equal(run("status", jobFile).status.phase, "prepared");
+});
+
+test(
+	"wait returns the ready job without its report, then skips that event on the next wait",
+	{ skip: hasGh ? false : "gh is not installed" },
+	async () => {
+		const { run, push, complete } = await tracker();
+		push("topic");
+		const { items } = await run("issue", "42", "--prepare", "--json");
+		const other = (await run("pr", "7", "--prepare", "--json")).items[0];
+		assert.equal(items[0].phase, "prepared", JSON.stringify(items[0].error));
+		assert.equal(other.phase, "prepared", JSON.stringify(other.error));
+		complete(other, "PRIVATE answer");
+		const args = ["wait", items[0].jobFile, other.jobFile, "--timeout", "0"];
+		const first = await run(...args);
+		assert.equal(first.reason, "attention", first.stdout);
+		assert.deepEqual(
+			first.events.map(({ id, phase }) => [id, phase]),
+			[[other.id, "completed"]],
+		);
+		assert.doesNotMatch(first.stdout, /PRIVATE/);
+		const next = await run(...args, "--after", first.cursor);
+		assert.equal(next.reason, "timeout", next.stdout);
+		assert.deepEqual(next.events, []);
+		assert.equal(next.pending[0].id, items[0].id);
+	},
+);
+
+test("wait rejects missing targets, invalid deadlines and ambiguous notification requests", (t) => {
+	const { run } = cli(t);
+	for (const args of [
+		["wait"],
+		["wait", "job.json", "--timeout", "-1"],
+		["wait", "job.json", "--timeout", "1.5"],
+		["wait", "job.json", "--timeout", "0", "--notify"],
+		["wait", "job.json", "--notify", "--release"],
+		["wait", "job.json", "other.json", "--fix", "A"],
+		["wait", "job.json", "--retry"],
+		["status", "job.json", "--notify"],
+		["commit", "HEAD", "--dry-run", "--after", "cursor"],
+	]) {
+		assert.equal(run(...args).status, 2, args.join(" "));
+	}
+});
+
 test("a failed revision does not discard another prepared job or duplicate it on retry", (t) => {
 	const { git, root, run, head, base } = cli(t);
 	const args = ["commit", "not-present", head, "--prepare", "--worktree-root", join(root, "trees")];
