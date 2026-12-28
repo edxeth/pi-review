@@ -16,9 +16,9 @@ import {
 	THINKING_LEVELS,
 	updateSettings,
 } from "../settings.mjs";
-import type { Choice, Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
-import { pickInTerminal } from "./picker.ts";
-import type { PickerOptions } from "./picker.ts";
+import type { Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
+import { modelRef, pickModel, pickThinking } from "./model-picker.ts";
+import { pick } from "./picker.ts";
 
 /** The part of Pi's extension API that changes the session's model and thinking level. */
 type ModelControls = Pick<ExtensionAPI, "setModel" | "getThinkingLevel" | "setThinkingLevel">;
@@ -173,10 +173,6 @@ export async function replaceProjectModel(
 	const model = findModel(ctx, ref);
 	requireCredentials(ctx, model);
 	await switchTo(pi, ctx, model, undefined);
-}
-
-function modelRef(model: Model<Api>): string {
-	return model.provider + "/" + model.id;
 }
 
 function messageOf(error: unknown): string {
@@ -438,10 +434,10 @@ export async function configureSettings(
 				continue;
 			}
 			const scope: Scope = { type: "profile", id };
-			draft = await editScope(ctx, withChoice(draft, scope, choiceIn(draft, scope) ?? {}), scope, base);
+			draft = await editScope(pi, ctx, withChoice(draft, scope, choiceIn(draft, scope) ?? {}), scope, base);
 			position = "profile:" + id;
 		} else {
-			draft = await editScope(ctx, draft, scopeFor(action), base);
+			draft = await editScope(pi, ctx, draft, scopeFor(action), base);
 		}
 	}
 }
@@ -473,7 +469,13 @@ function mainMenu(ctx: ExtensionContext, draft: Settings, base: Settings, isProj
 	];
 }
 
-async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope, base: Settings): Promise<Settings> {
+async function editScope(
+	pi: Pick<ExtensionAPI, "getThinkingLevel">,
+	ctx: ExtensionContext,
+	settings: Settings,
+	scope: Scope,
+	base: Settings,
+): Promise<Settings> {
 	const global = choiceIn(base, scope);
 	const describe = (field: keyof Profile, choice: Profile) => {
 		const value = choice[field] ?? global?.[field];
@@ -491,6 +493,8 @@ async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope
 			items: [
 				{ value: "model", label: "Model", description: describe("model", choice) },
 				{ value: "thinking", label: "Thinking", description: describe("thinking", choice) },
+				...(choice.model ? [{ value: "clear-model", label: "Clear model", description: CLEARED }] : []),
+				...(choice.thinking ? [{ value: "clear-thinking", label: "Clear thinking", description: CLEARED }] : []),
 				...(scope.type === "profile"
 					? PROFILE_TEXTS.map(({ field, label }) => ({ value: field, label, description: describe(field, choice) }))
 					: []),
@@ -524,19 +528,29 @@ async function editScope(ctx: ExtensionContext, settings: Settings, scope: Scope
 			const { [text.field]: _previous, ...others } = choice;
 			draft = withChoice(draft, scope, { ...others, ...(value && { [text.field]: value }) });
 		} else if (action === "model") {
-			const model = await pickModel(ctx, choice.model);
-			const { model: _previous, ...others } = choice;
+			const model = await pickModel(
+				ctx,
+				choice.model === undefined ? sessionModel(ctx) : lookUpModel(ctx, choice.model),
+			);
 			if (model) {
-				draft = withChoice(draft, scope, { ...others, ...model });
+				draft = withChoice(draft, scope, { ...choice, model: modelRef(model) });
 			}
+		} else if (action === "clear-model") {
+			const { model: _previous, ...others } = choice;
+			draft = withChoice(draft, scope, others);
+		} else if (action === "clear-thinking") {
+			const { thinking: _previous, ...others } = choice;
+			draft = withChoice(draft, scope, others);
 		} else {
 			const effective = mergeSettings(base, draft);
-			const model =
+			const ref =
 				choiceIn(effective, scope)?.model ?? (scope.type === "target" ? effective.defaults?.model : undefined);
-			const thinking = await pickThinking(ctx, choice.thinking, model);
-			const { thinking: _previous, ...others } = choice;
+			const model = ref === undefined ? undefined : lookUpModel(ctx, ref);
+			// The model is open without a setting, so every level is possible.
+			const levels = model ? getSupportedThinkingLevels(model) : THINKING_LEVELS;
+			const thinking = await pickThinking(ctx, choice.thinking ?? parseThinking(pi.getThinkingLevel()), levels);
 			if (thinking) {
-				draft = withChoice(draft, scope, { ...others, ...thinking });
+				draft = withChoice(draft, scope, { ...choice, thinking });
 			}
 		}
 	}
@@ -549,51 +563,7 @@ const PROFILE_TEXTS = [
 ] as const;
 
 const UNSET = "";
-
-/** Returns undefined when the user cancels and an empty choice when the user unsets the model. */
-async function pickModel(
-	ctx: ExtensionContext,
-	current: string | undefined,
-): Promise<Pick<Choice, "model"> | undefined> {
-	const items = ctx.modelRegistry
-		.getAvailable()
-		.map((model) => ({ value: modelRef(model), label: modelRef(model), description: model.name }))
-		.sort((a, b) => a.label.localeCompare(b.label));
-	if (current && !items.some((item) => item.value === current)) {
-		items.unshift({ value: current, label: current, description: "not available" });
-	}
-	const value = await pick(ctx, {
-		title: "Model",
-		items: [{ value: UNSET, label: "Not set", description: "Use the next lower setting" }, ...items],
-		initial: current,
-	});
-	if (value === undefined) {
-		return undefined;
-	}
-	return value === UNSET ? {} : { model: value };
-}
-
-/** Offers the levels of the model that the thinking level will apply to, or all levels when that is open. */
-async function pickThinking(
-	ctx: ExtensionContext,
-	current: ThinkingLevel | undefined,
-	ref: string | undefined,
-): Promise<Pick<Choice, "thinking"> | undefined> {
-	const model = ref === undefined ? undefined : lookUpModel(ctx, ref);
-	const value = await pick(ctx, {
-		title: "Thinking",
-		note: model ? "Levels that " + ref + " supports" : undefined,
-		items: [
-			{ value: UNSET, label: "Not set", description: "Use the next lower setting" },
-			...(model ? getSupportedThinkingLevels(model) : THINKING_LEVELS).map((level) => ({ value: level, label: level })),
-		],
-		initial: current,
-	});
-	if (value === undefined) {
-		return undefined;
-	}
-	return value === UNSET ? {} : { thinking: parseThinking(value) };
-}
+const CLEARED = "Use the next lower setting";
 
 /** Combinations that every review using them would reject. */
 function unsupportedThinking(ctx: ExtensionContext, draft: Settings): Array<string> {
@@ -685,17 +655,4 @@ function withChoice(settings: Settings, scope: Scope, choice: Profile | undefine
 		...(nextTargets && { targets: nextTargets }),
 		...(nextProfiles && { profiles: nextProfiles }),
 	};
-}
-
-/** Returns the chosen value, or undefined when the user cancels. */
-async function pick(ctx: ExtensionContext, options: PickerOptions): Promise<string | undefined> {
-	if (ctx.mode === "tui") {
-		return pickInTerminal(ctx, { noMatch: "No matches", ...options });
-	}
-	// Custom components exist only in the terminal; other hosts show their own dialog.
-	const labels = options.items.map((item) => (item.description ? item.label + ": " + item.description : item.label));
-	const heading = options.status ? options.title + " (" + options.status + ")" : options.title;
-	const title = options.note ? heading + "\n" + options.note : heading;
-	const chosen = await ctx.ui.select(title, labels);
-	return chosen === undefined ? undefined : options.items[labels.indexOf(chosen)]?.value;
 }

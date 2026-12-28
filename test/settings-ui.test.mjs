@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { initTheme } from "@earendil-works/pi-coding-agent";
 import {
 	getKeybindings,
 	KeybindingsManager,
@@ -19,6 +20,9 @@ import {
 	currentSelection,
 	restoreSelection,
 } from "../src/extension/settings-ui.ts";
+import { modelRuntime } from "./support/models.mjs";
+
+initTheme("dark");
 
 const MODELS = [
 	{ provider: "acme", id: "deep", name: "Deep", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max" } },
@@ -73,7 +77,15 @@ function fakePi({ model = "acme/deep", thinking = "max", defaultThinking = "medi
 		get model() {
 			return session.model;
 		},
-		modelRegistry: { find, hasConfiguredAuth: isConfigured, getAvailable: () => MODELS.filter(isConfigured) },
+		cwd: agentDir,
+		isProjectTrusted: () => false,
+		scopedModels: [],
+		modelRegistry: {
+			find,
+			hasConfiguredAuth: isConfigured,
+			getAvailable: () => MODELS.filter(isConfigured),
+			runtime: modelRuntime(MODELS.filter(isConfigured)),
+		},
 		ui: {
 			notify: (message, type) => session.notices.push({ message, type }),
 			confirm: async (title) => nextAnswer(title),
@@ -235,7 +247,7 @@ test("values can be unset, reset and deleted", async () => {
 		},
 	);
 	const { pi, ctx, session } = fakePi();
-	session.answers = ["All reviews", "Model", "Not set", ESCAPE, "Issue", "Reset", "Profile gone", "Delete", "Save"];
+	session.answers = ["All reviews", "Clear model", ESCAPE, "Issue", "Reset", "Profile gone", "Delete", "Save"];
 	await configureSettings(pi, ctx);
 	assert.deepEqual(readSettings(), { version: 1, defaults: { thinking: "low" }, profiles: { kept: {} } });
 
@@ -280,8 +292,7 @@ test("a profile's name, description and instructions are edited without losing i
 		undefined,
 		"Instructions",
 		(text) => text + "\nBe brief.",
-		"Model",
-		"Not set",
+		"Clear model",
 		ESCAPE,
 		"Save",
 	];
@@ -337,7 +348,7 @@ test("thinking choices are limited to what the effective model supports", async 
 	const { pi, ctx, session } = fakePi();
 	session.answers = ["All reviews", "Model", "plain", ESCAPE, "Branch", "Thinking", ESCAPE, ESCAPE, ESCAPE, true];
 	await configureSettings(pi, ctx);
-	const screen = session.screens.find((text) => text.includes("Levels that acme/plain supports"));
+	const screen = session.screens.find((text) => text.includes("Thinking Level"));
 	assert.match(screen, /\boff\b/);
 	assert.doesNotMatch(screen, /\bhigh\b/);
 });
@@ -404,14 +415,15 @@ test("project settings are edited as overrides of the visible global ones", asyn
 	await configureSettings(pi, ctx, project);
 	assert.match(session.screens[0], /Profile quick +acme\/basic \(global\), thinking low \(global\)/);
 	assert.match(session.screens[1], /Instructions +Be brief\. \(global\)/);
-	assert.match(session.screens[2], /Levels that acme\/basic supports/);
+	assert.match(session.screens[2], /\bhigh\b/);
+	assert.doesNotMatch(session.screens[2], /\bmax\b/, "acme/basic has no such level");
 	assert.deepEqual(readProjectSettings(project), {
 		version: 1,
 		targets: { issue: { thinking: "low" } },
 		profiles: { quick: { thinking: "high" } },
 	});
 
-	session.answers = ["Profile quick", "Reset", "Issue", "Thinking", "Not set", ESCAPE, "Save"];
+	session.answers = ["Profile quick", "Reset", "Issue", "Clear thinking", ESCAPE, "Save"];
 	await configureSettings(pi, ctx, project);
 	assert.deepEqual(readProjectSettings(project), { version: 1 });
 

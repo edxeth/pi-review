@@ -21,7 +21,15 @@ import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
 import type { Selection } from "../settings.mjs";
-import { applySelection, chooseProfile, configureSettings, currentSelection, restoreSelection } from "./settings-ui.ts";
+import { pickModelAndThinking } from "./model-picker.ts";
+import {
+	applySelection,
+	assertSelection,
+	chooseProfile,
+	configureSettings,
+	currentSelection,
+	restoreSelection,
+} from "./settings-ui.ts";
 import { homeOf, managedReview, launchCommand, reopenCommand, returnHome, switchToJob } from "./managed.ts";
 import type { Home } from "./managed.ts";
 import { wakeOnJobs } from "./wake.ts";
@@ -589,64 +597,92 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		return nav;
 	}
 
-	/** Go back in this conversation, and show there why the findings need care. Returns false when the user cancels. */
-	async function returnWithWarning(
+	/** Go back to where the review started. Returns false, and says so, when the user cancels. */
+	async function returnToOrigin(
 		ctx: ExtensionCommandContext,
-		originId: string,
-		{ kind, jobId }: ReviewSessionState,
+		{ originId, kind }: ReviewSessionState,
 		summarize: boolean,
+		keepModel: boolean,
 	) {
-		// Read before the return, which leaves the entries of the review behind.
-		const caveat = reportCaveat(jobId ? managed.outcome(ctx) : undefined, reviewReport(ctx)?.complete, kind);
-		const nav = await returnInTree(ctx, originId, kind, summarize);
-		if (!nav || nav.cancelled) {
-			return false;
+		if (!originId) {
+			throw new Error("No saved review origin. Stay in this session.");
 		}
-		// Not both: Pi would draw the notice above and below the message.
-		if (summarize && caveat) {
-			pi.sendMessage({ customType: REPORT_TYPE, content: caveat, display: true }, { triggerTurn: false });
-		} else if (summarize) {
-			ctx.ui.notify(FINISHED_WITH_REPORT, "info");
+		// Otherwise session_tree restores the earlier model.
+		navigating = keepModel;
+		const nav = await returnInTree(ctx, originId, kind, summarize).finally(() => {
+			navigating = false;
+		});
+		if (!nav || nav.cancelled) {
+			ctx.ui.notify(CANCELLED_END, "info");
+			return false;
 		}
 		return true;
 	}
 
+	/** Why the report of the active review needs care. The return leaves the entries that say so behind. */
+	function caveatHere(ctx: ExtensionContext, { jobId, kind }: ReviewSessionState) {
+		return reportCaveat(jobId ? managed.outcome(ctx) : undefined, reviewReport(ctx)?.complete, kind);
+	}
+
+	/** Say that the report came along, or why it needs care. */
+	function announceReport(ctx: ExtensionCommandContext, caveat: string | undefined) {
+		// Not both: Pi would draw the notice above and below the message.
+		if (caveat) {
+			pi.sendMessage({ customType: REPORT_TYPE, content: caveat, display: true }, { triggerTurn: false });
+		} else {
+			ctx.ui.notify(FINISHED_WITH_REPORT, "info");
+		}
+	}
+
+	/** Switch to the model that the user chose for what follows the review, or go back to `place` in the review. */
+	async function switchOrReopen(
+		ctx: ExtensionCommandContext,
+		{ next, place }: { readonly next: Selection; readonly place: string },
+	) {
+		try {
+			await applySelection(pi, ctx, next);
+		} catch (error) {
+			// Pi can refuse a model that it listed, for example when its credentials have expired.
+			const { cancelled } = await ctx.navigateTree(place, { summarize: false });
+			const advice = cancelled
+				? "Another extension kept Pi from reopening the review. Choose a model with /model."
+				: "You are still in the review. Use /end-review to choose another model.";
+			throw new Error(errorText(error) + "\n" + advice, { cause: error });
+		}
+	}
+
 	/**
-	 * Return to where the review started, with the earlier model settings or with `selection`. Returns false when the user
-	 * cancels.
+	 * End the review where it started, with the earlier model settings or with those of `next`. The review stays open when
+	 * Pi refuses `next`. Returns false when the user cancels.
 	 */
 	async function leave(
 		ctx: ExtensionCommandContext,
 		state: ReviewSessionState,
 		summarize: boolean,
-		selection?: Selection,
+		next: Selection | undefined,
 	) {
-		if (selection) {
-			await applySelection(pi, ctx, selection);
-		}
-		if (state.mode !== "current") {
-			if (!state.originId) {
-				throw new Error("No saved review origin. Stay in this session.");
-			}
-			// Otherwise session_tree restores the earlier model.
-			navigating = selection !== undefined;
-			const returned = await returnWithWarning(ctx, state.originId, state, summarize).finally(() => {
-				navigating = false;
-			});
-			if (!returned) {
-				ctx.ui.notify(CANCELLED_END, "info");
-				return false;
-			}
+		const handover = next && { next, place: originHere(ctx) };
+		const caveat = caveatHere(ctx, state);
+		const returns = state.mode !== "current";
+		if (returns && !(await returnToOrigin(ctx, state, summarize, false))) {
+			return false;
 		}
 		// Tree navigation normally restored the model in session_tree. Current mode has no navigation.
-		if (!selection && active && state.original) {
+		if (active && state.original) {
 			await restoreSelection(pi, ctx, state.original);
 		}
+		if (handover) {
+			// After the return, so that Pi saves the choice with the conversation that goes on.
+			await switchOrReopen(ctx, handover);
+		}
 		record(ctx, { active: false });
+		if (returns && summarize) {
+			announceReport(ctx, caveat);
+		}
 		return true;
 	}
 
-	/** Start a requested fix: like "Return and fix findings", but with the model of the review and only this prompt. */
+	/** Start a requested fix: like the choice to fix the findings, but with the model of the review and only this prompt. */
 	async function enterFix(ctx: ExtensionCommandContext, job: Job, selection: Selection, prompt: string) {
 		// Not only on this branch: an earlier fix has left the branch of the review.
 		const review = ctx.sessionManager
@@ -659,9 +695,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 		const previous = currentSelection(ctx, pi);
 		try {
-			if (!(await leave(ctx, review, false, selection))) {
+			await applySelection(pi, ctx, selection);
+			if (!(await returnToOrigin(ctx, review, false, true))) {
 				throw new Error("Another extension kept Pi in the review.");
 			}
+			record(ctx, { active: false });
 			const { model, thinking } = currentSelection(ctx, pi);
 			if (model !== selection.model || thinking !== selection.thinking) {
 				throw new Error("The session uses " + model + " with thinking " + thinking + ", not the model of the review.");
@@ -674,6 +712,16 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		pi.sendUserMessage(prompt + fixLocation(job));
 	}
 
+	/** Let the user choose the model that works on the result, starting on the model of the review. */
+	async function pickNext(ctx: ExtensionCommandContext, kind: Request["kind"] | undefined) {
+		const chosen = await pickModelAndThinking(ctx, pi.getThinkingLevel());
+		const next = chosen && resolveSettings({ version: 1 }, kind ?? "pr", {}, chosen);
+		if (next) {
+			assertSelection(ctx, next);
+		}
+		return next;
+	}
+
 	async function finish(ctx: ExtensionCommandContext) {
 		const state = active;
 		// A review of local changes inside the conversation of another review ends in that conversation.
@@ -684,29 +732,36 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const job = managed.currentJob();
 		const kind = state?.kind ?? job?.target.kind;
 		const issue = isIssue(kind);
-		const only = "Return only";
-		const summary = issue ? "Return with investigation summary" : "Return and summarize";
-		// With an earlier conversation to return to, work on the result stays here: this folder holds the reviewed code.
-		const work = home
-			? {
-					fix: issue ? "Implement the proposal here" : "Fix the findings here",
-					draft: "Draft a reply here",
-					plan: "Plan a fix here",
-				}
-			: {
-					fix: issue ? "Return and implement proposal" : "Return and fix findings",
-					draft: "Return and draft a reply",
-					plan: "Return and plan a fix",
-				};
-		const options = [only];
-		if (state) {
-			options.push(work.fix);
-		}
+		// This conversation was opened for the review. Work on the result stays here: this folder holds the reviewed code.
+		const ownConversation = state?.jobId !== undefined;
+		const startsHere = ownConversation && !home;
+		const isCurrent = !home && state?.mode === "current";
+		const returnsToChat = !home && !ownConversation && !isCurrent;
+		const result = issue ? "report" : "findings";
+		const only = isCurrent ? "Finish without fixing" : "Back to my chat without the " + result;
+		const summary = startsHere
+			? "Tell Pi what to " + (issue ? "do next" : "fix")
+			: "Back to my chat with the " + result;
+		// Say where the work happens when the user could also go back to an earlier conversation.
+		const place = home ? " in the review's folder" : "";
+		const work = {
+			fix: returnsToChat
+				? "Back to my chat and fix the findings"
+				: (issue ? "Implement the proposal" : "Fix the findings") + place,
+			draft: "Draft a reply" + place,
+			plan: "Plan a fix" + place,
+		};
 		// A review that did not start has nothing to hand over.
 		const hasConversation = ctx.sessionManager.getBranch().some((entry) => entry.type === "message");
-		if (home ? hasConversation : state?.mode !== "current") {
-			options.push(summary);
-		}
+		const handsOver = home ? hasConversation : !isCurrent;
+		const fixes = state ? [work.fix] : [];
+		const summaries = handsOver ? [summary] : [];
+		// Without an earlier conversation, going back would only leave an empty one.
+		const options = startsHere
+			? [...fixes, ...summaries]
+			: isCurrent
+				? [...fixes, only]
+				: [...summaries, only, ...fixes];
 		if (state && issue) {
 			options.push(work.draft, work.plan);
 		}
@@ -719,7 +774,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			await goHome(ctx, home, kind, choice === summary);
 			return;
 		}
-		if (!state || !(await leave(ctx, state, choice !== only))) {
+		if (!state) {
+			return;
+		}
+		// An earlier conversation gets its own model back. Here, nobody has chosen the model for what comes next.
+		const next = ownConversation ? await pickNext(ctx, kind) : undefined;
+		if (ownConversation && !next) {
+			return ctx.ui.notify(CANCELLED_END, "info");
+		}
+		if (!(await leave(ctx, state, choice !== only, next))) {
 			return;
 		}
 		if (choice === only) {
