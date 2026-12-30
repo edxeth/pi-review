@@ -77,7 +77,8 @@ export function readScopedModels() {
 	}
 	let enabledModels;
 	try {
-		({ enabledModels = [] } = JSON.parse(text));
+		// Like Pi, accept a byte order mark, and null for no scoped models.
+		enabledModels = JSON.parse(text.replace(/^\uFEFF/, "")).enabledModels ?? [];
 	} catch (error) {
 		throw new SettingsError("settings-invalid", "Pi's settings " + file + " are not valid JSON: " + error.message, {
 			cause: error,

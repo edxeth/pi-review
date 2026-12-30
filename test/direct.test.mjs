@@ -1265,7 +1265,7 @@ test(
 		const [{ message, options }] = back.messages;
 		assert.equal(options.triggerTurn, false);
 		assert.ok(!message.content.includes("Warning"), message.content);
-		for (const fact of ["#7", "[P1] The one finding", job.checkout.root]) {
+		for (const fact of ["#7", "[P1] The one finding", job.checkout.root, "Ask before pushing"]) {
 			assert.ok(message.content.includes(fact), fact);
 		}
 		initTheme("dark");

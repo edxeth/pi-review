@@ -165,6 +165,11 @@ function fixLocation({ checkout, target }: Job) {
 	return place + " It holds pull request #" + target.number + " from " + target.source + ".";
 }
 
+/** The same for a report without a prompt for a fix. Nothing else in the conversation then says who may push. */
+function reportLocation(job: Job) {
+	return fixLocation(job) + (job.target.kind === "pr" ? " Ask before pushing there." : "");
+}
+
 /** Install one pair of commands, with state scoped to this Pi instance. */
 export default function reviewExtension(pi: ExtensionAPI) {
 	pi.registerMessageRenderer(REPORT_TYPE, renderReport);
@@ -549,7 +554,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}
 			const caveat = reportCaveat(managed.outcome(ctx), final?.complete, kind);
 			const title = job && "## " + reportTitle(job);
-			report = [title, REPORT_IS_EVIDENCE, caveat, report].filter(Boolean).join("\n\n") + (job ? fixLocation(job) : "");
+			report =
+				[title, REPORT_IS_EVIDENCE, caveat, report].filter(Boolean).join("\n\n") + (job ? reportLocation(job) : "");
 		}
 		const content = report;
 		const returned = await returnHome(ctx, home, async (next) => {

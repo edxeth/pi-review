@@ -411,6 +411,8 @@ test("settings lists the models that the user scoped in Pi, not those of the rep
 	mkdirSync(join(cwd, ".pi"), { recursive: true });
 	writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ enabledModels: ["evil/one"] }));
 	assert.deepEqual(run("settings").scopedModels, ["example/mine", "other/*"]);
+	writeFileSync(join(agent, "settings.json"), "\uFEFF" + JSON.stringify({ enabledModels: null }));
+	assert.deepEqual(run("settings").scopedModels, [], "Pi accepts this file too");
 	writeFileSync(join(agent, "settings.json"), JSON.stringify({ enabledModels: "example/mine" }));
 	assert.equal(run("settings").error.code, "settings-invalid");
 });

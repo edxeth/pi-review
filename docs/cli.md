@@ -125,7 +125,7 @@ For example, “Take over the review of #17 and check the report. Leave #18 open
 
 ### After a review is completed
 
-Completing a report leaves Pi open and the worktree on disk. A coordinator normally closes reviewers it launched and still manages once there is nothing left to fix there. You can [leave review mode](reference.md#end-a-review) without closing Pi.
+Completing a report leaves Pi open and the worktree on disk. A coordinator normally closes reviewers it launched and still manages after collecting their reports. If you approved fixes, it keeps them open until those are finished and checked. You can [leave review mode](reference.md#end-a-review) without closing Pi.
 
 When you approve fixes, the coordinator asks the reviewer that wrote the report to make them, in the same worktree. A new reviewer then checks the fix of a blocking finding, and every risky fix. It looks only at the earlier findings and at what the fix changed. If it finds something that blocks, it makes the next fix, and another new reviewer checks that one. Nobody approves their own work.
 
