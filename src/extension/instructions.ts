@@ -159,7 +159,7 @@ export const FIX_RULES: ReadonlyArray<string> = [
 	"Fix the cause with the smallest change, in every place where the same fault occurs, as far as your task allows. Report what lies outside it instead of changing it.",
 	"Where a test makes sense, add one that fails before the fix and passes after it, and keep it. Do not weaken or delete a test to make it pass. Correct a test that is itself wrong, and say why.",
 	"Let failures show. Do not add a catch or a fallback that hides one, and let bad data fail loudly when it is parsed. If you add or keep a `try/catch`, name the failure that it expects, and rethrow it with context or return an error that is safe at that boundary.",
-	"If a finding needs a redesign, a decision or facts that you do not have, leave it out and say what is missing.",
+	"If several solutions work, choose the smallest one that removes the fault in the code, and name your choice. A note or a documented workaround is no fix for a fault that the code can avoid. Leave out only what needs a redesign, facts that you do not have or a decision about what the product should do, and say what is missing.",
 	"Run the relevant tests and checks for the code that you touch, and wait for everything that you started. Give one final answer, not an interim one.",
 	"Do not push, publish or write to the tracker.",
 	"End with the changes for each finding, what you left out and why, the checks with their results, and what remains.",

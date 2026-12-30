@@ -83,6 +83,12 @@ Fix only what the user approved, for one target or in advance for a batch. Appro
 
 For an issue, the outcome can also be a plan or a draft reply. Write those from the report. `fix` is for changes.
 
+### Settle what to fix
+
+- **Fix every blocking finding**, also one that leaves a design choice open. If several solutions work, choose the smallest one that removes the fault in the code. Tell the user what you chose and why. A note, a warning or a documented workaround doesn't fix a fault that the code can avoid.
+- Leave a finding to the user only if it depends on what the product should do and neither the request nor the repository says so, or if the fix is hard to undo or breaks something that others rely on, such as a public interface or a stored format. Ask a present user before the fix. When unattended, fix everything else and report the open question. It doesn't stop the other findings.
+- Reject a blocking finding only with evidence that it isn't real, or that nobody can run into it in use. Report it with that evidence. It doesn't count as a failed fix. Never reject one about money, access, secrets, private or stored data yourself: leave it to the user.
+
 ### Let the reviewer fix
 
 - **The reviewer that wrote the latest report fixes it**, also when the change is risky or a single line. Run `fix JOB_FILE --scope TEXT`. Reopen the reviewer first if it is closed. Don't start another agent because of risk, speed or uniformity: the next reviewer provides the independent look.
@@ -104,7 +110,7 @@ Use `wait JOB_FILE --fix ID`, then `fix JOB_FILE --result --id ID`. `completed` 
 ### Review only the fix
 
 - Get a new reviewer for every fix of a blocking finding, and for every fix that touches permissions, privacy, stored data, money, infrastructure or merge checks. Judge the risk by what the fix changed. The new reviewer must not have written any of the change. Check other fixes yourself.
-- Limit it to the fix and the earlier findings. For a committed fix, run `branch FIX_SHA --base REVIEWED_SHA --prepare --json`, where `REVIEWED_SHA` is the `head` of the last review. For an uncommitted one, run `uncommitted` with `--cwd CHECKOUT`. That job sees all local changes, so name the `files` of the fix in `--instructions` and ask for new findings only about what the fix changed. With `--instructions`, list the earlier findings and ask whether each one is fixed. `--follow-up` does the same once the fix is on the pull request. A new `pr` review reads the published revision, so it misses a local fix.
+- Limit it to the fix and the earlier findings. Name each finding that you left to the user as open, not as settled. For a committed fix, run `branch FIX_SHA --base REVIEWED_SHA --prepare --json`, where `REVIEWED_SHA` is the `head` of the last review. For an uncommitted one, run `uncommitted` with `--cwd CHECKOUT`. That job sees all local changes, so name the `files` of the fix in `--instructions` and ask for new findings only about what the fix changed. With `--instructions`, list the earlier findings and ask whether each one is fixed. `--follow-up` does the same once the fix is on the pull request. A new `pr` review reads the published revision, so it misses a local fix.
 - Do this before you merge the base branch into the change. Afterwards the comparison also contains everything from the base, and `--follow-up` refuses it.
 - A verdict covers one revision. It must say that nothing blocks: a finished job is not an approval. A later edit, also a merge conflict that someone resolved by hand, needs a review of that edit before merging.
 
@@ -113,7 +119,7 @@ Use `wait JOB_FILE --fix ID`, then `fix JOB_FILE --result --id ID`. `completed` 
 - **Only these count as blocking here:** an earlier blocking finding that is still open, and a new one in what the fix changed. List anything else for the user, also a blocking fault in older code. It doesn't count as a failed fix, but don't merge over it without the user.
 - **Nothing blocks:** stop. List the other findings for the user. They never start another round.
 - **Something blocks:** count one failed fix for this target. The reviewer that found it makes the next fix. If the same rule or feature is broken again, or the last fix caused the fault, start the scope with: "Stop fixing single cases. First state the general rule, check every case against it, then fix all that break it."
-- **After two failed fixes, stop**, whatever the findings are. Stop at once if the idea is wrong, the approach needs a redesign or only the user can decide.
+- **After two failed fixes, stop**, whatever the findings are. Stop at once if the idea of the change is wrong or its whole approach has to change. One open question is no reason to stop the rest.
 
 When you stop, tell the user what keeps failing, what you recommend, the evidence and the risk. The user can allow more attempts, change the approach or drop the work. When unattended, set that target aside, keep its worktree and continue with the others. Keep the count for each target across reviewers, and include it in your report.
 

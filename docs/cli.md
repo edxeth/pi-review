@@ -129,6 +129,8 @@ Completing a report leaves Pi open and the worktree on disk. A coordinator norma
 
 When you approve fixes, the coordinator asks the reviewer that wrote the report to make them, in the same worktree. A new reviewer then checks the fix of a blocking finding, and every risky fix. It looks only at the earlier findings and at what the fix changed. If it finds something that blocks, it makes the next fix, and another new reviewer checks that one. Nobody approves their own work.
 
+The coordinator fixes every blocking finding and chooses the solution itself when several work. It tells you what it chose. It leaves a finding to you if it depends on what the product should do, or if the fix is hard to undo. It can reject a finding only with evidence, and never one about money, access or data.
+
 Findings that don't block never start another round. After two failed fixes of one target, the coordinator stops and brings it to you with a recommendation. If you are away, it sets that target aside and continues with the others. You can ask for another agent, model or limit at any time.
 
 Report the fix separately with the job ID, reviewed revision, changes, checks and anything still open.
