@@ -20,17 +20,27 @@ export function reviewAt(job: Job) {
 	return job.target.kind === "commit" ? title : title + " · " + job.target.head.slice(0, 12);
 }
 
-/** Draw in the current terminal theme and let long target names wrap above the editor. */
-export function reviewWidget(ctx: ExtensionContext, title: string, action?: string) {
+/**
+ * Draw in the current terminal theme and let long target names wrap above the editor.
+ *
+ * @param options.activity - What the agent does with the target that `title` names.
+ * @param options.action - What /end-review does now.
+ */
+export function reviewWidget(
+	ctx: ExtensionContext,
+	title: string,
+	{ activity, action }: { readonly activity?: string; readonly action?: string } = {},
+) {
+	const lead = activity ? activity + " " : "";
 	// Pi's RPC bridge forwards string arrays only.
 	if (ctx.mode !== "tui") {
-		ctx.ui.setWidget("review", [action ? title + " · " + action + " with /end-review" : title]);
+		ctx.ui.setWidget("review", [lead + title + (action ? " · " + action + " with /end-review" : "")]);
 		return;
 	}
 	ctx.ui.setWidget("review", (_tui, theme) => {
 		const name = theme.fg("toolTitle", theme.bold(title));
 		const hint = action ? theme.fg("dim", "  ·  " + action + " with ") + theme.fg("accent", "/end-review") : "";
-		return new Text(theme.fg("accent", "◆ ") + name + hint, 1, 0);
+		return new Text((lead && theme.fg("accent", lead)) + name + hint, 1, 0);
 	});
 }
 

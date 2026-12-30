@@ -59,6 +59,8 @@ type ReviewSessionState = {
 	original?: ReturnType<typeof currentSelection>;
 	selection?: Selection;
 	kind?: Request["kind"];
+	/** The label of the target. Absent in reviews that an earlier version started. */
+	title?: string;
 	jobId?: string;
 };
 
@@ -77,6 +79,16 @@ function isReviewSettings(entry: SessionEntry): entry is CustomEntry<ReviewSetti
 }
 
 const isIssue = (kind: Request["kind"] | undefined) => kind === "issue";
+
+/** What the line above the editor calls the target of an open review. */
+function targetName({ title: saved, kind, jobId }: ReviewSessionState, job: Job | undefined) {
+	const title = saved ?? (job && jobId === job.id ? titleOf(job) : undefined);
+	if (title) {
+		return title.startsWith("PR ") ? title : title.charAt(0).toLowerCase() + title.slice(1);
+	}
+	return kind === "uncommitted" ? "local changes" : kind === "branch" || kind === "folder" ? "a " + kind : "code";
+}
+
 const summaryPrompt = (kind: Request["kind"] | undefined) => (isIssue(kind) ? ISSUE_SUMMARY : REVIEW_SUMMARY_PROMPT);
 const SUMMARIZING = "Summarizing the review...";
 const FINISHED_WITH_REPORT = "Review finished. Its report is now in this conversation.";
@@ -186,10 +198,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 		const job = managed.currentJob();
 		if (active) {
-			const name = job && active.jobId === job.id ? titleOf(job) : "Code review";
-			reviewWidget(ctx, name, "Finish");
+			const activity = isIssue(active.kind) ? "Investigating" : "Reviewing";
+			reviewWidget(ctx, targetName(active, job), { activity, action: "Finish" });
 		} else if (homeOf(ctx)) {
-			reviewWidget(ctx, "Review worktree", "Return to conversation");
+			const place = isIssue(job?.target.kind) ? "Issue worktree" : "Review worktree";
+			reviewWidget(ctx, place, { action: "Return to conversation" });
 		} else {
 			ctx.ui.setWidget("review", undefined);
 		}
@@ -287,6 +300,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				mode,
 				originId,
 				kind: target.kind,
+				title: titleOf(job ?? { origin: destination, target }),
 				jobId: job?.id,
 			});
 			const subject = job ? reviewAt(job) : "Code review · " + target.head.slice(0, 12);

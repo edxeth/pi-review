@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
 	CustomMessageComponent,
 	initTheme,
@@ -267,6 +267,44 @@ test("RPC receives a text status line for an active review and clears it on fini
 	s.choices.push(offered("without the"));
 	await s.end();
 	assert.equal(lines.at(-1), undefined);
+});
+
+/** The line above the editor, which Pi draws again when the user moves in the conversation. */
+async function lineAbove(s) {
+	// Starting the session draws the line too.
+	await s.started;
+	let line;
+	const { mode } = s.ctx;
+	s.ctx.mode = "rpc";
+	s.ctx.ui.setWidget = (_key, value) => (line = value?.join(" "));
+	await s.handlers.session_tree({}, s.ctx);
+	s.ctx.mode = mode;
+	return line;
+}
+
+for (const [command, target] of [
+	["uncommitted", "local changes"],
+	['folder "my folder"', "folder my folder"],
+	["branch main", "branch topic"],
+]) {
+	test("the line above the editor names the target of a local review: " + command, async (t) => {
+		const s = session(t);
+		sh(s.ctx.cwd, "checkout", "-q", "-b", "topic");
+		commit(s.ctx.cwd, { "topic.txt": "topic" });
+		if (command === "uncommitted") {
+			writeFileSync(join(s.ctx.cwd, "new file"), "work");
+		}
+		await s.run(command);
+		assert.equal(s.prompts.length, 1, s.notices.join("; "));
+		const line = "Reviewing " + target + " · " + basename(s.ctx.cwd) + " · Finish with /end-review";
+		assert.equal(await lineAbove(s), line);
+	});
+}
+
+test("a local review that an earlier version started shows the kind of its target", async (t) => {
+	const s = session(t);
+	s.entries.push({ type: "custom", customType: "review-session", data: { active: true, kind: "branch" }, id: "1" });
+	assert.equal(await lineAbove(s), "Reviewing a branch · Finish with /end-review");
 });
 
 test("direct review retains a quoted folder path as one target", async (t) => {
@@ -1236,6 +1274,24 @@ test(
 		assert.equal(back.prompts.length, 0, "the user decides when to act");
 	},
 );
+
+for (const [command, open, fix, ended] of [
+	["pr 7", /^Reviewing PR #7 · /, "Fix the findings", "Review worktree"],
+	["issue 42", /^Investigating issue #42 · /, "Implement the proposal", "Issue worktree"],
+	["commit HEAD", /^Reviewing commit [0-9a-f]{12} · /, "Fix the findings", "Review worktree"],
+]) {
+	test(
+		"the line above the editor stops saying that a review is open once fixes start: " + command,
+		withGitHub,
+		async (t) => {
+			const { s } = await reviewedFromChat(t, command);
+			assert.match(await lineAbove(s), open);
+			s.choices.push(offered(fix), "", "");
+			await s.end();
+			assert.equal(await lineAbove(s), ended + " · Return to conversation with /end-review");
+		},
+	);
+}
 
 test("a missing saved conversation keeps the review open instead of starting a blank chat", withGitHub, async (t) => {
 	const { s, home } = await reviewedFromChat(t);

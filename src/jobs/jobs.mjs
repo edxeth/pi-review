@@ -397,10 +397,12 @@ export async function prepareJob(cwd, request, options) {
 
 /** A short, terminal-safe label for a review, shared by tabs and messages. */
 export function titleOf({ origin, target }) {
+	// A review of the current branch records its source as HEAD.
+	const source = target.source === "HEAD" ? origin.branch : target.source;
 	const names = {
 		pr: () => `PR #${target.number}`,
 		issue: () => `Issue #${target.number}`,
-		branch: () => `Branch ${target.source ?? target.head.slice(0, 12)}`,
+		branch: () => `Branch ${source ?? target.head.slice(0, 12)}`,
 		commit: () => `Commit ${target.head.slice(0, 12)}`,
 		uncommitted: () => "Local changes",
 		folder: () => `Folder ${(target.paths ?? []).join(", ")}`,
