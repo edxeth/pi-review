@@ -9,6 +9,7 @@ import { readResult } from "../jobs/result.mjs";
 import type { OpenSession } from "../jobs/sessions.mjs";
 import type { Selection } from "../settings.mjs";
 import { FIX_RULES, numbered } from "./instructions.ts";
+import { isPause } from "./report.ts";
 import { adjustedSelection, currentSelection, parseThinking } from "./settings-ui.ts";
 
 const COMMAND = "end-review";
@@ -237,6 +238,9 @@ export function scopedFixes(pi: ExtensionAPI, outcomeMarker: string) {
 		}
 	});
 	pi.on("agent_settled", async ({ aborted }, ctx) => {
+		if (!aborted && running?.started && isPause(running.reply)) {
+			return;
+		}
 		if (running && !running.started) {
 			abandoned = running.fix.record.id;
 		}

@@ -4,6 +4,7 @@
 //   {text}     the final answer
 //   {bash}     run this command first
 //   {ask}      ask the user this question first
+//   {delegate} hand work to a helper: Pi's turn ends, and the helper's result starts the next one
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,12 +28,13 @@ async function exchange(request, signal) {
 	return JSON.parse(readFileSync(file, "utf8"));
 }
 
-function messageFor({ text = "", bash, ask } = {}) {
-	if (bash === undefined && ask === undefined) {
-		return fauxAssistantMessage(text);
-	}
-	const call = bash === undefined ? fauxToolCall("ask", { question: ask }) : fauxToolCall("bash", { command: bash });
-	return fauxAssistantMessage(call, { stopReason: "toolUse" });
+function messageFor({ text = "", bash, ask, delegate } = {}) {
+	const calls = [
+		bash !== undefined && fauxToolCall("bash", { command: bash }),
+		ask !== undefined && fauxToolCall("ask", { question: ask }),
+		delegate !== undefined && fauxToolCall("delegate", { task: delegate }),
+	].filter(Boolean);
+	return calls.length > 0 ? fauxAssistantMessage(calls, { stopReason: "toolUse" }) : fauxAssistantMessage(text);
 }
 
 export default function (pi) {
@@ -54,6 +56,19 @@ export default function (pi) {
 			content: [{ type: "text", text: String(await ctx.ui.confirm(question, "")) }],
 			details: {},
 		}),
+	});
+	pi.registerTool({
+		name: "delegate",
+		label: "Delegate",
+		description: "Give a task to a helper",
+		parameters: { type: "object", properties: { task: { type: "string" } }, required: ["task"] },
+		execute: async (_id, { task }) => {
+			setTimeout(() => {
+				const message = { customType: "helper", content: "Result of: " + task, display: true };
+				pi.sendMessage(message, { triggerTurn: true });
+			}, 500);
+			return { content: [{ type: "text", text: "Started." }], details: {}, terminate: true };
+		},
 	});
 	faux.setResponses([respond]);
 	pi.registerProvider(faux.provider);

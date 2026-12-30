@@ -13,6 +13,14 @@ export type Outcome = {
 };
 
 /**
+ * Whether Pi's turn ended on a tool call, without an answer. The reviewer then waits, for example for a helper that it
+ * started in the background, and the result of that helper starts the next turn.
+ */
+export function isPause(reply: { readonly stopReason: string } | undefined) {
+	return reply?.stopReason === "toolUse";
+}
+
+/**
  * The reviewer's final answer, when it says everything that there is. An answer that was cut off is returned as it is.
  *
  * @param entries - The conversation after the review prompt was sent.

@@ -25,7 +25,7 @@ import { checkFreshness, checkTarget, freshnessOf, snapshot, TargetError } from 
 import { scopedFixes } from "./fix.ts";
 import { reviewAt, reviewWidget } from "./previews.ts";
 import { trackOpenSession } from "./open-session.ts";
-import { changeWarning } from "./report.ts";
+import { changeWarning, isPause } from "./report.ts";
 import type { Outcome } from "./report.ts";
 import { currentSelection, mayUseProjectModel, replaceProjectModel } from "./settings-ui.ts";
 
@@ -462,7 +462,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 		}
 	});
 	pi.on("agent_settled", async ({ aborted }, ctx) => {
-		if (!current || !pending || !started) {
+		if (!current || !pending || !started || (!aborted && isPause(reply))) {
 			return;
 		}
 		const job = current;

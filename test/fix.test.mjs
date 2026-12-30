@@ -205,6 +205,27 @@ test("a fix runs on the model that the request names, and the next one on the mo
 	}
 });
 
+test("a review or a fix that pauses for a helper goes on until its final answer", async (t) => {
+	const { base, repo, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, { selection: REVIEWED_WITH });
+	const model = await offlineModel(join(base, "model"));
+	runPi(t, await launchFor(job), model);
+	await model.answer({ delegate: "read the callers" });
+	assert.match(JSON.stringify((await model.next()).messages.at(-1)), /Result of: read the callers/);
+	assert.equal((await readStatus(job)).phase, "active", "the pause is not the end of the review");
+	await model.answer({ text: REPORT });
+	await until(async () => (await readStatus(job)).phase === "completed", "the review");
+
+	const { id } = await requestFix(job, "Fix A");
+	await model.answer({ delegate: "fix A" });
+	await model.next();
+	assert.equal((await fixResult(job, id)).phase, "active", "the pause is not the end of the fix");
+	await model.answer({ bash: "echo fixed > a.txt" });
+	await model.answer({ text: "A is fixed." });
+	const { phase, answer, files } = await settledFix(job, id);
+	assert.deepEqual([phase, answer, files], ["completed", "A is fixed.", ["a.txt"]]);
+});
+
 test("a model or thinking level that cannot be used refuses the fix, and no model gets the code", async (t) => {
 	const { job, model } = await reviewed(t, ["default", "reviewer", "plain"]);
 	const requests = await model.requests();

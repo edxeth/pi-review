@@ -9,6 +9,10 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - Choose the model for one fix with [`pi-review fix JOB_FILE --scope TEXT --model PROVIDER/MODEL --thinking LEVEL`](docs/cli.md#request-a-scoped-fix). Without them, the fix still uses those of the review. A model that Pi can't use refuses the fix. A reviewer that is still open in an earlier version must be ended and reopened first.
 - `pi-review settings` lists the models that you scoped in Pi as `scopedModels`.
 
+### Fixed
+
+- A review or a fix in which the agent waits for a background helper no longer ends as `failed` at that moment. It stays `active` until the agent gives its final answer.
+
 ### Changed
 
 - `/skill:review` now lets the reviewer fix its own findings, also risky ones, instead of starting a separate agent. A new reviewer checks fixes of blocking findings and risky fixes, and looks only at the fix and the earlier findings. After two failed fixes, the coordinator stops and asks you. See [After a review is completed](docs/cli.md#after-a-review-is-completed).
