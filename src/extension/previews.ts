@@ -30,7 +30,7 @@ export function reviewWidget(ctx: ExtensionContext, title: string, action?: stri
 	ctx.ui.setWidget("review", (_tui, theme) => {
 		const name = theme.fg("toolTitle", theme.bold(title));
 		const hint = action ? theme.fg("dim", "  ·  " + action + " with ") + theme.fg("accent", "/end-review") : "";
-		return new Text(theme.fg("accent", "◆ ") + name + hint, 0, 0);
+		return new Text(theme.fg("accent", "◆ ") + name + hint, 1, 0);
 	});
 }
 
