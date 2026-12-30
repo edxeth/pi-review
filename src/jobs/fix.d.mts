@@ -1,5 +1,6 @@
 import type { Job, JobErrorCode } from "./jobs.mjs";
 import type { OpenSession } from "./sessions.mjs";
+import type { Choice } from "../settings.mjs";
 
 /** A checkout at one moment. */
 export type CheckoutState = {
@@ -37,7 +38,7 @@ export type FixCode =
 	| "process-ended"
 	/** The reviewer's Pi went to another conversation during the fix. */
 	| "session-left"
-	/** The session had another model at the end than the one of the review. */
+	/** The session had another model at the end than at the start of the fix. */
 	| "model-changed"
 	/** The prompt did not reach the model. */
 	| "not-started"
@@ -60,8 +61,11 @@ export type Fix = {
 	readonly at: string;
 	/** Whether the requester had accounted for messages that the user wrote after the report. */
 	readonly acceptMessages: boolean;
-	/** The model that the fix was started with: the one of the review. Null before the start. */
+	/** What the request named. Absent when the fix uses the model and thinking level of the review. */
+	readonly choice?: Choice;
+	/** The model that the fix was started with. Null before the start. */
 	readonly model: string | null;
+	/** Can differ from the review's level when `choice` names a model that does not support that level. */
 	readonly thinking: string | null;
 	readonly before: CheckoutState;
 	/** Null until the fix has settled, and when Pi ended without recording it. */
@@ -79,8 +83,8 @@ export type Fix = {
 };
 
 /**
- * Ask the open Pi of a completed review to make a change, in the review's checkout and with the review's model. It starts
- * from the stored report and `scope`, not from the rest of the conversation.
+ * Ask the open Pi of a completed review to make a change, in the review's checkout and with the review's model unless
+ * `options` name another. It starts from the stored report and `scope`, not from the rest of the conversation.
  *
  * Resolves with the `active` fix when that Pi has taken the request, not when the fix is done: see `fixResult`. A
  * request without an answer is withdrawn, so a rejection means that nothing was started. One change at a time in a
@@ -90,6 +94,11 @@ export type Fix = {
  *   are accepted as they are at the time of the request. All other checks stay.
  * @param options.acceptMessages - The caller has read what the user wrote in the review since its report or last fix, and
  *   `scope` says what still applies. Covers only messages from before the request.
+ * @param options.model - The user's choice as provider/model. That provider gets the report and the code. Never replaced by
+ *   another: a model that Pi cannot use refuses the fix. Applies to this fix only.
+ * @param options.thinking - The user's choice. Refused when the model does not support it. Without it, the review's level
+ *   applies, adjusted to what a named `model` supports.
+ * @throws SettingsError `invalid-selection` when the model or thinking level is malformed.
  * @throws JobError, with the `fixId` of the recorded request or of the fix that is in the way:
  *   `invalid-options`, `invalid-transition`, `result-invalid`, `session-closed` (reopen the review first),
  *   `session-busy`, `session-unreachable`, `checkout-in-use`, `checkout-changed`, `checkout-moved`,
@@ -99,7 +108,12 @@ export type Fix = {
 export function requestFix(
 	job: Job,
 	scope: string,
-	options?: { readonly acceptChanges?: boolean; readonly acceptMessages?: boolean },
+	options?: {
+		readonly acceptChanges?: boolean;
+		readonly acceptMessages?: boolean;
+		readonly model?: string;
+		readonly thinking?: string;
+	},
 ): Promise<Fix>;
 
 /**

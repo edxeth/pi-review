@@ -6,6 +6,7 @@ import { currentProcess, isSameProcess, processState } from "./process.mjs";
 import { readResult } from "./result.mjs";
 import { isGone, openSessions, poll } from "./sessions.mjs";
 import { digest, JobError, readStatus, requireState } from "./state.mjs";
+import { resolveSettings } from "../settings.mjs";
 import { changesSince, git, identify, snapshot } from "../targets/targets.mjs";
 
 // Private state beside the jobs:
@@ -67,8 +68,8 @@ export async function fixResult(job, id) {
 	return null;
 }
 
-/** The one Pi that shows the review, when no other Pi has its worktree open. */
-async function reviewSession(job) {
+/** The one Pi that shows the review, when no other Pi has its worktree open and it can follow the `choice` of a request. */
+async function reviewSession(job, choice) {
 	const open = await openSessions(job.id);
 	const refuse = (code, reason) => {
 		throw refusal(job, code, `Review ${job.id} ${reason}`);
@@ -84,6 +85,10 @@ async function reviewSession(job) {
 	const { pid } = session.process;
 	if (session.id === undefined) {
 		refuse("session-unreachable", `is open in process ${pid} of an earlier pi-review version. End and reopen it`);
+	}
+	if (choice && !session.fixChoice) {
+		const reason = `is open in process ${pid} of an earlier pi-review version, which would ignore the model or thinking level of the request. End and reopen it`;
+		refuse("session-unreachable", reason);
 	}
 	const other = open.find((one) => one.conversation && one !== session);
 	const beside = other ?? open.find((one) => !isSameProcess(one.process, session.process));
@@ -126,17 +131,28 @@ async function knownSnapshot(job, journal) {
 	return (await readStatus(job)).detail.snapshot ?? job.snapshot;
 }
 
+/** The model and thinking level that a request names, or undefined when it names neither. */
+function parseChoice(job, { model, thinking }) {
+	if (model === undefined && thinking === undefined) {
+		return undefined;
+	}
+	// Without saved settings, so that only the request itself can choose.
+	const choice = resolveSettings({ version: 1 }, job.target.kind, { model, thinking });
+	return { model: choice.model, thinking: choice.thinking };
+}
+
 /** See fix.d.mts. */
-export async function requestFix(job, scope, { acceptChanges = false, acceptMessages = false } = {}) {
+export async function requestFix(job, scope, { acceptChanges = false, acceptMessages = false, model, thinking } = {}) {
 	if (typeof scope !== "string" || !scope.trim()) {
 		throw refusal(job, "invalid-options", "A fix needs a scope: say what to change");
 	}
+	const choice = parseChoice(job, { model, thinking });
 	await readResult(job);
 	await verifyPlacement(job, { resume: true });
 	const journal = await journalOf(job);
 	const last = await readLast(journal);
 	await assertSettled(job, last);
-	const session = await reviewSession(job);
+	const session = await reviewSession(job, choice);
 	const { root } = job.checkout;
 	const before = await captureCheckout(root);
 	if (!acceptChanges && before.snapshot !== (await knownSnapshot(job, journal))) {
@@ -156,6 +172,7 @@ export async function requestFix(job, scope, { acceptChanges = false, acceptMess
 		requestedAt,
 		at: requestedAt,
 		acceptMessages,
+		...(choice && { choice }),
 		model: null,
 		thinking: null,
 		before,

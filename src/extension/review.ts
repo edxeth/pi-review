@@ -162,7 +162,7 @@ function fixLocation({ checkout, target }: Job) {
 	if (target.kind !== "pr") {
 		return place;
 	}
-	return place + " It holds pull request #" + target.number + " from " + target.source + ". Ask before pushing there.";
+	return place + " It holds pull request #" + target.number + " from " + target.source + ".";
 }
 
 /** Install one pair of commands, with state scoped to this Pi instance. */
@@ -651,6 +651,17 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 	}
 
+	/** End a review that ran in the conversation itself, with the earlier model settings or with those of `next`. */
+	async function endInPlace(ctx: ExtensionCommandContext, state: ReviewSessionState, next: Selection | undefined) {
+		if (next) {
+			// When Pi refuses `next`, this keeps the model of the review, and the review stays open.
+			await applySelection(pi, ctx, next);
+		} else if (state.original) {
+			await restoreSelection(pi, ctx, state.original);
+		}
+		record(ctx, { active: false });
+	}
+
 	/**
 	 * End the review where it started, with the earlier model settings or with those of `next`. The review stays open when
 	 * Pi refuses `next`. Returns false when the user cancels.
@@ -661,13 +672,16 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		summarize: boolean,
 		next: Selection | undefined,
 	) {
+		if (state.mode === "current") {
+			await endInPlace(ctx, state, next);
+			return true;
+		}
 		const handover = next && { next, place: originHere(ctx) };
 		const caveat = caveatHere(ctx, state);
-		const returns = state.mode !== "current";
-		if (returns && !(await returnToOrigin(ctx, state, summarize, false))) {
+		if (!(await returnToOrigin(ctx, state, summarize, false))) {
 			return false;
 		}
-		// Tree navigation normally restored the model in session_tree. Current mode has no navigation.
+		// Tree navigation normally restored the model in session_tree.
 		if (active && state.original) {
 			await restoreSelection(pi, ctx, state.original);
 		}
@@ -676,13 +690,13 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			await switchOrReopen(ctx, handover);
 		}
 		record(ctx, { active: false });
-		if (returns && summarize) {
+		if (summarize) {
 			announceReport(ctx, caveat);
 		}
 		return true;
 	}
 
-	/** Start a requested fix: like the choice to fix the findings, but with the model of the review and only this prompt. */
+	/** Start a requested fix: like the choice to fix the findings, but with the model of the request and only this prompt. */
 	async function enterFix(ctx: ExtensionCommandContext, job: Job, selection: Selection, prompt: string) {
 		// Not only on this branch: an earlier fix has left the branch of the review.
 		const review = ctx.sessionManager
@@ -702,7 +716,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			record(ctx, { active: false });
 			const { model, thinking } = currentSelection(ctx, pi);
 			if (model !== selection.model || thinking !== selection.thinking) {
-				throw new Error("The session uses " + model + " with thinking " + thinking + ", not the model of the review.");
+				throw new Error("The session uses " + model + " with thinking " + thinking + ", not the model for this fix.");
 			}
 		} catch (error) {
 			await restoreSelection(pi, ctx, previous);
@@ -777,9 +791,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (!state) {
 			return;
 		}
-		// An earlier conversation gets its own model back. Here, nobody has chosen the model for what comes next.
-		const next = ownConversation ? await pickNext(ctx, kind) : undefined;
-		if (ownConversation && !next) {
+		// An earlier conversation gets its own model back. Nobody has chosen the model for a fix, or for what comes next here.
+		const asksModel = ownConversation || choice === work.fix;
+		const next = asksModel ? await pickNext(ctx, kind) : undefined;
+		if (asksModel && !next) {
 			return ctx.ui.notify(CANCELLED_END, "info");
 		}
 		if (!(await leave(ctx, state, choice !== only, next))) {

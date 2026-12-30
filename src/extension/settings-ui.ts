@@ -91,6 +91,16 @@ export function assertSelection(ctx: ExtensionContext, selection: Selection): vo
 }
 
 /**
+ * The selection with the thinking level that its model will really use, without changing the session.
+ *
+ * @throws SettingsError like {@link applySelection}.
+ */
+export function adjustedSelection<S extends Selection>(ctx: ExtensionContext, selection: S): S {
+	const { thinking } = usableSelection(ctx, selection);
+	return thinking === undefined ? selection : { ...selection, thinking };
+}
+
+/**
  * Return the session to the model and thinking level that {@link currentSelection} reported before a review.
  *
  * @throws SettingsError restore-failed when either value is not active afterwards.

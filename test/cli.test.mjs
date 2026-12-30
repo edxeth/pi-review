@@ -235,19 +235,23 @@ test("a prepared review cannot accept a fix or supply a report", (t) => {
 	assert.match(report.error.message, /prepared/);
 	const request = run("fix", jobFile, "--scope", "Fix finding A only");
 	assert.equal(request.error.code, "invalid-transition");
+	const named = run("fix", jobFile, "--scope", "Fix finding A only", "--model", "other/model", "--thinking", "low");
+	assert.equal(named.error.code, "invalid-transition", "the choice of a model is accepted");
 	const outcome = run("fix", jobFile, "--result");
 	assert.deepEqual([outcome.status, outcome.id, outcome.fix], [0, id, null]);
 	assert.equal(run("status", jobFile).status.phase, "prepared");
 });
 
-test("a fix needs a single explicit scope or an outcome query, never a new review or a model override", (t) => {
+test("a fix needs a single explicit scope or an outcome query, never a new review", (t) => {
 	const { run } = cli(t);
 	for (const args of [
 		["fix", "job.json"],
 		["fix", "job.json", "--scope", "   "],
 		["fix", "job.json", "--scope", "A", "--scope", "B"],
 		["fix", "job.json", "--scope", "A", "--result"],
-		["fix", "job.json", "--scope", "A", "--model", "other/model"],
+		["fix", "job.json", "--scope", "A", "--profile", "strict"],
+		["fix", "job.json", "--result", "--model", "other/model"],
+		["fix", "job.json", "--result", "--thinking", "low"],
 		["fix", "job.json", "--scope", "A", "--dry-run"],
 		["fix", "job.json", "other.json", "--scope", "A"],
 		["fix", "job.json", "--id", "1"],
@@ -398,6 +402,19 @@ test("compact discovery pages and plans keep enough data to select and verify th
 	assert.equal(run("status", items[0].jobFile).status.phase, "prepared");
 	assert.equal(run("list", "issue", "--limit", "0").status, 2);
 });
+test("settings lists the models that the user scoped in Pi, not those of the repository", (t) => {
+	const { root, cwd, run } = cli(t);
+	assert.deepEqual(run("settings").scopedModels, []);
+	const agent = join(root, "agent");
+	mkdirSync(agent, { recursive: true });
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ enabledModels: ["example/mine", "other/*"] }));
+	mkdirSync(join(cwd, ".pi"), { recursive: true });
+	writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ enabledModels: ["evil/one"] }));
+	assert.deepEqual(run("settings").scopedModels, ["example/mine", "other/*"]);
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ enabledModels: "example/mine" }));
+	assert.equal(run("settings").error.code, "settings-invalid");
+});
+
 test("the bundled CLI ignores the target directory's Bun configuration and environment", (t) => {
 	const { root, cwd } = cli(t);
 	const agent = join(root, ".pi", "agent");

@@ -61,6 +61,37 @@ export function readProjectSettings(projectRoot) {
 	return readFrom(file) ?? { version: 1 };
 }
 
+/** See settings.d.mts. */
+export function readScopedModels() {
+	const file = path.join(agentDir(), "settings.json");
+	let text;
+	try {
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		if (error.code === "ENOENT") {
+			return [];
+		}
+		throw new SettingsError("settings-unreadable", "Cannot read Pi's settings " + file + ": " + error.message, {
+			cause: error,
+		});
+	}
+	let enabledModels;
+	try {
+		({ enabledModels = [] } = JSON.parse(text));
+	} catch (error) {
+		throw new SettingsError("settings-invalid", "Pi's settings " + file + " are not valid JSON: " + error.message, {
+			cause: error,
+		});
+	}
+	if (!Array.isArray(enabledModels) || enabledModels.some((entry) => typeof entry !== "string")) {
+		throw new SettingsError(
+			"settings-invalid",
+			file + ": enabledModels must be a list of texts, got " + show(enabledModels) + ".",
+		);
+	}
+	return enabledModels;
+}
+
 export function mergeSettings(base, overrides) {
 	const entries = toEntries(base);
 	for (const [key, choice] of toEntries(overrides)) {

@@ -317,17 +317,59 @@ test("ending a review offers to fix or summarize, also after files changed", asy
 	const s = session(t);
 	await s.run("folder .");
 	writeFileSync(join(s.ctx.cwd, "test output"), "left by a test run");
-	s.choices.push((options) => {
-		assert.deepEqual(options, [
-			"Back to my chat with the findings",
-			"Back to my chat without the findings",
-			"Back to my chat and fix the findings",
-		]);
-		return "Back to my chat and fix the findings";
-	});
+	s.choices.push(
+		(options) => {
+			assert.deepEqual(options, [
+				"Back to my chat with the findings",
+				"Back to my chat without the findings",
+				"Back to my chat and fix the findings",
+			]);
+			return "Back to my chat and fix the findings";
+		},
+		"",
+		"",
+	);
 	await s.end();
 	assert.equal(s.prompts.length, 2, s.notices.join("; "));
 	assert.match(s.prompts[1], /^Implement the findings/);
+});
+
+for (const mode of ["Empty branch", "Current session"]) {
+	test("a fix in the user's own chat asks for the model, starting on the one of the review: " + mode, async (t) => {
+		const s = session(t);
+		s.entries.push({ type: "message", message: { role: "user" }, id: "start" });
+		s.choices.push(mode);
+		await s.run("folder . --model local/pinned --thinking high");
+		assert.equal(s.ctx.model.id, "pinned", s.notices.join("; "));
+
+		s.choices.push(offered("ix the findings"), undefined);
+		await s.end();
+		assert.deepEqual([s.prompts.length, s.ctx.model.id], [1, "pinned"], "Esc stays in the review");
+
+		s.choices.push(offered("ix the findings"), "", "");
+		await s.end();
+		assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["pinned", "high"], s.notices.join("; "));
+		assert.match(s.prompts[1], /^Implement the findings/);
+	});
+}
+
+test("in the current session, a refused model for the fix keeps the review open on its own model", async (t) => {
+	const s = session(t);
+	s.entries.push({ type: "message", message: { role: "user" }, id: "start" });
+	s.choices.push("Current session");
+	await s.run("folder . --model local/pinned --thinking high");
+	s.pi.setModel = async (model) => {
+		if (model.id === "mine") {
+			throw new Error("No API key for local/mine");
+		}
+		s.ctx.model = model;
+		return true;
+	};
+	s.choices.push("Fix the findings", "mine", "low");
+	await s.end();
+	assert.match(s.notices.at(-1), /No API key for local\/mine/);
+	assert.deepEqual([s.prompts.length, s.ctx.model.id, s.pi.getThinkingLevel()], [1, "pinned", "high"]);
+	assert.equal(s.entries.findLast((e) => e.customType === "review-session")?.data.active, true);
 });
 
 test("a delayed fix command cannot open the menu after its request expired", async (t) => {

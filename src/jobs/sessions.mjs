@@ -7,7 +7,8 @@ import { currentProcess, isSameProcess, processState } from "./process.mjs";
 import { JobError, lastStatus, pathsOf, requireState } from "./state.mjs";
 
 // Private state beside the status of a job:
-//   jobs/<id>/open/<session>.json     a Pi session that has the conversation or the worktree of the job open
+//   jobs/<id>/open/<session>.json     a Pi session that has the conversation or the worktree of the job open. With
+//                                     `fixChoice`, it can start a fix with another model than the one of the review
 //   jobs/<id>/open/<session>.close    asks that session to close Pi
 //   jobs/<id>/open/<request>.answer   its answer
 //
@@ -57,7 +58,8 @@ export async function recordSession(jobId, { conversation }) {
 		}
 	}
 	const session = { directory, id: randomUUID() };
-	await createExclusive(directory, session.id + ".json", { process: await currentProcess(), conversation });
+	const record = { process: await currentProcess(), conversation, fixChoice: true };
+	await createExclusive(directory, session.id + ".json", record);
 	return session;
 }
 
@@ -86,8 +88,9 @@ export async function answerCloseRequest({ directory, id }, refusal) {
 /**
  * Pi sessions that have this job open, or may have. A process that has ended is left out.
  *
- * @returns {Promise<Array<{directory: string, id?: string, conversation: boolean, state: "alive" | "unknown", process: {pid: number}}>>}
- *   Without an `id`, the session was opened by a version of pi-review that cannot answer a request.
+ * @returns {Promise<Array<{directory: string, id?: string, conversation: boolean, fixChoice?: true, state: "alive" | "unknown", process: {pid: number}}>>}
+ *   Without an `id`, the session was opened by a version of pi-review that cannot answer a request. Without
+ *   `fixChoice`, by one that would ignore the model that a fix names.
  */
 export async function openSessions(jobId) {
 	const state = await requireState(jobId);

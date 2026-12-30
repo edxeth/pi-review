@@ -25,12 +25,14 @@ An issue doesn't need a patch. For a bug, the agent reproduces the reported beha
 Use `/end-review` to choose what happens next. The choices depend on how you started:
 
 - **`/review` for a pull request, commit or issue, from an earlier conversation:** **Back to my chat with the findings** or **without the findings** reopens that conversation, which keeps its own model. **Fix the findings in the review's folder** stays in the review's worktree and asks for a model. Pi doesn't push the fixes. Use `/end-review` again afterwards to go back. If you reopened the review, close the earlier conversation in any other terminal first. Pi doesn't keep two terminals in step.
-- **`/review` for a branch, uncommitted changes or a folder:** You go back to the point before the review, with or without the findings, or **Back to my chat and fix the findings** starts on them there. If you reviewed in the current session, choose **Fix the findings** or **Finish without fixing**.
+- **`/review` for a branch, uncommitted changes or a folder:** You go back to the point before the review, with or without the findings, or **Back to my chat and fix the findings** asks for a model and starts on them there. The model that you choose gets your earlier chat too, and stays selected. If you reviewed in the current session, choose **Fix the findings**, which also asks for a model, or **Finish without fixing**.
 - **From the CLI, or without a saved conversation:** There is nothing to go back to. **Fix the findings** starts at once. **Tell Pi what to fix** waits for your message. Both keep the report, set the investigation aside and ask for a model. Nothing goes to the coordinator, which collects the report itself. Press Esc to stay in the review.
 
 When you take the findings along without starting a fix, Pi puts `Act on the review findings` in an empty editor. Change it as you like. Pi sends nothing until you press Enter.
 
 When Pi asks for a model and thinking level, it shows its own pickers, starting on the ones that the review used. If you have scoped models, the list starts with those. In a review's worktree that you trust, only `--models` and `enabledModels` in your own Pi settings count, because the reviewed change could name others. Press Tab to see all models. If Pi refuses the model, you stay in the review and can choose another. The choice applies to this conversation only.
+
+**Fix the findings** covers P0 to P2. Pi lists P3 findings without fixing them.
 
 The findings are the reviewer's report as written. If you continued the conversation after the report, or if there is no report yet, Pi asks the model for a new summary instead. Press Esc to cancel it and stay in the review. If the review is incomplete, cut off or out of date, Pi adds a warning to the findings.
 

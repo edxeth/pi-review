@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { waitForJobs } from "../../../src/jobs/wait.mjs";
 import { acknowledge, isWatchedByOthers, unwatchJobs, watchJobs } from "../../../src/jobs/wake.mjs";
 import { identify, listTargets, resolveTarget } from "../../../src/targets/targets.mjs";
-import { readSettings, resolveSettings } from "../../../src/settings.mjs";
+import { readScopedModels, readSettings, resolveSettings } from "../../../src/settings.mjs";
 import { listCheckpoints, resolveFollowUp } from "../../../src/jobs/follow-up.mjs";
 import {
 	isUntrustedWorktree,
@@ -37,7 +37,8 @@ pi-review [options] wait JOB_FILE ... --notify | --release
   --release          Stop notifications for this session without closing Pi
 pi-review [options] status JOB_FILE | result JOB_FILE | resume JOB_FILE | settings
 pi-review [options] reopen JOB_FILE | end JOB_FILE | clean JOB_FILE
-pi-review [options] fix JOB_FILE --scope TEXT [--accept-changes] [--accept-messages] | fix JOB_FILE --result [--id ID]
+pi-review [options] fix JOB_FILE --scope TEXT [--model PROVIDER/MODEL] [--thinking LEVEL] [--accept-changes] [--accept-messages]
+pi-review [options] fix JOB_FILE --result [--id ID]
   fix                Request a local fix in the open reviewer or read its separate outcome
   reopen             Open the saved conversation of a review again, without a new review
   end                Close the Pi that shows a completed review. Refuses while someone uses it
@@ -45,6 +46,7 @@ pi-review [options] fix JOB_FILE --scope TEXT [--accept-changes] [--accept-messa
 Options:
   --cwd DIR --repo HOST/OWNER/REPO --worktree-root DIR
   --model PROVIDER/MODEL --thinking LEVEL --profile NAME --instructions TEXT
+                     fix: --model and --thinking are the user's choice. Default: those of the review
                      --extra is the former name of --instructions
   --follow-up        PR: check the findings of the last completed review and the changes since then
   --since SHA        One PR: review only the changes after this commit
@@ -79,8 +81,11 @@ function checkLaunch(kind, values) {
 	}
 }
 
-/** Keep command-specific options from being silently ignored on another operation. */
-function usesCommandOptions(kind, values, command, flags) {
+/**
+ * Keep command-specific options from being silently ignored on another operation. The command also takes `shared`
+ * options, which mean something for other operations too.
+ */
+function usesCommandOptions(kind, values, command, flags, shared = []) {
 	if (kind !== command) {
 		const unexpected = flags.find((key) => Object.hasOwn(values, key));
 		if (unexpected) {
@@ -88,7 +93,7 @@ function usesCommandOptions(kind, values, command, flags) {
 		}
 		return false;
 	}
-	const allowed = new Set([...flags, "json", "compact"]);
+	const allowed = new Set([...flags, ...shared, "json", "compact"]);
 	const unsupported = Object.keys(values).find((key) => !allowed.has(key));
 	if (unsupported) {
 		invalid("Unsupported option for " + command + ": --" + unsupported);
@@ -98,12 +103,13 @@ function usesCommandOptions(kind, values, command, flags) {
 
 function checkFix(kind, values) {
 	const request = ["scope", "accept-changes", "accept-messages"];
-	if (!usesCommandOptions(kind, values, "fix", [...request, "result", "id"])) {
+	const choice = ["model", "thinking"];
+	if (!usesCommandOptions(kind, values, "fix", [...request, "result", "id"], choice)) {
 		return;
 	}
 	const { scope = [], result, id } = values;
 	if (result) {
-		if (request.some((key) => Object.hasOwn(values, key)) || id?.trim() === "") {
+		if ([...request, ...choice].some((key) => Object.hasOwn(values, key)) || id?.trim() === "") {
 			invalid("Use fix JOB_FILE --result [--id ID] without request options.");
 		}
 	} else if (scope.length !== 1 || !scope[0].trim() || id !== undefined) {
@@ -425,6 +431,8 @@ const jobCommands = {
 			: await requestFix(job, values.scope[0], {
 					acceptChanges: values["accept-changes"],
 					acceptMessages: values["accept-messages"],
+					model: values.model,
+					thinking: values.thinking,
 				});
 		return { id: job.id, fix };
 	},
@@ -484,7 +492,8 @@ async function main() {
 	}
 	if (kind === "settings") {
 		const config = await configuration(cwd, values["project-settings"]);
-		return display({ settings: values.compact ? withoutInstructions(config) : config }, values.json);
+		const settings = values.compact ? withoutInstructions(config) : config;
+		return display({ settings, scopedModels: readScopedModels() }, values.json);
 	}
 	if (kind === "history") {
 		const items = await listCheckpoints(cwd, { kind: "pr", ref: refs[1], repo: values.repo });

@@ -79,6 +79,16 @@ pi-review fix JOB_FILE --result
 pi-review fix JOB_FILE --result --id ID
 ```
 
+The fix uses the model and thinking level of the review. To use another one for this fix only, add your choice:
+
+```sh
+pi-review fix JOB_FILE --scope "Fix finding 1. Commit the fix." --model openai/gpt-6.3-astra --thinking high
+```
+
+That provider gets the report and the code. If Pi can't use the model, or the model doesn't support the thinking level, the fix is refused and nothing is replaced. Without `--thinking`, the level of the review applies, adjusted to what the named model supports. The outcome shows the `choice` that you made and the `model` and `thinking` that were used. A reviewer that is still open in an earlier version of pi-review can't take a choice. End and reopen it first.
+
+`pi-review settings` lists the models that you scoped in Pi as `scopedModels`. The review skill uses that list to find the model that you name. pi-review can't tell whether you or an agent chose a model.
+
 Use a completed review with its reviewer still open. If you closed it, `reopen` the saved conversation first. A request returns a separate fix ID. Acceptance is not completion. Read the outcome by ID, or omit the ID for the latest request. `result JOB_FILE` still returns the original report.
 
 While `phase` is `requested` or `active`, the fix is in progress. `waiting` means Pi has a dialog open. Final phases are `completed`, `refused`, `cancelled`, `failed` and `interrupted`. Only `completed` has an answer. The outcome lists new `commits` and changed `files` when available. It includes changes by anyone during the fix and excludes ignored files.
@@ -115,9 +125,11 @@ For example, “Take over the review of #17 and check the report. Leave #18 open
 
 ### After a review is completed
 
-Completing a report leaves Pi open and the worktree on disk. A coordinator normally closes reviewers it launched and still manages after collecting their reports, unless an approved fix is about to start there. You can [leave review mode](reference.md#end-a-review) without closing Pi.
+Completing a report leaves Pi open and the worktree on disk. A coordinator normally closes reviewers it launched and still manages once there is nothing left to fix there. You can [leave review mode](reference.md#end-a-review) without closing Pi.
 
-For a small fix, the reviewer can start with the report in the same worktree. Give larger or riskier work to a fresh implementer. Check the actual changes either way. High-risk fixes need an independent review before merge.
+When you approve fixes, the coordinator asks the reviewer that wrote the report to make them, in the same worktree. A new reviewer then checks the fix of a blocking finding, and every risky fix. It looks only at the earlier findings and at what the fix changed. If it finds something that blocks, it makes the next fix, and another new reviewer checks that one. Nobody approves their own work.
+
+Findings that don't block never start another round. After two failed fixes of one target, the coordinator stops and brings it to you with a recommendation. If you are away, it sets that target aside and continues with the others. You can ask for another agent, model or limit at any time.
 
 Report the fix separately with the job ID, reviewed revision, changes, checks and anything still open.
 

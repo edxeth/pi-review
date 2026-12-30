@@ -167,6 +167,14 @@ export function readSettings(projectRoot?: string): Settings;
  */
 export function readProjectSettings(projectRoot: string): Settings;
 
+/**
+ * The models that the user scoped in their own Pi settings, as written there: "provider/model", possibly with a wildcard
+ * or a thinking level. Empty when there are none. Never those of a project, because a reviewed change could name others.
+ *
+ * @throws SettingsError settings-unreadable or settings-invalid.
+ */
+export function readScopedModels(): ReadonlyArray<string>;
+
 /** Apply overrides to settings: a field set in both comes from the overrides. */
 export function mergeSettings(base: Settings, overrides: Settings): Settings;
 

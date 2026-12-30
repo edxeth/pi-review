@@ -96,6 +96,9 @@ Tag each finding with a priority level in the title:
 - [P2] - Normal. To be fixed eventually.
 - [P3] - Low. Nice to have.
 
+A finding is blocking only if the change breaks behavior, loses money or data, gives wrong access, exposes a secret, fails a required check or misses a stated requirement. A P3 finding never blocks.
+When the same fault occurs in several places, report one finding that names every place, so that one fix can cover all of them.
+
 ## Output format
 
 Provide your findings in a clear, structured format:
@@ -150,19 +153,31 @@ These are informational callouts for humans and are not fix items by themselves.
 
 Preserve exact file paths, function names, and error messages where available.`;
 
+/** The rules for every repair after a review, whoever asks for it. A caller adds what may be changed. */
+export const FIX_RULES: ReadonlyArray<string> = [
+	"Check each finding against the present files first, and reproduce it where you can. If it is wrong or already fixed, say so and change nothing for it.",
+	"Fix the cause with the smallest change, in every place where the same fault occurs, as far as your task allows. Report what lies outside it instead of changing it.",
+	"Where a test makes sense, add one that fails before the fix and passes after it, and keep it. Do not weaken or delete a test to make it pass. Correct a test that is itself wrong, and say why.",
+	"Let failures show. Do not add a catch or a fallback that hides one, and let bad data fail loudly when it is parsed. If you add or keep a `try/catch`, name the failure that it expects, and rethrow it with context or return an error that is safe at that boundary.",
+	"If a finding needs a redesign, a decision or facts that you do not have, leave it out and say what is missing.",
+	"Run the relevant tests and checks for the code that you touch, and wait for everything that you started. Give one final answer, not an interim one.",
+	"Do not push, publish or write to the tracker.",
+	"End with the changes for each finding, what you left out and why, the checks with their results, and what remains.",
+];
+
+export function numbered(rules: ReadonlyArray<string>): string {
+	return rules.map((rule, index) => index + 1 + ". " + rule).join("\n");
+}
+
 /** Explicit code repair request; never emitted for an issue investigation. */
 export const REVIEW_FIX_FINDINGS_PROMPT = `Implement the findings of the review that just ended in this conversation. Use its summary if there is one.
 
-Instructions:
-1. Treat the findings as a checklist.
-2. Fix in priority order: P0, P1, then P2 (include P3 if quick and safe).
-3. If a finding is invalid/already fixed/not possible right now, briefly explain why and continue.
-4. Treat "Human Reviewer Callouts (Non-Blocking)" as informational only; do not convert them into fix tasks unless there is a separate explicit finding.
-5. Follow fail-fast error handling: do not add local catch/fallback recovery unless this scope is an explicit boundary that can safely translate the failure.
-6. If you add or keep a \`try/catch\`, explain the expected failure mode and either rethrow with context or return a boundary-safe error response.
-7. JSON parsing/decoding should fail loudly by default; avoid silent fallback parsing.
-8. Run relevant tests/checks for touched code where practical.
-9. End with: fixed items, deferred/skipped items (with reasons), and verification results. Do not publish, push, or change the tracker.`;
+Rules:
+${numbered([
+	"Treat the findings as a checklist, in priority order: P0, P1, then P2. List P3 findings without fixing them.",
+	'Treat "Human Reviewer Callouts (Non-Blocking)" as information, not as tasks, unless there is also a finding.',
+	...FIX_RULES,
+])}`;
 
 /** Summarize an investigation without inventing code findings. */
 export const ISSUE_SUMMARY = `Summarize this investigation: issue link, examined revision, reported observations,

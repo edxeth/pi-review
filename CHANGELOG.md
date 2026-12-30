@@ -2,6 +2,20 @@
 
 Changes since this project branched from [Earendil Works' pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb).
 
+## [Unreleased]
+
+### Added
+
+- Choose the model for one fix with [`pi-review fix JOB_FILE --scope TEXT --model PROVIDER/MODEL --thinking LEVEL`](docs/cli.md#request-a-scoped-fix). Without them, the fix still uses those of the review. A model that Pi can't use refuses the fix. A reviewer that is still open in an earlier version must be ended and reopened first.
+- `pi-review settings` lists the models that you scoped in Pi as `scopedModels`.
+
+### Changed
+
+- `/skill:review` now lets the reviewer fix its own findings, also risky ones, instead of starting a separate agent. A new reviewer checks fixes of blocking findings and risky fixes, and looks only at the fix and the earlier findings. After two failed fixes, the coordinator stops and asks you. See [After a review is completed](docs/cli.md#after-a-review-is-completed).
+- **Back to my chat and fix the findings** and **Fix the findings** in the current session ask for a model, starting on the one of the review. Before, they silently used the model of your chat.
+- Reviews now define what blocks a change. P3 findings never do. A finding names every place where the same fault occurs.
+- `/end-review` and `pi-review fix` follow the same rules for a fix: check the finding first, add a test that fails without the fix where that makes sense, and finish all checks before answering. `/end-review` lists P3 findings instead of fixing quick ones.
+
 ## [0.2.1] - 2026-12-28
 
 ### Changed

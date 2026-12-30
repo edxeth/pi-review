@@ -1,5 +1,5 @@
 // A Pi extension with a provider that never leaves this machine. The test writes each answer.
-// OFFLINE_MODELS names its models.
+// OFFLINE_MODELS names its models. The one called "plain" has no thinking levels.
 // For request N, it saves request-N.json in OFFLINE_MODEL_DIR and answers with reply-N.json once that exists:
 //   {text}     the final answer
 //   {bash}     run this command first
@@ -38,7 +38,7 @@ function messageFor({ text = "", bash, ask } = {}) {
 export default function (pi) {
 	const faux = fauxProvider({
 		provider: "offline",
-		models: process.env.OFFLINE_MODELS.split(",").map((id) => ({ id, reasoning: true })),
+		models: process.env.OFFLINE_MODELS.split(",").map((id) => ({ id, reasoning: id !== "plain" })),
 	});
 	const respond = async (context, { signal }, _state, model) => {
 		faux.appendResponses([respond]);

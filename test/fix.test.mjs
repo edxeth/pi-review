@@ -24,11 +24,11 @@ const REVIEWED_WITH = {
 const resultFile = (job) => join(dirname(job.file), "result-1.json");
 
 /** A review that the real Pi has just completed, still open there. */
-async function reviewed(t) {
+async function reviewed(t, models) {
 	const { base, repo, feature } = await setup(t);
 	const { job } = await prepareJob(repo, feature, { selection: REVIEWED_WITH });
 	const model = await offlineModel(join(base, "model"));
-	const pi = runPi(t, await launchFor(job), model);
+	const pi = runPi(t, await launchFor(job), model, models && { models });
 	assert.equal(await fixResult(job), null, "a review without a result can be watched too");
 	await model.answer({ bash: "echo left behind > review.log" });
 	await model.answer({ text: REPORT });
@@ -184,6 +184,50 @@ test("a Pi without the model of the review refuses the fix instead of using anot
 	assert.equal(refusal.code, "model-unavailable");
 	await other.send("get_state");
 	assert.equal(await model.requests(), requests);
+});
+
+test("a fix runs on the model that the request names, and the next one on the model of the review again", async (t) => {
+	const { job, model } = await reviewed(t, ["default", "reviewer", "plain"]);
+	for (const [named, used] of [
+		[{ model: "offline/default" }, ["offline/default", "high"]],
+		[{ model: "offline/default", thinking: "low" }, ["offline/default", "low"]],
+		// The level of the review does not exist for this model.
+		[{ model: "offline/plain" }, ["offline/plain", "off"]],
+		[{ thinking: "low" }, ["offline/reviewer", "low"]],
+		[{}, ["offline/reviewer", "high"]],
+	]) {
+		const started = await requestFix(job, "Fix A", named);
+		assert.deepEqual([started.model, started.thinking], used);
+		const request = await model.answer({ text: "A is fixed." });
+		assert.equal("offline/" + request.model, used[0]);
+		const fix = await settledFix(job, started.id);
+		assert.deepEqual([fix.phase, fix.choice ?? {}, fix.replyModels], ["completed", named, [used[0]]]);
+	}
+});
+
+test("a model or thinking level that cannot be used refuses the fix, and no model gets the code", async (t) => {
+	const { job, model } = await reviewed(t, ["default", "reviewer", "plain"]);
+	const requests = await model.requests();
+	for (const [named, code] of [
+		[{ model: "offline/missing" }, "model-unavailable"],
+		[{ model: "offline/plain", thinking: "high" }, "model-unavailable"],
+		[{ model: "reviewer" }, "invalid-selection"],
+		[{ thinking: "enormous" }, "invalid-selection"],
+	]) {
+		await assert.rejects(requestFix(job, "Fix A", named), { code }, JSON.stringify(named));
+	}
+	assert.equal(await model.requests(), requests);
+});
+
+test("a reviewer of a version that would ignore the named model gets no request", async (t) => {
+	const { job, session } = await shown(t);
+	const file = join(session.directory, session.id + ".json");
+	const { fixChoice: _unknownThen, ...earlier } = JSON.parse(await readFile(file, "utf8"));
+	await writeFile(file, JSON.stringify(earlier));
+	for (const named of [{ model: "offline/default" }, { thinking: "low" }]) {
+		await assert.rejects(requestFix(job, "Fix A", named), { code: "session-unreachable" });
+	}
+	assert.equal(await fixResult(job), null);
 });
 
 test("a review that the user is working in takes no fix, and neither does a second copy of pi-review", async (t) => {
