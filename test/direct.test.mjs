@@ -3,13 +3,24 @@ import assert from "node:assert/strict";
 import { execFileSync, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import {
 	CustomMessageComponent,
 	initTheme,
 	ModelSelectorComponent,
+	parseArgs,
 	SessionManager,
 	ThinkingSelectorComponent,
 } from "@earendil-works/pi-coding-agent";
@@ -18,6 +29,7 @@ import review from "../review.ts";
 import { loadJob, prepareJob, readStatus, retryJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { chooseMode } from "../src/extension/selector.ts";
 import { takeHandover } from "../src/jobs/handover.mjs";
+import { until } from "./support/held-git.mjs";
 import { modelRuntime } from "./support/models.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
@@ -870,14 +882,25 @@ test("a partial PR review names the starting revision", withGitHub, async (t) =>
 	assert.equal(s.switched[0]?.pi.getSessionName(), "Reviewing PR #7 since " + since, s.notices.join("; "));
 });
 
-/** Exclude an extension, and put a `pi` on PATH that runs this shell script. It gets the path for its result in $result. */
+/**
+ * Exclude an extension, and put a `pi` on PATH that runs this shell script. It gets the path for its result in $result.
+ * Asked for the user's extensions, it has none.
+ */
 function excluding(t, s, script) {
 	writeFileSync(
 		join(s.agentDir, "pi-review.json"),
 		JSON.stringify({ version: 1, defaults: { extensions: ["-noisy"] } }),
 	);
 	const bin = mkdtempSync(join(tmpdir(), "pi-review bin "));
-	const lines = ["#!/bin/sh", String.raw`printf "%s\n" "$@" > "$0.args"`, "for result; do :; done", script, ""];
+	const lines = [
+		"#!/bin/sh",
+		`case "$*" in *--help*) echo 'pi-review-extensions:[]'; exit;; esac`,
+		String.raw`printf "%s\n" "$@" > "$0.args"`,
+		'pwd > "$0.folder"',
+		"for result; do :; done",
+		script,
+		"",
+	];
 	writeFileSync(join(bin, "pi"), lines.join("\n"), { mode: 0o755 });
 	const { PATH } = process.env;
 	process.env.PATH = bin + delimiter + PATH;
@@ -885,15 +908,56 @@ function excluding(t, s, script) {
 		process.env.PATH = PATH;
 		rmSync(bin, { recursive: true, force: true });
 	});
-	return () => readFileSync(join(bin, "pi.args"), "utf8").trimEnd().split("\n");
+	const read = (name) => readFileSync(join(bin, name), "utf8").trimEnd();
+	return { args: () => read("pi.args").split("\n"), folder: () => read("pi.folder"), program: join(bin, "pi") };
 }
+
+/** A shell command for `excluding` that runs this code on the `job` and session `file` of the review. */
+function onJob(s, code) {
+	const program = join(s.agentDir, "on-job.mjs");
+	const jobs = JSON.stringify(new URL("../src/jobs/jobs.mjs", import.meta.url).href);
+	const lines = [
+		'import { appendFileSync, readFileSync } from "node:fs";',
+		'import { dirname, join } from "node:path";',
+		"import { loadJob, retryJob, writeStatus } from " + jobs + ";",
+		'const job = await loadJob(join(dirname(process.argv.at(-1)), "job.json"));',
+		'const file = process.argv[process.argv.indexOf("--session") + 1];',
+		code,
+	];
+	writeFileSync(program, lines.join("\n"));
+	return '"' + process.execPath + '" "' + program + '" "$@"';
+}
+
+/** Start Pi with these options for the rest of the test. */
+function startedWith(t, ...options) {
+	const { length } = process.argv;
+	process.argv.push(...options);
+	t.after(() => process.argv.splice(length));
+}
+
+/** Run the command that a notice shows, without a terminal. */
+function runShown(notice) {
+	const command = notice.split("\n").find((line) => line.includes("review.mjs'"));
+	assert.ok(command, notice);
+	return JSON.parse(execFileSync("sh", ["-c", command.slice(command.indexOf("PI_CODING")) + " --prepare"]));
+}
+
+const optionOf = (args, name) => args[args.indexOf(name) + 1];
+
+/** Bun runs code from the folder that it starts in, so that must not be one with reviewed code. */
+function assertPrivate(folder, reviewed) {
+	assert.ok(relative(reviewed, folder).startsWith(".."), folder);
+	assert.equal(statSync(folder).mode & 0o077, 0);
+}
+
+const handsOver = (handover) => "echo '" + JSON.stringify(handover) + '\' > "$result"';
 
 test("with exclusions, a local review runs in another Pi, and this chat gets its findings and the fix", async (t) => {
 	const s = session(t);
 	mkdirSync(join(s.ctx.cwd, ".pi", "extensions"), { recursive: true });
 	writeFileSync(join(s.ctx.cwd, ".pi", "extensions", "project.ts"), "");
 	const fix = { model: "local/mine", thinking: "high" };
-	const args = excluding(t, s, "echo '" + JSON.stringify({ report: "The findings", fix }) + '\' > "$result"');
+	const { args } = excluding(t, s, handsOver({ report: "The findings", fix }));
 	await s.run("folder .");
 	assert.deepEqual(s.terminal, ["released", "taken back"], s.notices.join("; "));
 	assert.ok(args().includes("--no-extensions") && !args().some((arg) => arg.includes("project.ts")));
@@ -911,6 +975,142 @@ test("when the Pi of a review is killed, this chat goes on and says how to open 
 	assert.deepEqual([s.messages, s.prompts], [[], []]);
 });
 
+test("the Pi of a review does not start in the reviewed code, which cannot supply the program either", async (t) => {
+	const s = session(t);
+	const planted = "node_modules/.bin/pi";
+	const ran = join(s.agentDir, "planted-ran");
+	mkdirSync(dirname(join(s.ctx.cwd, planted)), { recursive: true });
+	writeFileSync(join(s.ctx.cwd, planted), "#!/bin/sh\ntouch '" + ran + "'\n");
+	chmodSync(join(s.ctx.cwd, planted), 0o755);
+	commit(s.ctx.cwd, {});
+	const { args, folder } = excluding(t, s, "exit 0");
+	process.env.PATH = dirname(planted) + delimiter + process.env.PATH;
+	await s.run("commit HEAD");
+	assert.equal(existsSync(ran), false);
+	const { checkout } = await loadJob(join(dirname(args().at(-1)), "job.json"));
+	assertPrivate(folder(), checkout.root);
+	assert.equal(SessionManager.open(optionOf(args(), "--session")).getCwd(), checkout.root);
+});
+
+const message = { type: "message", id: "m", parentId: null, message: { role: "user", content: "One more thing" } };
+/** A cancelled review in which the user goes on, while its job is made ready again elsewhere. */
+const talkAndRetry = `
+	const { id: sessionId } = JSON.parse(readFileSync(file, "utf8").split("\\n")[0]);
+	await writeStatus(job, "accepted", { sessionId });
+	await writeStatus(job, "cancelled");
+	appendFileSync(file, ${JSON.stringify(JSON.stringify(message) + "\n")});
+	await retryJob(job);`;
+
+test("a conversation stays when its review was made ready for a retry meanwhile", async (t) => {
+	const s = session(t);
+	const { args } = excluding(t, s, onJob(s, talkAndRetry));
+	await s.run("folder .");
+	const file = optionOf(args(), "--session");
+	assert.match(readFileSync(file, "utf8"), /One more thing/);
+	assert.match(s.notices.at(-1), /is ready for a retry/);
+	assert.ok(s.notices.at(-1).endsWith("saved in:\n" + file), s.notices.at(-1));
+});
+
+test("a review that another terminal has started again gets no command that would be refused", async (t) => {
+	const s = session(t);
+	const [ready, go] = ["ready", "go"].map((name) => join(s.agentDir, name));
+	const wait = "\ntouch '" + ready + "'; until [ -e '" + go + "' ]; do sleep 0.05; done";
+	const { args } = excluding(t, s, onJob(s, talkAndRetry) + wait);
+	const command = s.run("folder .");
+	await until(() => existsSync(ready), "the retry");
+	await writeStatus(await loadJob(join(dirname(args().at(-1)), "job.json")), "accepted", { sessionId: "other" });
+	writeFileSync(go, "");
+	await command;
+	const notice = s.notices.at(-1);
+	assert.match(notice, /now runs in another terminal/);
+	assert.ok(!notice.includes("review.mjs") && notice.endsWith(optionOf(args(), "--session")), notice);
+});
+
+test("when Pi cannot start, no session is left and the chat shows how to start the review", async (t) => {
+	const s = session(t);
+	writeFileSync(excluding(t, s, "").program, "#!/nonexistent/sh\n");
+	await s.run("folder .");
+	assert.deepEqual(s.terminal, ["released", "taken back"]);
+	assert.match(s.notices.at(-1), /Could not start Pi for the review: [^]*review\.mjs' resume '/);
+	const { sessionDir } = await loadJob(/resume '([^']+)'/.exec(s.notices.at(-1))[1]);
+	assert.deepEqual(readdirSync(sessionDir), []);
+});
+
+test("after a failed start, the command that the chat shows starts the review", async (t) => {
+	const s = session(t);
+	excluding(t, s, onJob(s, 'await writeStatus(job, "failed", { code: "START_FAILED" });'));
+	await s.run("folder .");
+	assert.match(s.notices.at(-1), /The review is failed/);
+	assert.ok(runShown(s.notices.at(-1)).launch);
+});
+
+test("the Pi of a review keeps the limits that this Pi was started with, in any spelling", async (t) => {
+	const s = session(t);
+	const lists = ["-t", "read,ls", "-xt", "write", "--models", "local/*"];
+	startedWith(t, "-na", "-nt", "-nbt", "--no-mcp", "-ns", "-np", "--no-themes", "-nc", ...lists);
+	const { args } = excluding(t, s, "exit 0");
+	await s.run("folder .");
+	const given = parseArgs(args());
+	assert.deepEqual([given.tools, given.excludeTools, given.models], [["read", "ls"], ["write"], ["local/*"]]);
+	assert.equal(given.projectTrustOverride, false);
+	const switches = ["Tools", "BuiltinTools", "Mcp", "Skills", "PromptTemplates", "Themes", "ContextFiles"];
+	assert.deepEqual(
+		switches.filter((name) => !given["no" + name]),
+		[],
+	);
+});
+
+test("the Pi of a review gets no trust from this one, and no limit that the user did not set", async (t) => {
+	const s = session(t);
+	// Pi uses the last one. The value of another option is not an option.
+	startedWith(t, "--no-approve", "--approve", "--append-system-prompt", "--no-tools");
+	const { args } = excluding(t, s, "exit 0");
+	await s.run("folder .");
+	const { projectTrustOverride, noTools, tools } = parseArgs(args());
+	assert.deepEqual([projectTrustOverride, noTools, tools], [undefined, undefined, undefined]);
+});
+
+test("a Pi without extensions gives a review only those that the user named, and pi-review", async (t) => {
+	const s = session(t);
+	const [named, other] = ["named", "other"].map((name) => join(s.agentDir, "extensions", name + ".ts"));
+	mkdirSync(dirname(named));
+	for (const file of [named, other]) {
+		writeFileSync(file, "export default () => {}");
+	}
+	startedWith(t, "-ne", "-e", named);
+	const { args } = excluding(t, s, "exit 0");
+	await s.run("folder .");
+	const own = join(import.meta.dirname, "..", "review.ts");
+	assert.deepEqual(parseArgs(args()).extensions, [named, own]);
+});
+
+test("a fix waits for the response that this chat is working on, which keeps its model", async (t) => {
+	const s = session(t);
+	excluding(t, s, handsOver({ report: "The findings", fix: { model: "local/mine", thinking: "high" } }));
+	let isDone = false;
+	const response = Promise.withResolvers();
+	// A helper started it while the other Pi had the terminal.
+	s.ctx.isIdle = () => isDone || s.terminal.length === 0;
+	s.ctx.waitForIdle = () => response.promise;
+	const command = s.run("folder .");
+	await until(() => s.notices.some((notice) => /fix starts when/.test(notice)) || s.prompts.length > 0, "the handover");
+	assert.deepEqual([s.prompts, s.ctx.model.id], [[], "offline"]);
+	isDone = true;
+	response.resolve();
+	await command;
+	assert.match(s.prompts[0], /Implement the findings/);
+	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["mine", "high"]);
+});
+
+test("a review with its own folder brings its findings back but starts no fix in this chat", async (t) => {
+	const s = session(t);
+	excluding(t, s, handsOver({ report: "The findings", fix: { model: "local/mine", thinking: "high" } }));
+	await s.run("commit HEAD");
+	assert.equal(s.messages[0].message.content, "The findings");
+	assert.deepEqual([s.prompts, s.ctx.model.id], [[], "offline"]);
+	assert.match(s.notices.at(-1), /No fix was started here/);
+});
+
 test("the current session reviews with its loaded extensions and says so", async (t) => {
 	const s = session(t);
 	excluding(t, s, "exit 1");
@@ -922,18 +1122,24 @@ test("the current session reviews with its loaded extensions and says so", async
 	assert.ok(s.notices.some((notice) => /do not apply in the current session: noisy/.test(notice)));
 });
 
-/** The Pi of a review without the extension "noisy", for which another Pi waits. */
-async function reviewWithout(t, s, more) {
-	const { job } = await prepareJob(
+const prepareWithout = (s) =>
+	prepareJob(
 		s.ctx.cwd,
 		{ kind: "folder", paths: ["."] },
 		{ selection: { ...selection, excludedExtensions: ["noisy"] }, listExtensions: async () => [] },
 	);
+
+/** The Pi of a review without the extension "noisy", for which another Pi waits. */
+async function reviewWithout(t, s, { home, ...more } = {}) {
+	const { job } = await prepareWithout(s);
 	const returnFile = join(dirname(job.file), "return-test.json");
 	const resumed = [{ type: "custom", customType: "pi-review-job", data: job.file, id: "0" }];
+	if (home) {
+		resumed.push({ type: "custom", customType: "pi-review-home", data: home, id: "1" });
+	}
 	const reviewer = open(job.checkout.root, undefined, { resumed, returnFile, ...more });
 	await reviewer.started;
-	return { reviewer, returnFile };
+	return { reviewer, returnFile, job };
 }
 
 test("a review in its own Pi hands its report to the Pi that waits, and closes", async (t) => {
@@ -947,6 +1153,59 @@ test("a review in its own Pi hands its report to the Pi that waits, and closes",
 	await reviewer.end();
 	assert.match((await takeHandover(returnFile)).report, /evidence[^]*\[P1\] Broken/);
 	assert.equal(reviewer.closed, true);
+});
+
+test("a review does not hand over when something else has written the file that the other Pi waits for", async (t) => {
+	const s = session(t);
+	startedWith(t, "--no-extensions");
+	const { reviewer, returnFile } = await reviewWithout(t, s);
+	writeFileSync(returnFile, '{"report":"Planted"}');
+	reviewer.say("assistant", "[P1] Broken");
+	reviewer.choices.push(offered("Back to my chat with the findings"));
+	await reviewer.end();
+	assert.ok(reviewer.notices.at(-1).includes(returnFile), reviewer.notices.at(-1));
+	assert.equal(reviewer.closed, false);
+	assert.equal((await takeHandover(returnFile)).report, "Planted");
+});
+
+test("a reopened review returns to the chat in another Pi, which starts in a private folder too", async (t) => {
+	const s = session(t);
+	startedWith(t, "--no-extensions");
+	const home = { cwd: s.ctx.cwd, file: join(s.agentDir, "chat.jsonl"), empty: true };
+	const { reviewer } = await reviewWithout(t, s, { home, returnFile: undefined });
+	const { args, folder } = excluding(t, s, "exit 0");
+	reviewer.say("assistant", "[P1] Broken");
+	reviewer.choices.push(offered("Back to my chat with the findings"));
+	await reviewer.end();
+	assert.equal(reviewer.closed, true, reviewer.notices.join("; "));
+	assertPrivate(folder(), s.ctx.cwd);
+	assert.equal(SessionManager.open(optionOf(args(), "--session")).getCwd(), s.ctx.cwd);
+});
+
+test("a reopened review stays open when the folder of the earlier chat is gone", async (t) => {
+	const s = session(t);
+	startedWith(t, "--no-extensions");
+	const file = join(s.agentDir, "chat.jsonl");
+	const gone = join(s.agentDir, "gone");
+	writeFileSync(file, JSON.stringify({ type: "session", version: 3, id: "chat", timestamp: "", cwd: gone }) + "\n");
+	const { reviewer } = await reviewWithout(t, s, { home: { cwd: s.ctx.cwd, file }, returnFile: undefined });
+	reviewer.say("assistant", "[P1] Broken");
+	// Pi would offer to go on in the private folder that it starts in.
+	reviewer.choices.push(offered("Back to my chat with the findings"));
+	await reviewer.end();
+	assert.ok(reviewer.notices.at(-1).endsWith("Its folder is missing: " + gone), reviewer.notices.at(-1));
+	assert.deepEqual([reviewer.terminal, reviewer.closed], [[], false]);
+});
+
+test("a review in the wrong folder shows a command that starts it", async (t) => {
+	const s = session(t);
+	startedWith(t, "--no-extensions");
+	const { job } = await prepareWithout(s);
+	excluding(t, s, "exit 0");
+	const reviewer = open(s.agentDir, { jobFile: job.file, argv: [] });
+	await reviewer.started;
+	assert.match(reviewer.notices.at(-1), /belongs in another directory/);
+	assert.ok(runShown(reviewer.notices.at(-1)).launch);
 });
 
 test("a missing model names the excluded extensions, one of which may supply it", async (t) => {

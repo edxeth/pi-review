@@ -6,7 +6,7 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Added
 
-- Exclude Pi extensions from reviews under **Extensions** in `/review settings`, for all reviews or per profile. `/review` then opens a second Pi in the same terminal and brings the findings back to your chat. Without exclusions, nothing changes. See [Exclude extensions](docs/reference.md#exclude-extensions).
+- Exclude Pi extensions from reviews under **Extensions** in `/review settings`, for all reviews or per profile. `/review` then opens a second Pi in the same terminal, with limits such as `--no-approve` and `--tools` that you started Pi with, and brings the findings back to your chat. Without exclusions, nothing changes. See [Exclude extensions](docs/reference.md#exclude-extensions).
 - Choose the model for one fix with [`pi-review fix JOB_FILE --scope TEXT --model PROVIDER/MODEL --thinking LEVEL`](docs/cli.md#request-a-scoped-fix). Without them, the fix still uses those of the review. A model that Pi can't use refuses the fix. A reviewer that is still open in an earlier version must be ended and reopened first.
 - `pi-review settings` lists the models that you scoped in Pi as `scopedModels`.
 - Pi names dedicated review sessions after their target, such as **Reviewing PR #423**. Starting a fix with `/end-review` or `pi-review fix` changes the name to **Fixing findings for PR #423**. Reviews in existing chats leave their names alone. If you rename a session or clear its name, pi-review respects that choice. See [End a review](docs/reference.md#end-a-review).

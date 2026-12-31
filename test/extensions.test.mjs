@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -87,8 +87,22 @@ test("extensions have the names of their entry, package or built-in, and only th
 });
 
 test("a review leaves out the excluded extensions and every one of the project, through the pi on PATH", async (t) => {
-	const { repo, agentDir, feature } = await install(t);
+	const { repo, agentDir, feature, base } = await install(t);
+	// Bun runs what the bunfig.toml of its folder names. On a shared machine, anyone can write one in this folder.
+	const ran = join(base, "planted-ran");
+	const planted = "require('node:fs').writeFileSync(" + JSON.stringify(ran) + ", '')";
+	write(base, { "shared/bunfig.toml": 'preload = ["./planted.ts"]', "shared/planted.ts": planted });
+	const { TMPDIR } = process.env;
+	process.env.TMPDIR = join(base, "shared");
+	t.after(() => {
+		if (TMPDIR === undefined) {
+			delete process.env.TMPDIR;
+		} else {
+			process.env.TMPDIR = TMPDIR;
+		}
+	});
 	const { launch } = await prepareJob(repo, feature, without("@scope/tool", "builtin:mcp", "not-here", "twin"));
+	assert.equal(existsSync(ran), false);
 	assert.equal(launch.argv.filter((arg) => arg === "--no-extensions").length, 1);
 	const paths = loaded(launch.argv);
 	// Pi reads its extensions folder in the order of the file system, and loads built-ins last.

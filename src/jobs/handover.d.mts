@@ -11,6 +11,7 @@ export type Handover = {
 /** A new path in the private folder of the job, for one handover. */
 export function handoverFile(job: Pick<Job, "file">): string;
 
+/** @throws JobError `result-invalid` when the file exists already: the waiting Pi would take that one. */
 export function handOver(file: string, handover: Handover): Promise<void>;
 
 /** Read and remove a handover. Undefined when the review ended without one, as after /quit or a crash. */

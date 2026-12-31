@@ -25,11 +25,11 @@ import {
 	verifyJob,
 	writeStatus,
 } from "../jobs/jobs.mjs";
-import type { Job, Launch } from "../jobs/jobs.mjs";
+import type { Job, JobStatus, Launch } from "../jobs/jobs.mjs";
 import type { Selection } from "../settings.mjs";
 import { checkFreshness, checkTarget, freshnessOf, snapshot, TargetError } from "../targets/targets.mjs";
 import { scopedFixes } from "./fix.ts";
-import { runInTerminal } from "./fresh-pi.ts";
+import { runPi } from "./fresh-pi.ts";
 import { reviewAt, reviewWidget } from "./previews.ts";
 import { trackOpenSession } from "./open-session.ts";
 import { changeWarning, isPause } from "./report.ts";
@@ -65,7 +65,9 @@ export async function commandFor(job: Job, sessionFile?: string) {
 	// Pi's own command would name every extension that stays, and only those of today. The CLI looks them up again.
 	const cli = fileURLToPath(new URL("../../skills/review/scripts/review.mjs", import.meta.url));
 	const agentDir = agentDirOverride();
-	const command = [quote(cli), sessionFile ? "reopen" : "resume", quote(job.file)].join(" ");
+	// A start can have failed, also after this was shown. With --retry, the command works before and after that.
+	const action = sessionFile ? ["reopen", quote(job.file)] : ["resume", quote(job.file), "--retry"];
+	const command = [quote(cli), ...action].join(" ");
 	return agentDir === undefined ? command : "PI_CODING_AGENT_DIR=" + quote(agentDir) + " " + command;
 }
 
@@ -146,19 +148,23 @@ export async function returnHome(ctx: ExtensionCommandContext, home: Home, arriv
  */
 export async function returnHomeInFreshPi(
 	ctx: ExtensionCommandContext,
+	job: Job,
 	home: Home,
 	message: { readonly customType: string; readonly content: string } | undefined,
 ) {
 	const saved = hasSavedHome(home);
 	const sessionDir = dirname(home.file);
 	const session = saved ? SessionManager.open(home.file) : SessionManager.create(home.cwd, sessionDir);
+	if (!existsSync(session.getCwd())) {
+		throw new Error("Cannot return to the earlier conversation. Its folder is missing: " + session.getCwd());
+	}
 	if (message) {
 		session.appendCustomMessageEntry(message.customType, message.content, true);
 	}
 	const file = saved ? home.file : await saveSession(session, sessionDir);
 	const agentDir = agentDirOverride();
 	const argv = ["--session", file, ...(agentDir === undefined ? [] : ["--agent-dir", agentDir])];
-	const { error } = await runInTerminal(ctx, { executable: "pi", argv, cwd: home.cwd });
+	const { error } = await runPi(ctx, { argv, privateFolder: dirname(job.file) });
 	if (error) {
 		throw new Error("Could not start Pi for your conversation " + file + ": " + error.message, { cause: error });
 	}
@@ -200,7 +206,9 @@ async function createReviewSession(ctx: ExtensionContext, job: Job) {
 /**
  * Review a prepared job in another Pi in this terminal, and wait until the user comes back.
  *
- * @returns Why the review was not opened, or how its Pi ended and what it hands over.
+ * @returns Why the review was not opened, or how its Pi ended and what it hands over. Without a handover, `left` tells
+ * where the review is now.
+ * @throws When Pi could not start.
  */
 export async function reviewInFreshPi(ctx: ExtensionCommandContext, job: Job, launch: Launch) {
 	const reason =
@@ -212,16 +220,41 @@ export async function reviewInFreshPi(ctx: ExtensionCommandContext, job: Job, la
 	}
 	const session = await createReviewSession(ctx, job);
 	const file = handoverFile(job);
-	const { argv, ...place } = reopenLaunch(launch, session);
+	const { argv } = reopenLaunch(launch, session);
 	// Without the job file, `pi-review end` cannot close a review that the user opened from another conversation.
 	const options = argv.filter((arg) => arg !== "--review-job" && arg !== job.file);
-	const ended = await runInTerminal(ctx, { ...place, argv: [...options, "--" + RETURN_FLAG, file] });
-	const handover = await takeHandover(file);
-	const { phase } = await readStatus(job);
-	if (phase === "prepared") {
+	const ended = await runPi(ctx, {
+		argv: [...options, "--" + RETURN_FLAG, file],
+		privateFolder: dirname(job.file),
+	});
+	if (ended.error) {
+		// The phase does not tell that the file is unused: a retry elsewhere makes a job with a conversation "prepared" again.
 		await rm(session);
+		const message = "Could not start Pi for the review: " + ended.error.message + "\nTo start it, run:\n";
+		throw new Error(message + (await commandFor(job)), { cause: ended.error });
 	}
-	return { ended, handover, phase };
+	const handover = await takeHandover(file);
+	if (handover) {
+		return { ended, handover };
+	}
+	return { ended, left: await stateOf(job, session) };
+}
+
+/** A review whose Pi has ended. */
+export type Left = {
+	readonly status: JobStatus;
+	/** False when the review never started in that Pi, or when a retry in another terminal has started over since. */
+	readonly isLatest: boolean;
+	/** The file of a conversation that the job no longer leads to. */
+	readonly orphan: string | undefined;
+};
+
+async function stateOf(job: Job, session: string): Promise<Left> {
+	const status = await readStatus(job);
+	const isLatest = session.endsWith(status.detail.sessionId + ".jsonl");
+	const entries = SessionManager.open(session).getEntries();
+	const isUsed = entries.some((entry) => entry.type === "message");
+	return { status, isLatest, orphan: isUsed && !isLatest ? session : undefined };
 }
 
 /**

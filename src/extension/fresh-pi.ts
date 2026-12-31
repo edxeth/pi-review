@@ -1,8 +1,9 @@
 /** Another Pi in this terminal. A running Pi cannot unload extensions, so a review without some of them needs one. */
+import { parseArgs } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
-import { writeSync } from "node:fs";
-import type { Launch } from "../jobs/jobs.mjs";
+import { accessSync, constants, statSync, writeSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 
 /** How the other Pi ended. With `error`, it never started. */
 export type Ended = {
@@ -29,18 +30,76 @@ function repairTerminal(settings: string | undefined) {
 	}
 }
 
-/** Give this terminal to another Pi, wait until it has ended, and take the terminal back in whatever state it is. */
-export function runInTerminal(
+function isProgram(file: string) {
+	try {
+		accessSync(file, constants.X_OK);
+		return statSync(file).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/** Only on the absolute entries of PATH: a relative one can lead into the code under review. */
+function findPi() {
+	const folders = (process.env.PATH ?? "").split(delimiter).filter((entry) => isAbsolute(entry));
+	return folders.map((folder) => join(folder, "pi")).find((file) => isProgram(file));
+}
+
+const SWITCHES = [
+	["noTools", "--no-tools"],
+	["noBuiltinTools", "--no-builtin-tools"],
+	["noMcp", "--no-mcp"],
+	["noSkills", "--no-skills"],
+	["noPromptTemplates", "--no-prompt-templates"],
+	["noThemes", "--no-themes"],
+	["noContextFiles", "--no-context-files"],
+] as const;
+const LISTS = [
+	["tools", "--tools"],
+	["excludeTools", "--exclude-tools"],
+	["models", "--models"],
+] as const;
+
+/**
+ * The options of this Pi that limit what it loads, trusts or may use. Not --no-extensions, which decides what
+ * loadableExtensions lists, and not --offline, which Pi passes on in its environment. Never --approve: it would also
+ * trust the code under review.
+ */
+function limits() {
+	const given = parseArgs(process.argv.slice(2));
+	return [
+		...(given.projectTrustOverride === false ? ["--no-approve"] : []),
+		...SWITCHES.flatMap(([name, flag]) => (given[name] ? [flag] : [])),
+		...LISTS.flatMap(([name, flag]) => {
+			const values = given[name];
+			return values ? [flag, values.join(",")] : [];
+		}),
+	];
+}
+
+/**
+ * Give this terminal to another Pi with the limits of this one, wait until it has ended, and take the terminal back in
+ * whatever state it is.
+ *
+ * @param start.argv - Has to name a session, because that decides in which folder Pi works.
+ * @param start.privateFolder - Where the process starts. Not the folder to work in: Bun runs the bunfig.toml and reads
+ * the .env of the folder that it starts in, before Pi can ask whether to trust that code.
+ */
+export async function runPi(
 	ctx: ExtensionContext,
-	{ executable, argv, cwd }: Pick<Launch, "executable" | "argv" | "cwd">,
-) {
+	{ argv, privateFolder }: { readonly argv: ReadonlyArray<string>; readonly privateFolder: string },
+): Promise<Ended> {
+	const pi = findPi();
+	if (pi === undefined) {
+		return { code: null, signal: null, error: new Error("No absolute folder on PATH has the program pi.") };
+	}
 	return ctx.ui.custom<Ended>((tui, _theme, _keys, done) => {
 		tui.stop();
 		const settings = terminalSettings();
 		// While the other Pi starts or ends, Ctrl+C is a signal to both of them.
 		const ignore = () => {};
 		process.on("SIGINT", ignore);
-		const child = spawn(executable, argv, { cwd, stdio: "inherit", shell: false });
+		const child = spawn(pi, [...limits(), ...argv], { cwd: privateFolder, stdio: "inherit", shell: false });
 		const stop = () => child.kill();
 		process.once("exit", stop);
 		let hasEnded = false;

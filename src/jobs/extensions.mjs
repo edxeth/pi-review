@@ -1,3 +1,4 @@
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,14 +14,22 @@ const LIST_TIMEOUT_MS = 60_000;
 const LISTER = fileURLToPath(new URL("../extension/list-extensions.ts", import.meta.url));
 const OWN_EXTENSION = join(dirname(LISTER), "..", "..", "review.ts");
 
-async function ask() {
+/**
+ * Start Pi in a new private folder. Not in the caller's, which can hold project settings that Pi would look at, and not
+ * in the shared temporary folder: Bun runs the bunfig.toml of the folder that it starts in, whoever wrote it.
+ */
+async function runLister() {
 	const args = ["--offline", "--no-extensions", "--extension", LISTER, "--help"];
-	// Not in the caller's directory, which can hold project settings that Pi would look at.
-	const { exitCode, stdout } = await run("pi", args, {
-		cwd: tmpdir(),
-		env: process.env,
-		timeoutMs: LIST_TIMEOUT_MS,
-	});
+	const cwd = await mkdtemp(join(tmpdir(), "pi-review-"));
+	try {
+		return await run("pi", args, { cwd, env: process.env, timeoutMs: LIST_TIMEOUT_MS });
+	} finally {
+		await rm(cwd, { recursive: true, force: true });
+	}
+}
+
+async function ask() {
+	const { exitCode, stdout } = await runLister();
 	const line = stdout
 		.toString("utf8")
 		.split("\n")

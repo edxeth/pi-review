@@ -1,8 +1,14 @@
 /** The user's own extensions, as Pi resolves them. Works only inside Pi, or where Pi can be imported. */
-import { DefaultPackageManager, getAgentDir, getPackageDir, SettingsManager } from "@earendil-works/pi-coding-agent";
+import {
+	DefaultPackageManager,
+	getAgentDir,
+	getPackageDir,
+	parseArgs,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import type { ResolvedResource } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { InstalledExtension } from "../jobs/extensions.mjs";
 
@@ -117,4 +123,15 @@ export async function installedExtensions(): Promise<Array<InstalledExtension>> 
 				isOwn: closest !== undefined && manifestIn(closest)?.name === "pi-review",
 			};
 		});
+}
+
+/** Those that another Pi may load for this one: with --no-extensions, only what the user named with --extension. */
+export async function loadableExtensions(): Promise<Array<InstalledExtension>> {
+	const installed = await installedExtensions();
+	const { noExtensions, extensions = [] } = parseArgs(process.argv.slice(2));
+	if (!noExtensions) {
+		return installed;
+	}
+	const named = new Set(extensions.flatMap((name) => [name, resolve(name)]));
+	return installed.filter(({ path, root }) => named.has(path) || named.has(root));
 }

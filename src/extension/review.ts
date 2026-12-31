@@ -25,7 +25,7 @@ import {
 	targetLabel,
 	titleOf,
 } from "../jobs/jobs.mjs";
-import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
+import type { Job, JobStatus, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
 import type { Selection } from "../settings.mjs";
@@ -49,8 +49,8 @@ import {
 	sessionJob,
 	switchToJob,
 } from "./managed.ts";
-import type { Home } from "./managed.ts";
-import { installedExtensions } from "./installed.ts";
+import type { Home, Left } from "./managed.ts";
+import { loadableExtensions } from "./installed.ts";
 import type { Ended } from "./fresh-pi.ts";
 import { handOver } from "../jobs/handover.mjs";
 import type { Handover } from "../jobs/handover.mjs";
@@ -206,18 +206,25 @@ async function reopeningHint(ctx: ExtensionContext, job: Job | undefined) {
 	}
 }
 
+const RUNNING = new Set<JobStatus["phase"]>(["launched", "accepted", "active", "waiting"]);
+
+/** Where the review is after its Pi ended, and how to go on. */
+async function nextStep(job: Job, { status: { phase, detail }, isLatest, orphan }: Left) {
+	const kept = orphan ? "\nWhat was said in the closed Pi is saved in:\n" + orphan : "";
+	if (!isLatest && RUNNING.has(phase)) {
+		return "The review now runs in another terminal." + kept;
+	}
+	const sessionId = typeof detail.sessionId === "string" ? detail.sessionId : undefined;
+	const unused = orphan ? "is ready for a retry" : "has not started";
+	const state = phase === "prepared" ? unused : "is " + phase;
+	const action = sessionId === undefined ? "start it" : "open it again";
+	return "The review " + state + ". To " + action + ", run:\n" + (await commandFor(job, sessionId)) + kept;
+}
+
 /** What the user must know after the Pi of a review ended without a return through /end-review. */
-async function leftNotice(job: Job, { code, signal, error }: Ended, phase: string) {
-	if (error) {
-		return "Could not start Pi for the review: " + error.message + "\nTo start it, run:\n" + (await commandFor(job));
-	}
+async function leftNotice(job: Job, { code, signal }: Ended, left: Left) {
 	const how = signal ? "was stopped by " + signal : code === 0 ? "was closed" : "ended with exit code " + code;
-	if (phase === "prepared") {
-		return "The review has not started: its Pi " + how + ". To start it, run:\n" + (await commandFor(job));
-	}
-	const { sessionId } = (await readStatus(job)).detail;
-	const command = await commandFor(job, typeof sessionId === "string" ? sessionId : undefined);
-	return "The Pi of the review " + how + ". The review is " + phase + ". To open it again, run:\n" + command;
+	return "The Pi of the review " + how + ". " + (await nextStep(job, left));
 }
 
 /** How to open a job that this terminal does not open itself, and why it does not. */
@@ -436,7 +443,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const prepared = await withProgress(ctx, first, async ({ signal, update }) => {
 			const result = await prepareJob(ctx.cwd, request, {
 				...options,
-				listExtensions: installedExtensions,
+				listExtensions: loadableExtensions,
 				signal,
 				onStep: (step) =>
 					update(
@@ -509,9 +516,18 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		} else {
 			ctx.ui.notify("Review finished.", "info");
 		}
-		if (fix) {
+		if (fix && hasOwnWorktree(job)) {
+			// /end-review does not offer this: the code to fix is not in the folder of this chat.
+			ctx.ui.notify("No fix was started here, because this review has its own folder: " + job.checkout.root, "warning");
+		} else if (fix) {
+			if (!ctx.isIdle()) {
+				ctx.ui.notify("The fix starts when Pi has finished its current response.", "info");
+				// Before the switch, which would also change the model of that response.
+				await ctx.waitForIdle();
+			}
 			await applySelection(pi, ctx, resolveSettings({ version: 1 }, kind, {}, fix));
-			pi.sendUserMessage(REVIEW_FIX_FINDINGS_PROMPT + fixLocation(job));
+			// A helper can have started another response meanwhile.
+			pi.sendUserMessage(REVIEW_FIX_FINDINGS_PROMPT + fixLocation(job), { deliverAs: "followUp" });
 		} else if (report) {
 			suggestNextStep(ctx, kind);
 		}
@@ -527,13 +543,14 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}
 			return;
 		}
-		const { reason, ended, handover, phase } = await reviewInFreshPi(ctx, job, launch);
+		const { reason, ended, handover, left } = await reviewInFreshPi(ctx, job, launch);
 		if (reason) {
 			ctx.ui.notify(await openingNotice(prepared, reason), "warning");
 		} else if (handover) {
 			await receive(ctx, job, handover);
-		} else if (ended) {
-			ctx.ui.notify(await leftNotice(job, ended, phase), ended.code === 0 && phase !== "prepared" ? "info" : "warning");
+		} else if (left) {
+			const isExpected = ended.code === 0 && left.status.phase !== "prepared";
+			ctx.ui.notify(await leftNotice(job, ended, left), isExpected ? "info" : "warning");
 		}
 	}
 
@@ -753,8 +770,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		kind: Request["kind"] | undefined,
 		content: string | undefined,
 	) {
-		if (managed.currentJob()?.selection.excludedExtensions) {
-			await returnHomeInFreshPi(ctx, home, content ? { customType: REPORT_TYPE, content } : undefined);
+		const job = managed.currentJob();
+		if (job?.selection.excludedExtensions) {
+			await returnHomeInFreshPi(ctx, job, home, content ? { customType: REPORT_TYPE, content } : undefined);
 		} else {
 			await switchHome(ctx, home, kind, content);
 		}
