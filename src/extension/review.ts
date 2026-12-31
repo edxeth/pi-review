@@ -16,7 +16,15 @@ import { chooseMode, selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
 import { cancellation, identify, MERGED_NOTICE, snapshot, resolveTarget } from "../targets/targets.mjs";
 import type { Request, Resolved } from "../targets/targets.mjs";
-import { conversationFile, isUntrustedWorktree, launchFor, prepareJob, readStatus, titleOf } from "../jobs/jobs.mjs";
+import {
+	conversationFile,
+	isUntrustedWorktree,
+	launchFor,
+	prepareJob,
+	readStatus,
+	targetLabel,
+	titleOf,
+} from "../jobs/jobs.mjs";
 import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
@@ -59,6 +67,8 @@ type ReviewSessionState = {
 	original?: ReturnType<typeof currentSelection>;
 	selection?: Selection;
 	kind?: Request["kind"];
+	/** The label of the target. Absent in reviews that an earlier version started. */
+	title?: string;
 	jobId?: string;
 };
 
@@ -77,6 +87,46 @@ function isReviewSettings(entry: SessionEntry): entry is CustomEntry<ReviewSetti
 }
 
 const isIssue = (kind: Request["kind"] | undefined) => kind === "issue";
+
+function inSentence(title: string) {
+	return title.startsWith("PR ") ? title : title.charAt(0).toLowerCase() + title.slice(1);
+}
+
+type ReviewAction = "review" | "fix" | "draft" | "plan" | "wait";
+
+function reviewSuffix(followUp: Job["followUp"]) {
+	if (!followUp) {
+		return "";
+	}
+	return followUp.mode === "since" ? " since " + followUp.from.slice(0, 7) : " follow-up";
+}
+
+function sessionName(job: Job, action: ReviewAction) {
+	const { target, followUp } = job;
+	const label = inSentence(targetLabel(job));
+	const subject =
+		target.kind === "folder" && (target.paths?.length ?? 0) > 1 ? label.replace(/^folder /, "folders ") : label;
+	const issue = isIssue(target.kind);
+	const prefix = {
+		review: issue ? "Investigating " : "Reviewing ",
+		fix: issue ? "Implementing proposal for " : "Fixing findings for ",
+		draft: "Drafting reply to ",
+		plan: "Planning fix for ",
+		wait: "Follow-up on ",
+	};
+	const name = prefix[action] + subject;
+	return action === "review" ? name + reviewSuffix(followUp) : name;
+}
+
+/** What the line above the editor calls the target of an open review. */
+function targetName({ title: saved, kind, jobId }: ReviewSessionState, job: Job | undefined) {
+	const title = job && jobId === job.id ? targetLabel(job) : saved;
+	if (title) {
+		return inSentence(title);
+	}
+	return kind === "uncommitted" ? "local changes" : kind === "branch" || kind === "folder" ? "a " + kind : "code";
+}
+
 const summaryPrompt = (kind: Request["kind"] | undefined) => (isIssue(kind) ? ISSUE_SUMMARY : REVIEW_SUMMARY_PROMPT);
 const SUMMARIZING = "Summarizing the review...";
 const FINISHED_WITH_REPORT = "Review finished. Its report is now in this conversation.";
@@ -191,12 +241,31 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 		const job = managed.currentJob();
 		if (active) {
-			const name = job && active.jobId === job.id ? titleOf(job) : "Code review";
-			reviewWidget(ctx, name, "Finish");
+			const activity = isIssue(active.kind) ? "Investigating" : "Reviewing";
+			reviewWidget(ctx, targetName(active, job), { activity, action: "Finish" });
 		} else if (homeOf(ctx)) {
-			reviewWidget(ctx, "Review worktree", "Return to conversation");
+			const place = isIssue(job?.target.kind) ? "Issue worktree" : "Review worktree";
+			reviewWidget(ctx, place, { action: "Return to conversation" });
 		} else {
 			ctx.ui.setWidget("review", undefined);
+		}
+	}
+
+	/** Names belong to the whole session, not a branch. A later rename or clear supersedes our marker, even on reopen. */
+	function nameSession(ctx: ExtensionContext, job: Job, action: ReviewAction) {
+		const last = ctx.sessionManager
+			.getEntries()
+			.filter(
+				(entry) => entry.type === "session_info" || (entry.type === "custom" && entry.customType === "pi-review-name"),
+			)
+			.at(-1);
+		if (action === "review" ? last !== undefined : last?.type !== "custom" || last.data !== job.id) {
+			return;
+		}
+		const name = sessionName(job, action).trim();
+		if (pi.getSessionName() !== name) {
+			pi.setSessionName(name);
+			pi.appendEntry("pi-review-name", job.id);
 		}
 	}
 
@@ -292,6 +361,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				mode,
 				originId,
 				kind: target.kind,
+				title: targetLabel(job ?? { origin: destination, target }),
 				jobId: job?.id,
 			});
 			const subject = job ? reviewAt(job) : "Code review · " + target.head.slice(0, 12);
@@ -302,6 +372,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				await reopeningHint(ctx, job),
 			];
 			ctx.ui.notify(facts.filter(Boolean).join("\n"), "info");
+			if (job) {
+				nameSession(ctx, job, "review");
+			}
 			pi.sendUserMessage(prompt);
 		} catch (error) {
 			if (active) {
@@ -730,6 +803,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 		// Not queued behind another message: Pi then refuses it, and the fix is recorded as not started.
 		pi.sendUserMessage(prompt + fixLocation(job));
+		nameSession(ctx, job, "fix");
 	}
 
 	/** Let the user choose the model that works on the result, starting on the model of the review. */
@@ -806,19 +880,28 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		if (!(await leave(ctx, state, choice !== only, next))) {
 			return;
 		}
+		const nameWork = (action: ReviewAction) => {
+			if (job && state.jobId === job.id) {
+				nameSession(ctx, job, action);
+			}
+		};
 		if (choice === only) {
 			ctx.ui.notify("Review finished.", "info");
 		}
 		if (choice === summary) {
+			nameWork("wait");
 			suggestNextStep(ctx, kind);
 		}
 		if (choice === work.draft) {
+			nameWork("draft");
 			pi.sendUserMessage(DRAFT_REPLY_PROMPT, { deliverAs: "followUp" });
 		}
 		if (choice === work.plan) {
+			nameWork("plan");
 			pi.sendUserMessage(PLAN_FIX_PROMPT, { deliverAs: "followUp" });
 		}
 		if (choice === work.fix) {
+			nameWork("fix");
 			const request = issue
 				? "Implement the verified proposal locally. Do not write to the tracker or publish."
 				: REVIEW_FIX_FINDINGS_PROMPT;

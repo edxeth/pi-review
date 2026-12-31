@@ -395,19 +395,29 @@ export async function prepareJob(cwd, request, options) {
 	}
 }
 
-/** A short, terminal-safe label for a review, shared by tabs and messages. */
-export function titleOf({ origin, target }) {
+/** Terminals show these texts: no control or invisible formatting characters, and a limited length. */
+function terminalLabel(text) {
+	return Array.from(text.replaceAll(/\p{C}/gu, "")).slice(0, 80).join("");
+}
+
+/** See jobs.d.mts. */
+export function targetLabel({ origin, target }) {
+	// A review of the current branch records its source as HEAD.
+	const source = target.source === "HEAD" ? origin.branch : target.source;
 	const names = {
 		pr: () => `PR #${target.number}`,
 		issue: () => `Issue #${target.number}`,
-		branch: () => `Branch ${target.source ?? target.head.slice(0, 12)}`,
+		branch: () => `Branch ${source ?? target.head.slice(0, 12)}`,
 		commit: () => `Commit ${target.head.slice(0, 12)}`,
 		uncommitted: () => "Local changes",
 		folder: () => `Folder ${(target.paths ?? []).join(", ")}`,
 	};
-	// Terminals show this text: no control or invisible formatting characters.
-	const title = `${names[target.kind]()} · ${repositoryName(origin.commonDir)}`.replaceAll(/\p{C}/gu, "");
-	return Array.from(title).slice(0, 80).join("");
+	return terminalLabel(names[target.kind]());
+}
+
+/** See jobs.d.mts. */
+export function titleOf(job) {
+	return terminalLabel(`${targetLabel(job)} · ${repositoryName(job.origin.commonDir)}`);
 }
 
 /** See jobs.d.mts. */
