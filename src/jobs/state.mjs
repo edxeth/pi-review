@@ -11,6 +11,7 @@ import { home } from "../home.mjs";
 //   jobs/<id>/status/      journal of phases
 //   jobs/<id>/sessions/    Pi sessions of this job
 //   jobs/<id>/open/        which processes have the job open, see sessions.mjs
+//   jobs/<id>/return-<id>.json  what a review hands to the Pi that waits for it, see handover.mjs
 //   fixes/<digest>/        journal of the requested fixes in one checkout, see fix.mjs
 //   keys/<digest>/         journal that binds a request or a resolved target to its newest job
 //   checkouts/<digest>.json  worktrees made for reviews, kept for good. Their project review settings are not used.
@@ -372,6 +373,11 @@ function isFollowUp(value) {
 	return value.mode === "since" && value.report === undefined && value.previousId === undefined;
 }
 
+/** Names only: a launch must not take a path from a stored job. */
+function isOptionalNames(value) {
+	return value === undefined || (Array.isArray(value) && value.length > 0 && value.every((name) => isText(name)));
+}
+
 const isOptionalFlag = (value) => value === undefined || typeof value === "boolean";
 
 /** Check a stored job against its own location. `paths` come from the ID, never from the file. */
@@ -410,6 +416,9 @@ function parseJob(value, id, paths) {
 		!isOptionalProfile(selection.profile)
 	) {
 		throw invalid("model selection");
+	}
+	if (!isOptionalNames(selection.excludedExtensions)) {
+		throw invalid("list of excluded extensions");
 	}
 	const { instructions, extra, followUp, full } = value;
 	if (!isOptionalText(instructions) || !isOptionalText(extra) || (instructions !== undefined && extra !== undefined)) {

@@ -641,10 +641,10 @@ async function main() {
 				delete item.unresolved;
 			}
 			if (item.selection) {
-				const { model, thinking } = item.selection;
+				const { model, thinking, excludedExtensions } = item.selection;
 				delete item.selection;
-				if (model || thinking) {
-					item.selection = { model, thinking };
+				if (model || thinking || excludedExtensions) {
+					item.selection = { model, thinking, excludedExtensions };
 				}
 			}
 		}

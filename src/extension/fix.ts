@@ -104,6 +104,7 @@ async function fixSelection(job: Job, { choice }: Fix) {
 		thinkingSource: sourceOf(choice.thinking),
 		// The review's level was chosen for its own model. Only another model may need a different one.
 		strictThinking: choice.thinking !== undefined || choice.model === undefined,
+		excludedExtensions: job.selection.excludedExtensions,
 	};
 }
 

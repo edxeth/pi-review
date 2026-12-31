@@ -9,8 +9,12 @@ import type {
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { handoverFile, takeHandover } from "../jobs/handover.mjs";
 import {
+	agentDirOverride,
 	conversationFile,
+	hasOwnWorktree,
 	isUntrustedWorktree,
 	JobError,
 	launchFor,
@@ -21,9 +25,11 @@ import {
 	verifyJob,
 	writeStatus,
 } from "../jobs/jobs.mjs";
-import type { Job } from "../jobs/jobs.mjs";
+import type { Job, Launch } from "../jobs/jobs.mjs";
+import type { Selection } from "../settings.mjs";
 import { checkFreshness, checkTarget, freshnessOf, snapshot, TargetError } from "../targets/targets.mjs";
 import { scopedFixes } from "./fix.ts";
+import { runInTerminal } from "./fresh-pi.ts";
 import { reviewAt, reviewWidget } from "./previews.ts";
 import { trackOpenSession } from "./open-session.ts";
 import { changeWarning, isPause } from "./report.ts";
@@ -33,28 +39,43 @@ import { currentSelection, mayUseProjectModel, replaceProjectModel } from "./set
 const marker = "pi-review-job";
 const homeMarker = "pi-review-home";
 const outcomeMarker = "pi-review-outcome";
+/** Names the file through which a review gives its result to the Pi that waits in the same terminal. */
+export const RETURN_FLAG = "review-return";
 /** A target that was read from GitHub this recently needs no second look before its review. The result gets one. */
 const RECENT_MS = 60_000;
-
-type Launch = Awaited<ReturnType<typeof launchFor>>;
 
 type SwitchOptions = NonNullable<Parameters<ExtensionCommandContext["switchSession"]>[1]>;
 
 /** The conversation in which the user ran /review. Its file does not exist when nothing was said there. */
 export type Home = { readonly cwd: string; readonly file: string; readonly empty?: boolean };
 
+const quote = (arg: string) => "'" + arg.replaceAll("'", String.raw`'\''`) + "'";
+
 /** Display only; a launcher must pass argv directly, not a joined shell string. */
-export function launchCommand(launch: Launch) {
-	const quote = (arg: string) => "'" + arg.replaceAll("'", String.raw`'\''`) + "'";
+function launchCommand(launch: Launch) {
 	return "cd " + quote(launch.cwd) + " && " + [launch.executable, ...launch.argv].map(quote).join(" ");
 }
 
-/** The command that reopens the conversation of a review. */
-export function reopenCommand(launch: Launch, sessionFile: string) {
-	return launchCommand(reopenLaunch(launch, sessionFile));
+/** What the user types to start a prepared review, or to reopen a conversation of it. Display only. */
+export async function commandFor(job: Job, sessionFile?: string) {
+	if (!job.selection.excludedExtensions) {
+		const launch = await launchFor(job);
+		return launchCommand(sessionFile ? reopenLaunch(launch, sessionFile) : launch);
+	}
+	// Pi's own command would name every extension that stays, and only those of today. The CLI looks them up again.
+	const cli = fileURLToPath(new URL("../../skills/review/scripts/review.mjs", import.meta.url));
+	const agentDir = agentDirOverride();
+	const command = [quote(cli), sessionFile ? "reopen" : "resume", quote(job.file)].join(" ");
+	return agentDir === undefined ? command : "PI_CODING_AGENT_DIR=" + quote(agentDir) + " " + command;
 }
 
-function sessionJob(ctx: ExtensionContext) {
+/** The names that a review excludes although this Pi was started with all extensions, or undefined. */
+function loadedExclusions({ selection: { excludedExtensions } }: Job) {
+	return process.argv.includes("--no-extensions") ? undefined : excludedExtensions?.join(", ");
+}
+
+/** The job file that a session belongs to, or undefined for a session that is no review. */
+export function sessionJob(ctx: ExtensionContext) {
 	for (const entry of ctx.sessionManager.getEntries()) {
 		if (entry.type === "custom" && entry.customType === marker && typeof entry.data === "string") {
 			return entry.data;
@@ -92,6 +113,15 @@ async function saveSession(session: SessionManager, sessionDir: string) {
 	return file;
 }
 
+/** Whether the earlier conversation has a file. Throws when it had one that is gone. */
+function hasSavedHome(home: Home) {
+	const saved = existsSync(home.file);
+	if (!saved && !home.empty) {
+		throw new Error("Cannot return to the earlier conversation. Its file is missing: " + home.file);
+	}
+	return saved;
+}
+
 /**
  * Go back to the conversation in which the user ran /review. After a switch, `ctx` belongs to a closed session.
  *
@@ -99,10 +129,7 @@ async function saveSession(session: SessionManager, sessionDir: string) {
  * @returns False when another extension kept Pi in the review.
  */
 export async function returnHome(ctx: ExtensionCommandContext, home: Home, arrive: SwitchOptions["withSession"]) {
-	const saved = existsSync(home.file);
-	if (!saved && !home.empty) {
-		throw new Error("Cannot return to the earlier conversation. Its file is missing: " + home.file);
-	}
+	const saved = hasSavedHome(home);
 	const sessionDir = dirname(home.file);
 	const file = saved ? home.file : await saveSession(SessionManager.create(home.cwd, sessionDir), sessionDir);
 	reviewWidget(ctx, "Returning to your conversation…");
@@ -113,17 +140,88 @@ export async function returnHome(ctx: ExtensionCommandContext, home: Home, arriv
 	return !cancelled;
 }
 
+/**
+ * Return from a review with excluded extensions that no Pi waits for, as after `pi-review reopen`. The conversation
+ * opens in a Pi of its own, because the exclusions apply to the review only. This Pi closes after it.
+ */
+export async function returnHomeInFreshPi(
+	ctx: ExtensionCommandContext,
+	home: Home,
+	message: { readonly customType: string; readonly content: string } | undefined,
+) {
+	const saved = hasSavedHome(home);
+	const sessionDir = dirname(home.file);
+	const session = saved ? SessionManager.open(home.file) : SessionManager.create(home.cwd, sessionDir);
+	if (message) {
+		session.appendCustomMessageEntry(message.customType, message.content, true);
+	}
+	const file = saved ? home.file : await saveSession(session, sessionDir);
+	const agentDir = agentDirOverride();
+	const argv = ["--session", file, ...(agentDir === undefined ? [] : ["--agent-dir", agentDir])];
+	const { error } = await runInTerminal(ctx, { executable: "pi", argv, cwd: home.cwd });
+	if (error) {
+		throw new Error("Could not start Pi for your conversation " + file + ": " + error.message, { cause: error });
+	}
+	ctx.shutdown();
+}
+
+/** Pi applies this flag to every folder that the process opens, so it would run the extensions of the reviewed code. */
+function approvesAll() {
+	return process.argv.includes("--approve") || process.argv.includes("-a")
+		? "This Pi was started with --approve, which would also trust the code under review."
+		: undefined;
+}
+
 /** Why this Pi process must not open the worktree of a review, or undefined when it can. */
 function reasonToStay({ sessionManager }: ExtensionContext) {
-	// Pi applies this flag to every folder that the process opens, so it would run the extensions of the reviewed code.
-	if (process.argv.includes("--approve") || process.argv.includes("-a")) {
-		return "This Pi was started with --approve, which would also trust the code under review.";
+	const reason = approvesAll();
+	if (reason) {
+		return reason;
 	}
 	const file = sessionManager.getSessionFile();
 	const hasConversation = sessionManager.getEntries().some((entry) => entry.type === "message");
 	if (hasConversation && !(file && existsSync(file))) {
 		return "This conversation is not saved, so starting the review here would lose it.";
 	}
+}
+
+/** Save the session of a prepared job. Its marker makes the extension that Pi loads there start the review. */
+async function createReviewSession(ctx: ExtensionContext, job: Job) {
+	const session = SessionManager.create(job.checkout.root, job.sessionDir);
+	session.appendCustomEntry(marker, job.file);
+	// Without a file, as with --no-session, Pi cannot come back. The review then ends in its own conversation.
+	const origin = ctx.sessionManager.getSessionFile();
+	if (origin) {
+		session.appendCustomEntry(homeMarker, { cwd: ctx.cwd, file: origin, empty: !existsSync(origin) } satisfies Home);
+	}
+	return saveSession(session, job.sessionDir);
+}
+
+/**
+ * Review a prepared job in another Pi in this terminal, and wait until the user comes back.
+ *
+ * @returns Why the review was not opened, or how its Pi ended and what it hands over.
+ */
+export async function reviewInFreshPi(ctx: ExtensionCommandContext, job: Job, launch: Launch) {
+	const reason =
+		ctx.mode === "tui"
+			? hasOwnWorktree(job) && approvesAll()
+			: "The review excludes extensions, so it needs a Pi of its own, and this one has no terminal to share.";
+	if (reason) {
+		return { reason };
+	}
+	const session = await createReviewSession(ctx, job);
+	const file = handoverFile(job);
+	const { argv, ...place } = reopenLaunch(launch, session);
+	// Without the job file, `pi-review end` cannot close a review that the user opened from another conversation.
+	const options = argv.filter((arg) => arg !== "--review-job" && arg !== job.file);
+	const ended = await runInTerminal(ctx, { ...place, argv: [...options, "--" + RETURN_FLAG, file] });
+	const handover = await takeHandover(file);
+	const { phase } = await readStatus(job);
+	if (phase === "prepared") {
+		await rm(session);
+	}
+	return { ended, handover, phase };
 }
 
 /**
@@ -137,14 +235,7 @@ export async function switchToJob(ctx: ExtensionCommandContext, job: Job, launch
 	if (reason) {
 		return reason;
 	}
-	const session = SessionManager.create(job.checkout.root, job.sessionDir);
-	session.appendCustomEntry(marker, job.file);
-	// Without a file, as with --no-session, Pi cannot come back. The review then ends in its own conversation.
-	const origin = ctx.sessionManager.getSessionFile();
-	if (origin) {
-		session.appendCustomEntry(homeMarker, { cwd: ctx.cwd, file: origin, empty: !existsSync(origin) } satisfies Home);
-	}
-	const file = await saveSession(session, job.sessionDir);
+	const file = await createReviewSession(ctx, job);
 	const trustedModels = [job.selection.model, ctx.model && ctx.model.provider + "/" + ctx.model.id];
 	reviewWidget(ctx, "Opening " + targetLabel(job) + "…");
 	const { cancelled } = await ctx.switchSession(file, {
@@ -275,9 +366,9 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 	 *
 	 * @throws When that model may still be the choice of the reviewed change.
 	 */
-	const useOwnModel = async (ctx: ExtensionContext, reviewModel: string | undefined) => {
+	const useOwnModel = async (ctx: ExtensionContext, selection: Selection | undefined) => {
 		if (ctx.isProjectTrusted() && (await isUntrustedWorktree(ctx.cwd))) {
-			await replaceProjectModel(pi, ctx, reviewModel);
+			await replaceProjectModel(pi, ctx, selection);
 		}
 	};
 	/**
@@ -286,11 +377,11 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 	 * @returns Why the review must not start: the default is for the user's next message, not for the review.
 	 * @throws When the session has no safe model.
 	 */
-	const useSafeModel = async (ctx: ExtensionContext, reviewModel: string | undefined) => {
+	const useSafeModel = async (ctx: ExtensionContext, selection: Selection | undefined) => {
 		try {
-			await useOwnModel(ctx, reviewModel);
+			await useOwnModel(ctx, selection);
 		} catch (error) {
-			if (reviewModel === undefined) {
+			if (selection?.model === undefined) {
 				throw error;
 			}
 			const refusal = error instanceof Error ? error.message : String(error);
@@ -309,6 +400,13 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			const job = await loadJob(file);
 			await adopt(ctx, job);
 			ctx.ui.notify("Reopened " + reviewAt(job), "info");
+			// The command that Pi prints when it quits names the conversation only.
+			const loaded = loadedExclusions(job);
+			if (loaded) {
+				const command = await commandFor(job, ctx.sessionManager.getSessionFile());
+				const advice = ", but this Pi started with all extensions. To leave them out, quit and run:\n";
+				ctx.ui.notify("This review excludes " + loaded + advice + command, "warning");
+			}
 			const freshness = await checkTarget(job.origin.root, job.target);
 			reopened = { freshness };
 			const changed = changeWarning(job.target.kind, freshness);
@@ -355,7 +453,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				starting = prepared ? job : undefined;
 				// Pi keeps the model on /reload. After a failed start, that can be one that the user chose since.
 				const keepsModel = !prepared && event.reason === "reload";
-				refusal = keepsModel ? undefined : await useSafeModel(ctx, job?.selection.model);
+				refusal = keepsModel ? undefined : await useSafeModel(ctx, job?.selection);
 				// Pi was already open before switchToJob, so it stays open and usable when a later step fails. The user's next
 				// message then goes to the model of this session, so not before that model is the user's own.
 				staysOpen = true;
@@ -367,7 +465,6 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				throw new Error("Missing review job file.");
 			}
 			const job = await loadJob(file);
-			const launch = await launchFor(job);
 			if (refusal) {
 				throw new Error(refusal);
 			}
@@ -378,12 +475,18 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			if (status.phase === "completed" || (continuing && session)) {
 				throw new Error(
 					"This review has a saved conversation. Open it with: " +
-						(session ? reopenCommand(launch, await conversationFile(job, session)) : launchCommand(launch)),
+						(await commandFor(job, session && (await conversationFile(job, session)))),
+				);
+			}
+			const loaded = loadedExclusions(job);
+			if (loaded) {
+				throw new Error(
+					"It excludes " + loaded + ", but this Pi started with all extensions. Run: " + (await commandFor(job)),
 				);
 			}
 			starting = job;
-			if (resolve(ctx.cwd) !== resolve(launch.cwd)) {
-				throw new Error("This review belongs in another directory. Open it with: " + launchCommand(launch));
+			if (resolve(ctx.cwd) !== resolve(job.checkout.root)) {
+				throw new Error("This review belongs in another directory. Open it with: " + (await commandFor(job)));
 			}
 			if (!ctx.hasUI || !pi.getCommands().some((c) => c.name === "review" && c.source === "extension")) {
 				throw new Error("An interactive session and exactly one pi-review extension are required.");
@@ -398,7 +501,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 				throw new Error(
 					error.message +
 						". Review the same target again with --retry for a new worktree, or open the saved conversation with: " +
-						reopenCommand(launch, await conversationFile(job, session)),
+						(await commandFor(job, await conversationFile(job, session))),
 					{ cause: error },
 				);
 			}
@@ -411,7 +514,7 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			pending = true;
 			if (!saved) {
 				pi.appendEntry(marker, job.file);
-				await useOwnModel(ctx, job.selection.model);
+				await useOwnModel(ctx, job.selection);
 			}
 			await begin(ctx, job);
 		} catch (error) {

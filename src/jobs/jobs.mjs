@@ -17,6 +17,7 @@ import {
 	verifyPlacement,
 	worktreeJob,
 } from "./checkout.mjs";
+import { extensionArguments } from "./extensions.mjs";
 import { resolveFollowUp, verifyFollowUp } from "./follow-up.mjs";
 import { append, readLast } from "./journal.mjs";
 import { processState } from "./process.mjs";
@@ -47,7 +48,17 @@ import {
 } from "./state.mjs";
 import { cancellation, identify, resolveTarget, TargetError } from "../targets/targets.mjs";
 
-export { endConversation, isUntrustedWorktree, JobError, loadJob, readStatus, worktreeJob, writeStatus };
+export {
+	agentDirOverride,
+	endConversation,
+	hasOwnWorktree,
+	isUntrustedWorktree,
+	JobError,
+	loadJob,
+	readStatus,
+	worktreeJob,
+	writeStatus,
+};
 
 /** See jobs.d.mts. */
 export async function verifyJob(job, options) {
@@ -93,6 +104,14 @@ function checkOptions(kind, { instructions, extra, followUp, since, full }) {
 	if (scopes > 0 && kind !== "pr") {
 		refuse("followUp, since and full apply to pull requests only");
 	}
+}
+
+/** Whether a review looks at the checkout that the caller is in. */
+function isInPlace(kind, inPlace) {
+	if (inPlace && kind !== "branch" && !isLocalKind(kind)) {
+		throw new JobError("invalid-options", "inPlace applies to branches and local changes only");
+	}
+	return isLocalKind(kind) || inPlace === true;
 }
 
 /** Refuse to go on beside a process that prepares, or may still prepare, the same review. */
@@ -260,7 +279,7 @@ function codeOf(error) {
  * later are left undefined when unused, so that jobs of earlier versions are still found.
  */
 function variantOf({ selection, instructions, extra, secondOpinion = false, full }) {
-	const { model, thinking, profile } = selection;
+	const { model, thinking, profile, excludedExtensions } = selection;
 	return {
 		model,
 		thinking,
@@ -269,18 +288,19 @@ function variantOf({ selection, instructions, extra, secondOpinion = false, full
 		// The name and description are labels for people; a new label is not a new review.
 		profile: profile && { id: profile.id, instructions: profile.instructions },
 		full: full || undefined,
+		excludedExtensions,
 	};
 }
 
 /** What makes two resolved targets the same review. */
-function targetKeyOf(origin, target, variant, followUp) {
+function targetKeyOf(origin, target, variant, followUp, local) {
 	const { kind, head, base, mergeBase, paths, repo, number } = target;
 	return digest({
 		repository: origin.commonDir,
 		target: { kind, head, base, mergeBase, paths, repo, number },
 		// New discussion is new evidence for an issue, also at an unchanged revision.
 		issue: kind === "issue" ? [target.title, target.body] : undefined,
-		checkout: isLocalKind(kind) ? [origin.root, target.snapshot] : undefined,
+		checkout: local ? [origin.root, target.snapshot] : undefined,
 		...variant,
 		// The previous job never changes once it is completed, so its ID also stands for its report.
 		followUp: followUp && { mode: followUp.mode, from: followUp.from, previousId: followUp.previousId },
@@ -290,16 +310,18 @@ function targetKeyOf(origin, target, variant, followUp) {
 /** See jobs.d.mts. */
 export async function prepareJob(cwd, request, options) {
 	const { selection, instructions, extra, worktreeRoot, secondOpinion = false, retry = false } = options;
-	const { followUp: wantsFollowUp, since, full, signal, onStep } = options;
+	const { followUp: wantsFollowUp, since, full, inPlace, signal, onStep, listExtensions } = options;
 	if (!isKind(request?.kind)) {
 		throw new JobError("invalid-request", "The review request has no known target kind");
 	}
 	checkOptions(request.kind, options);
+	const local = isInPlace(request.kind, inPlace);
 	const variant = variantOf(options);
+	// First, because an exclusion that cannot work must not leave a prepared review behind.
+	const extensions = await extensionArguments(selection.excludedExtensions, listExtensions);
 	const state = await openState();
 	const origin = await identify(cwd);
 	await assertOutside(origin, state, "pi-review state directory");
-	const local = isLocalKind(request.kind);
 	const { kind, ref, base, paths, repo } = request;
 	const requestKey = digest({
 		repository: origin.commonDir,
@@ -309,6 +331,7 @@ export async function prepareJob(cwd, request, options) {
 		...variant,
 		followUp: wantsFollowUp || undefined,
 		since,
+		inPlace: (inPlace && !isLocalKind(kind)) || undefined,
 	});
 
 	const id = await reserve(state, join(state, "keys", requestKey));
@@ -357,13 +380,13 @@ export async function prepareJob(cwd, request, options) {
 		if (signal?.aborted) {
 			throw new TargetError("CANCELLED", "Cancelled.");
 		}
-		const targetKey = join(state, "keys", targetKeyOf(origin, target, variant, followUp));
+		const targetKey = join(state, "keys", targetKeyOf(origin, target, variant, followUp, local));
 		const another = secondOpinion || full;
 		for (;;) {
 			const bound = await readLast(targetKey);
 			const existing = bound && (await reuse(state, bound.record.jobId, { retry, another }));
 			if (existing) {
-				return { job: existing, launch: await launchFor(existing), reused: true };
+				return { job: existing, launch: launchWith(existing, extensions), reused: true };
 			}
 			claimed = await append(targetKey, bound?.seq ?? 0, { jobId: id });
 			if (claimed) {
@@ -371,12 +394,12 @@ export async function prepareJob(cwd, request, options) {
 			}
 		}
 
-		onStep?.("worktree");
 		if (!local) {
+			onStep?.("worktree");
 			await createWorktree(draft);
 		}
 		const job = await finish(state, draft);
-		return { job, launch: await launchFor(job), reused: false };
+		return { job, launch: launchWith(job, extensions), reused: false };
 	} catch (error) {
 		const last = claimed && (await lastStatus(state, id));
 		if (last && PREPARING.has(last.record.phase)) {
@@ -421,7 +444,11 @@ export function titleOf(job) {
 }
 
 /** See jobs.d.mts. */
-export async function launchFor(job) {
+export async function launchFor(job, listExtensions) {
+	return launchWith(job, await extensionArguments(job.selection.excludedExtensions, listExtensions));
+}
+
+function launchWith(job, extensions) {
 	const agentDir = agentDirOverride();
 	return {
 		executable: "pi",
@@ -432,6 +459,7 @@ export async function launchFor(job) {
 			job.sessionDir,
 			// A terminal host may not pass our environment on, and the job is only valid in this agent directory.
 			...(agentDir === undefined ? [] : ["--agent-dir", agentDir]),
+			...extensions,
 		],
 		cwd: job.checkout.root,
 		title: titleOf(job),

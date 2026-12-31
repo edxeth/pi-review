@@ -160,6 +160,8 @@ A review that is still open in an earlier version of pi-review can't be ended fr
 
 ## Output
 
+If your settings [exclude extensions](reference.md#exclude-extensions), `selection.excludedExtensions` names them, and `launch.argv` has `--no-extensions` and one `--extension` for each one that stays. The CLI starts `pi` once to find them. If that fails, it reports `extensions-unknown`. With a compiled Pi binary, it knows only the built-in extensions of Pi 1.12.
+
 Piped output defaults to compact JSON. Use `--launch` for automatic placement and duplicate protection in Herdr. Only use the launch arguments directly if you supply your own host. Use `--compact` for short lists and summaries. Use `--json` to get full launch instructions. Pass `launch.executable`, `launch.argv`, and `launch.cwd` directly to a process launcher. Do not join arguments into a shell command.
 
 For a selected profile, the item includes `profile.id` and `profile.name`. The item does not repeat the profile instructions. `settings --compact` omits those instructions too. With an explicit review mode, check `mode`, the starting revision in `from`, and the earlier job in `previousId` when present.

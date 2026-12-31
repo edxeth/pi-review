@@ -13,7 +13,7 @@
  *
  * {
  *   "version": 1,
- *   "defaults": { "thinking": "medium" },
+ *   "defaults": { "thinking": "medium", "extensions": ["-pi-langfuse"] },
  *   "targets": { "issue": { "model": "provider/model-a", "thinking": "high" } },
  *   "profiles": {
  *     "quick": {
@@ -21,7 +21,8 @@
  *       "description": "Obvious defects only",
  *       "instructions": "Report only defects that break existing behavior.",
  *       "model": "provider/model-b",
- *       "thinking": "low"
+ *       "thinking": "low",
+ *       "extensions": ["+pi-langfuse", "-pi-subagents"]
  *     }
  *   }
  * }
@@ -29,6 +30,9 @@
  * Model and thinking resolve independently, highest priority first: override, selected profile, target,
  * defaults, inherited, Pi. Project overrides do not change this order: a global target still outranks project
  * defaults.
+ *
+ * Extensions resolve per name: "-name" excludes one from reviews and "+name" brings it back. The selected profile wins
+ * over the defaults, and within each of them the project wins over the global file. Targets have no extensions.
  */
 
 /** What a review looks at. */
@@ -50,8 +54,17 @@ export type Choice = {
 	readonly thinking?: ThinkingLevel;
 };
 
+/** "-name" excludes the extension of that name, "+name" brings it back. See extensions.d.mts for the names. */
+export type ExtensionRules = ReadonlyArray<string>;
+
+/** What applies to every review. */
+export type Defaults = Choice & {
+	/** At most one rule per name, and none that excludes pi-review. */
+	readonly extensions?: ExtensionRules;
+};
+
 /** A named choice for one reviewer. An absent model or thinking level falls through as in any {@link Choice}. */
-export type Profile = Choice & {
+export type Profile = Defaults & {
 	/** One line that people see instead of the ID. */
 	readonly name?: string;
 	/** One line that tells people when to choose this profile. */
@@ -63,7 +76,7 @@ export type Profile = Choice & {
 /** The settings file, schema version 1. */
 export type Settings = {
 	readonly version: 1;
-	readonly defaults?: Choice;
+	readonly defaults?: Defaults;
 	readonly targets?: { readonly [kind in TargetKind]?: Choice };
 	/** Profiles by stable ID, selected per review. IDs satisfy {@link isProfileName}. */
 	readonly profiles?: { readonly [id: string]: Profile };
@@ -106,6 +119,8 @@ export type Selection = {
 		readonly description?: string;
 		readonly instructions?: string;
 	};
+	/** Names of the extensions that the review runs without, sorted. Absent when there are none, and in older jobs. */
+	readonly excludedExtensions?: ReadonlyArray<string>;
 };
 
 /** Stable codes of {@link SettingsError}. */
@@ -175,8 +190,14 @@ export function readProjectSettings(projectRoot: string): Settings;
  */
 export function readScopedModels(): ReadonlyArray<string>;
 
-/** Apply overrides to settings: a field set in both comes from the overrides. */
+/** Apply overrides to settings: a field set in both comes from the overrides, and of the extensions each name. */
 export function mergeSettings(base: Settings, overrides: Settings): Settings;
+
+/** The names that these lists exclude together, sorted. For the same name, a later list wins over an earlier one. */
+export function excludedBy(...lists: ReadonlyArray<ExtensionRules | undefined>): Array<string>;
+
+/** The list with this rule for a name in place of any other one, or without a rule for it when there is no sign. */
+export function withExtensionRule(list: ExtensionRules | undefined, name: string, sign?: "+" | "-"): Array<string>;
 
 /**
  * Save the edits between two versions of the settings, keeping what other sessions saved since.

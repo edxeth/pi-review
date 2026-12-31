@@ -131,4 +131,33 @@ Pi resolves each field in this order:
 
 Pi rejects an unavailable model. If the selected model doesn't support a thinking level inherited from a lower priority, Pi adjusts it. An incompatible explicit choice stops the review.
 
+## Exclude extensions
+
+Leave out Pi extensions that reviews don't need, such as one that records your sessions. Open `/review settings`, choose **All reviews** or a profile, then **Extensions**. Choose an extension to switch it off or on, go back and select **Save**. A profile shows what it inherits from **All reviews** and can exclude more or bring an extension back.
+
+```json
+{
+	"version": 1,
+	"defaults": { "extensions": ["-pi-langfuse", "-my-extension"] },
+	"profiles": { "reliability": { "extensions": ["+pi-langfuse", "-pi-subagents"] } }
+}
+```
+
+`-name` excludes an extension and `+name` brings it back. Targets take no `extensions`. Project settings replace the global ones name by name.
+
+- An extension in Pi's `extensions` folder has the name of its file or folder, without `.ts` or `.js`. A package has the name in its `package.json`. Pi's own extensions have names such as `builtin:mcp`. Paths are refused.
+- Excluding a package leaves out its extensions. Its skills, prompts and themes still load.
+- If two extensions have the same name, excluding it leaves out both. The settings list shows where they are.
+- A name that isn't installed stops nothing. The settings list marks it as not installed.
+- You can't exclude pi-review itself.
+- Without `pi-context`, reviews can use the skills and tools that `pi-context.json` holds back.
+
+A review with exclusions loads none of the project's own extensions, also when you trust the project. If the review's model comes from an excluded extension, the review doesn't start and names the exclusions.
+
+A running Pi can't unload extensions, so `/review` opens a second Pi in the same terminal. **Back to my chat** in `/end-review` closes it and brings the findings to your chat, which kept running. If you quit it or it crashes, your chat comes back with the command that opens the review again. A review of a branch, uncommitted changes or a folder works the same way, in your own checkout. If you choose **Current session** instead, your chat keeps its extensions and the exclusions don't apply.
+
+Each review keeps the exclusions that it started with. To reopen one, use the command that pi-review shows, or `pi-review reopen JOB_FILE`. The command that Pi prints when it quits loads all extensions. pi-review then warns you.
+
+## Earlier settings files
+
 Earlier installations read `pi-review/settings.json` in the agent directory until the new file exists. Saving writes the new file. The old file stays in place.

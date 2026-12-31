@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -234,6 +234,31 @@ test("settings are edited by searching and written only on save", async () => {
 		profiles: { quick: { model: "acme/basic" } },
 	});
 	assert.deepEqual(active(), original);
+});
+
+test("extensions are switched off for all reviews and back on for a profile, without typing a name", async () => {
+	mkdirSync(path.join(agentDir, "extensions", "pi-context"), { recursive: true });
+	for (const file of ["noisy.ts", "pi-context/index.ts"]) {
+		writeFileSync(path.join(agentDir, "extensions", file), "export default () => {}");
+	}
+	await updateSettings({ version: 1 }, { version: 1, defaults: { extensions: ["-gone"] }, profiles: { deep: {} } });
+	const { pi, ctx, session } = fakePi();
+	const defaults = ["All reviews", "Extensions", "noisy", "pi-context", ESCAPE, ESCAPE];
+	const profile = ["Profile deep", "Extensions", "noisy", "builtin:mcp", ESCAPE, ESCAPE];
+	session.answers = [...defaults, ...profile, "Save"];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(readSettings(), {
+		version: 1,
+		defaults: { extensions: ["-gone", "-noisy", "-pi-context"] },
+		profiles: { deep: { extensions: ["+noisy", "-builtin:mcp"] } },
+	});
+	assert.match(session.screens[2], /gone +excluded, not installed/);
+	assert.match(session.screens[8], /noisy +excluded by All reviews/);
+	assert.ok(session.notices.some(({ message }) => message.includes("pi-context.json")));
+	// Back to what the profile inherits leaves no rule behind.
+	session.answers = ["Profile deep", "Extensions", "noisy", "builtin:mcp", ESCAPE, ESCAPE, "Save"];
+	await configureSettings(pi, ctx);
+	assert.deepEqual(readSettings().profiles, { deep: {} });
 });
 
 test("values can be unset, reset and deleted", async () => {

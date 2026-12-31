@@ -16,7 +16,10 @@ import {
 	THINKING_LEVELS,
 	updateSettings,
 } from "../settings.mjs";
-import type { Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
+import type { ExtensionRules, Profile, Selection, Settings, TargetKind, ThinkingLevel } from "../settings.mjs";
+import { describeExclusions, editExtensions } from "./extension-settings.ts";
+import type { Layer } from "./extension-settings.ts";
+import { installedExtensions } from "./installed.ts";
 import { modelRef, pickModel, pickThinking } from "./model-picker.ts";
 import { pick } from "./picker.ts";
 
@@ -73,12 +76,35 @@ export async function applySelection(pi: ModelControls, ctx: ExtensionContext, s
 
 /** The model and thinking level of a selection, once everything is checked that can be before a switch. */
 function usableSelection(ctx: ExtensionContext, selection: Selection) {
-	const model = selection.model === undefined ? sessionModel(ctx) : findModel(ctx, selection.model);
-	if (!model) {
+	const active = sessionModel(ctx);
+	const ref = selection.model ?? (active && modelRef(active));
+	if (!ref) {
 		throw new SettingsError("no-model", "No model is selected for this review. Choose one with /model.");
 	}
-	requireCredentials(ctx, model);
+	const model = findReviewModel(ctx, ref, selection);
 	return { model, thinking: thinkingFor(model, selection) };
+}
+
+/** A model that Pi can use now. An error names the excluded extensions, because one of them may supply the model. */
+function findReviewModel(
+	ctx: ExtensionContext,
+	ref: string,
+	{ excludedExtensions }: Pick<Selection, "excludedExtensions">,
+): Model<Api> {
+	try {
+		const model = findModel(ctx, ref);
+		requireCredentials(ctx, model);
+		return model;
+	} catch (error) {
+		if (!excludedExtensions || !(error instanceof SettingsError)) {
+			throw error;
+		}
+		const hint =
+			" An excluded extension may supply this model or its sign-in. This review excludes " +
+			excludedExtensions.join(", ") +
+			". Change that under Extensions in /review settings, then start a new review.";
+		throw new SettingsError(error.code, error.message + hint, { cause: error });
+	}
 }
 
 /**
@@ -161,28 +187,26 @@ export function mayUseProjectModel(ctx: ExtensionContext, trusted: ReadonlyArray
  * Uses the model of the review, or else the default in the user's own Pi settings. Does nothing when the project's
  * settings choose no model. Call it only in a trusted review worktree, before the review starts.
  *
- * @param reviewModel - The model of the review as provider/model, or undefined when it names none.
+ * @param selection - The choice for the review, or undefined to use the user's default.
  * @throws SettingsError no-model when the user's settings name no default, or as {@link applySelection}.
  */
 export async function replaceProjectModel(
 	pi: ModelControls,
 	ctx: ExtensionContext,
-	reviewModel: string | undefined,
+	selection: Selection | undefined,
 ): Promise<void> {
 	const { projectChooses, ownDefault } = modelSettings(ctx.cwd);
 	if (!projectChooses) {
 		return;
 	}
-	const ref = reviewModel ?? ownDefault;
+	const ref = selection?.model ?? ownDefault;
 	if (ref === undefined) {
 		throw new SettingsError(
 			"no-model",
 			"The Pi settings of the reviewed change choose a model, and your own settings name no default. Set a default model in Pi and use --retry, or prepare the review again with --model.",
 		);
 	}
-	const model = findModel(ctx, ref);
-	requireCredentials(ctx, model);
-	await switchTo(pi, ctx, model, undefined);
+	await switchTo(pi, ctx, findReviewModel(ctx, ref, selection ?? {}), undefined);
 }
 
 function messageOf(error: unknown): string {
@@ -487,7 +511,7 @@ async function editScope(
 	base: Settings,
 ): Promise<Settings> {
 	const global = choiceIn(base, scope);
-	const describe = (field: keyof Profile, choice: Profile) => {
+	const describe = (field: Exclude<keyof Profile, "extensions">, choice: Profile) => {
 		const value = choice[field] ?? global?.[field];
 		if (value === undefined) {
 			return "not set";
@@ -505,6 +529,15 @@ async function editScope(
 				{ value: "thinking", label: "Thinking", description: describe("thinking", choice) },
 				...(choice.model ? [{ value: "clear-model", label: "Clear model", description: CLEARED }] : []),
 				...(choice.thinking ? [{ value: "clear-thinking", label: "Clear thinking", description: CLEARED }] : []),
+				...(scope.type === "target"
+					? []
+					: [
+							{
+								value: "extensions",
+								label: "Extensions",
+								description: describeExclusions(choice.extensions, layersBelow(draft, scope, base)),
+							},
+						]),
 				...(scope.type === "profile"
 					? PROFILE_TEXTS.map(({ field, label }) => ({ value: field, label, description: describe(field, choice) }))
 					: []),
@@ -513,7 +546,10 @@ async function editScope(
 					: {
 							value: "remove",
 							label: "Reset",
-							description: scope.type === "profile" ? "Remove the project's changes" : "Unset model and thinking",
+							description:
+								scope.type === "profile"
+									? "Remove the project's changes"
+									: "Unset model" + (scope.type === "defaults" ? ", thinking and extensions" : " and thinking"),
 						},
 			],
 			initial: position,
@@ -545,6 +581,10 @@ async function editScope(
 			if (model) {
 				draft = withChoice(draft, scope, { ...choice, model: modelRef(model) });
 			}
+		} else if (action === "extensions") {
+			const extensions = await chooseExtensions(ctx, choice.extensions, scope, layersBelow(draft, scope, base));
+			const { extensions: _previous, ...others } = choice;
+			draft = withChoice(draft, scope, { ...others, ...(extensions?.length && { extensions }) });
 		} else if (action === "clear-model") {
 			const { model: _previous, ...others } = choice;
 			draft = withChoice(draft, scope, others);
@@ -563,6 +603,32 @@ async function editScope(
 				draft = withChoice(draft, scope, { ...choice, thinking });
 			}
 		}
+	}
+}
+
+/** The extension rules that those of a scope override, lowest first. */
+function layersBelow(draft: Settings, scope: Scope, base: Settings): Array<Layer> {
+	if (scope.type !== "profile") {
+		return [{ label: "the global settings", rules: base.defaults?.extensions }];
+	}
+	return [
+		{ label: "All reviews", rules: mergeSettings(base, draft).defaults?.extensions },
+		{ label: "the global profile", rules: choiceIn(base, scope)?.extensions },
+	];
+}
+
+/** Unsaved edits of the other settings must survive when Pi cannot list the extensions. */
+async function chooseExtensions(
+	ctx: ExtensionContext,
+	rules: ExtensionRules | undefined,
+	scope: Scope,
+	below: ReadonlyArray<Layer>,
+): Promise<ExtensionRules | undefined> {
+	try {
+		return await editExtensions(ctx, scopeLabel(scope) + ": extensions", await installedExtensions(), rules, below);
+	} catch (error) {
+		ctx.ui.notify("Could not list your extensions: " + messageOf(error), "error");
+		return rules;
 	}
 }
 
@@ -612,6 +678,10 @@ function describeChoice(ctx: ExtensionContext, choice: Profile | undefined, glob
 	}
 	if (choice?.instructions ?? global?.instructions) {
 		parts.push("instructions" + (choice?.instructions ? "" : " (global)"));
+	}
+	const rules = choice?.extensions ?? global?.extensions;
+	if (rules) {
+		parts.push("extensions " + rules.join(" ") + (choice?.extensions ? "" : " (global)"));
 	}
 	return parts.join(", ") || "not set";
 }

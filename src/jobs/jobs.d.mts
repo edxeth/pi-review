@@ -1,3 +1,4 @@
+import type { ListExtensions } from "./extensions.mjs";
 import type { FollowUp, FollowUpErrorCode } from "./follow-up.mjs";
 import type { Selection } from "../settings.mjs";
 import type { Identity, Request, Resolved } from "../targets/targets.mjs";
@@ -15,10 +16,11 @@ export type Job = {
 	readonly request: Request;
 	/** Pinned target. Titles and bodies are private, untrusted data. */
 	readonly target: Resolved;
-	/** The checkout to review: a new worktree, or `origin` for uncommitted and folder reviews. */
+	/** The checkout to review: a new worktree, or `origin` for a review in place. */
 	readonly checkout: Identity;
 	/** `snapshot(checkout.root)` when the job was prepared. */
 	readonly snapshot: string;
+	/** With the extensions that every launch of this job leaves out, whatever the settings say later. */
 	readonly selection: Selection;
 	/** One-off guidance for the reviewer. Read `job.instructions ?? job.extra`; a job has at most one of them. */
 	readonly instructions?: string;
@@ -84,6 +86,10 @@ export type PrepareOptions = {
 	readonly full?: boolean;
 	/** Absolute directory for new worktrees, one folder per repository. Default: `~/.local/state/pi-review/worktrees`. */
 	readonly worktreeRoot?: string;
+	/** Branches at the caller's revision only: review in the caller's checkout, as for local changes. */
+	readonly inPlace?: boolean;
+	/** How to find the extensions for the launch when the selection excludes some. Default: ask the `pi` on PATH. */
+	readonly listExtensions?: ListExtensions;
 	/** Ask for a separate review of a target that already has one. */
 	readonly secondOpinion?: boolean;
 	/** Make an earlier job of this request that did not complete launchable again, or replace it when its files changed. */
@@ -139,6 +145,8 @@ export type JobErrorCode =
 	| "conversation-changed"
 	/** The model of the review cannot be used now. */
 	| "model-unavailable"
+	/** Pi did not say which extensions the user has. */
+	| "extensions-unknown"
 	| "job-not-found"
 	| "job-invalid"
 	| "job-version"
@@ -166,8 +174,8 @@ export class JobError extends Error {
 /**
  * Pin the target of a request and prepare its checkout, or return the job that already covers it.
  *
- * The same target, revision, local changes, model, thinking level, profile (its ID and instructions), guidance,
- * mode and follow-up baseline give the same job (`reused: true`) in whatever phase it is: read its status before
+ * The same target, revision, local changes, model, thinking level, profile (its ID and instructions), excluded
+ * extensions, guidance, mode and follow-up baseline give the same job (`reused: true`) in whatever phase it is: read its status before
  * offering a launch. `full` and `secondOpinion` reuse only a job that was not launched yet. With `retry`,
  * a job that failed, was cancelled or lost its process becomes `prepared` again when its checkout is
  * unchanged. When files in its own worktree changed, a new job with a new worktree replaces it (`reused: false`), and
@@ -237,8 +245,19 @@ export function targetLabel(job: Pick<Job, "origin" | "target">): string;
 /** The target label with the repository name, shared by tabs and messages. */
 export function titleOf(job: Pick<Job, "origin" | "target">): string;
 
-/** The command that starts Pi for this job. Add `--continue` to reopen its last session. */
-export function launchFor(job: Job): Promise<Launch>;
+/**
+ * The command that starts Pi for this job. Add `--continue` to reopen its last session. With excluded extensions, it
+ * names every other one that the user has now.
+ *
+ * @throws JobError, or an error of `listExtensions`, only for a job with excluded extensions.
+ */
+export function launchFor(job: Job, listExtensions?: ListExtensions): Promise<Launch>;
+
+/** Whether the job has a worktree of its own, not the checkout that the user started from. */
+export function hasOwnWorktree(job: Pick<Job, "checkout" | "origin">): boolean;
+
+/** The agent directory that PI_CODING_AGENT_DIR names, or undefined for Pi's default. */
+export function agentDirOverride(): string | undefined;
 
 /**
  * The saved conversation of a review. Pi puts a date before the ID in the names of the files that it creates.

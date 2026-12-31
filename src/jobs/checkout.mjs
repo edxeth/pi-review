@@ -2,16 +2,7 @@ import { mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createExclusive } from "./journal.mjs";
 import { workingDirectories } from "./process.mjs";
-import {
-	defaultWorktreeRoot,
-	digest,
-	findState,
-	registries,
-	isLocalKind,
-	JobError,
-	statOf,
-	worktreeNames,
-} from "./state.mjs";
+import { defaultWorktreeRoot, digest, findState, registries, JobError, statOf, worktreeNames } from "./state.mjs";
 import { assertSafeCheckout, git, identify, inspect, inTurn, snapshot } from "../targets/targets.mjs";
 
 /** Canonical path, also for a path whose last parts do not exist yet. */
@@ -115,7 +106,7 @@ export async function releaseWorktree(state, { root }) {
 
 /** Whether the job has a worktree of its own, not the checkout that the user started from. */
 export function hasOwnWorktree(job) {
-	return !isLocalKind(job.target.kind);
+	return job.checkout.root !== job.origin.root;
 }
 
 const registration = (state, path) => join(state, "checkouts", `${digest(path)}.json`);
@@ -332,7 +323,8 @@ export async function preparedSnapshot(job) {
 	if (hasOwnWorktree(job) && !clean) {
 		throw new JobError("checkout-changed", `${root} has changes`, { jobId: job.id });
 	}
-	if (!hasOwnWorktree(job) && seen !== job.target.snapshot) {
+	// A branch that is reviewed in place is a comparison of commits, and its target has no snapshot.
+	if (!hasOwnWorktree(job) && job.target.snapshot !== undefined && seen !== job.target.snapshot) {
 		throw new JobError("checkout-changed", `Files in ${root} changed during preparation`, { jobId: job.id });
 	}
 	return seen;

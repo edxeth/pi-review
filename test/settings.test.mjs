@@ -159,6 +159,13 @@ test("invalid settings files are errors that name the file and field", () => {
 		[{ version: 1, profiles: { a: { description: " " } } }, "profiles.a: description"],
 		[{ version: 1, profiles: { a: { instructions: "\u009b2J" } } }, "profiles.a: instructions"],
 		[{ version: 1, profiles: { a: { instructions: ["text"] } } }, "profiles.a: instructions"],
+		[{ version: 1, targets: { pr: { extensions: ["-a"] } } }, '"extensions"'],
+		[{ version: 1, defaults: { extensions: "-a" } }, '"-a"'],
+		[{ version: 1, defaults: { extensions: ["-a", "plain"] } }, '"plain"'],
+		[{ version: 1, defaults: { extensions: ["-/home/me/a.ts"] } }, '"-/home/me/a.ts"'],
+		[{ version: 1, defaults: { extensions: ["-a/b"] } }, '"-a/b"'],
+		[{ version: 1, profiles: { a: { extensions: ["+a", "-a"] } } }, 'profiles.a: extensions has both "+a" and "-a"'],
+		[{ version: 1, defaults: { extensions: ["-pi-review"] } }, "pi-review itself"],
 		['{"version":1,"profiles":{"__proto__":{"model":"p/m"}}}', "__proto__"],
 	]) {
 		store(content);
@@ -168,6 +175,25 @@ test("invalid settings files are errors that name the file and field", () => {
 			return true;
 		});
 	}
+});
+
+test("each extension follows the profile before the defaults, and the project before the global settings", () => {
+	store({
+		version: 1,
+		defaults: { extensions: ["-a", "-b", "-@scope/c", "-builtin:mcp"] },
+		profiles: { deep: { extensions: ["+a", "-d"] }, plain: {} },
+	});
+	store(
+		{ version: 1, defaults: { extensions: ["+b", "-e"] }, profiles: { deep: { extensions: ["+d"] } } },
+		settingsPath(project),
+	);
+	const excluded = (root, profile) => resolveSettings(readSettings(root), "pr", { profile }).excludedExtensions;
+	assert.deepEqual(excluded(undefined, undefined), ["@scope/c", "a", "b", "builtin:mcp"]);
+	assert.deepEqual(excluded(undefined, "plain"), ["@scope/c", "a", "b", "builtin:mcp"]);
+	assert.deepEqual(excluded(undefined, "deep"), ["@scope/c", "b", "builtin:mcp", "d"]);
+	assert.deepEqual(excluded(project, undefined), ["@scope/c", "a", "builtin:mcp", "e"]);
+	assert.deepEqual(excluded(project, "deep"), ["@scope/c", "builtin:mcp", "e"]);
+	assert.equal(resolveSettings({ version: 1, defaults: { extensions: ["+a"] } }, "pr").excludedExtensions, undefined);
 });
 
 test("a save keeps what other sessions changed since the settings were read", async () => {
@@ -195,13 +221,14 @@ test("a save that would undo another session's change to the same choice writes 
 	assert.equal(readFileSync(settingsPath(), "utf8"), stored);
 });
 
-const PROFILE_FIELDS = ["model", "thinking", "name", "description", "instructions"];
+const PROFILE_FIELDS = ["model", "thinking", "name", "description", "instructions", "extensions"];
 const profileOf = (who, thinking) => ({
 	model: "p/" + who,
 	thinking,
 	name: who,
 	description: who + " text",
 	instructions: who + "\n\tmore",
+	extensions: ["-" + who],
 });
 
 test("a save never drops or overwrites another session's change to any field of the same profile", async () => {

@@ -14,6 +14,7 @@ import {
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { home } from "./home.mjs";
 
 // Public types and behavior are documented in settings.d.mts.
@@ -23,6 +24,10 @@ export const THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium",
 
 const CHOICE_FIELDS = ["model", "thinking"];
 const PROFILE_TEXT_FIELDS = ["name", "description", "instructions"];
+/** The extension that runs the reviews. Without it, no review would start. */
+const OWN_EXTENSION = "pi-review";
+/** A sign and a name: one path segment, with the scope that an npm package can have in front of it. */
+const EXTENSION_RULE = /^[+-](?:@[^\s/\\\p{C}]+\/)?(?!\.{1,2}$)[^\s/\\\p{C}](?:[^/\\\p{C}]*[^\s/\\\p{C}])?$/u;
 /** What a single line cannot contain, and what text with several lines cannot. */
 const LINE_CONTROLS = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 const TEXT_CONTROLS = /[^\P{Cc}\t\r\n]/u;
@@ -96,9 +101,36 @@ export function readScopedModels() {
 export function mergeSettings(base, overrides) {
 	const entries = toEntries(base);
 	for (const [key, choice] of toEntries(overrides)) {
-		entries.set(key, { ...entries.get(key), ...choice });
+		const below = entries.get(key);
+		const { extensions } = choice;
+		entries.set(key, {
+			...below,
+			...choice,
+			...(extensions && {
+				extensions: extensions.reduce(
+					(list, rule) => withExtensionRule(list, nameIn(rule), rule[0]),
+					below?.extensions,
+				),
+			}),
+		});
 	}
 	return fromEntries(entries);
+}
+
+const nameIn = (rule) => rule.slice(1);
+
+/** See settings.d.mts. */
+export function excludedBy(...lists) {
+	const signs = new Map(lists.flatMap((list = []) => list.map((rule) => [nameIn(rule), rule[0]])));
+	const names = [...signs.keys()].filter((name) => signs.get(name) === "-");
+	// By code unit, because a stored job is found again by this list in any locale.
+	return names.sort((a, b) => (a < b ? -1 : 1));
+}
+
+/** See settings.d.mts. */
+export function withExtensionRule(list = [], name, sign) {
+	const others = list.filter((rule) => nameIn(rule) !== name);
+	return sign === undefined ? others : [...others, sign + name];
 }
 
 export async function updateSettings(before, after, projectRoot) {
@@ -145,6 +177,7 @@ export function resolveSettings(settings, kind, overrides = {}, inherited = {}) 
 	};
 	const model = layers[rankOf("model")];
 	const thinking = layers[rankOf("thinking")];
+	const excluded = excludedBy(settings.defaults?.extensions, profile?.extensions);
 	return {
 		...choiceOf(model.choice.model, thinking.choice.thinking),
 		modelSource: model.source,
@@ -153,6 +186,7 @@ export function resolveSettings(settings, kind, overrides = {}, inherited = {}) 
 		strictThinking:
 			thinking.source !== "inherited" && thinking.source !== "pi" && rankOf("thinking") <= rankOf("model"),
 		...(profile && { profile: { id, name: id, ...textsOf(profile) } }),
+		...(excluded.length > 0 && { excludedExtensions: excluded }),
 	};
 }
 
@@ -218,7 +252,7 @@ function parseSettings(value, where) {
 		throw new SettingsError("settings-invalid", label + ": version must be 1, got " + show(value.version) + ".");
 	}
 	const { defaults = {}, targets = {}, profiles = {} } = value;
-	const entries = new Map([["defaults", parseChoice(defaults, label + ": defaults")]]);
+	const entries = new Map([["defaults", parseDefaults(defaults, label + ": defaults")]]);
 	expectObject(targets, label + ": targets", TARGET_KINDS);
 	for (const [kind, choice] of Object.entries(targets)) {
 		entries.set("targets." + kind, parseChoice(choice, label + ": targets." + kind));
@@ -239,8 +273,43 @@ function parseSettings(value, where) {
 	return fromEntries(entries);
 }
 
+/** A choice that can also name extensions. Targets cannot. */
+function parseDefaults(value, label) {
+	expectObject(value, label, [...CHOICE_FIELDS, "extensions"]);
+	const { extensions, ...choice } = value;
+	return { ...parseChoice(choice, label), ...parseExtensions(extensions, label) };
+}
+
+function parseExtensions(value, label) {
+	if (value === undefined) {
+		return {};
+	}
+	const refuse = (reason) => {
+		throw new SettingsError("settings-invalid", label + ": " + reason);
+	};
+	if (!Array.isArray(value)) {
+		refuse('extensions must be a list such as ["-name", "+name"], got ' + show(value) + ".");
+	}
+	const invalid = value.findIndex((rule) => typeof rule !== "string" || !EXTENSION_RULE.test(rule));
+	if (invalid >= 0) {
+		refuse(
+			'extensions takes "-name" to exclude an extension and "+name" to bring it back, with its name and not a path, got ' +
+				show(value[invalid]) +
+				".",
+		);
+	}
+	if (value.includes("-" + OWN_EXTENSION)) {
+		refuse("extensions cannot have " + show("-" + OWN_EXTENSION) + ", because pi-review itself runs the review.");
+	}
+	const both = value.find((rule) => rule[0] === "+" && value.includes("-" + nameIn(rule)));
+	if (both) {
+		refuse("extensions has both " + show(both) + " and " + show("-" + nameIn(both)) + ". Keep one of them.");
+	}
+	return value.length > 0 ? { extensions: [...new Set(value)] } : {};
+}
+
 function parseProfile(value, label) {
-	expectObject(value, label, [...CHOICE_FIELDS, ...PROFILE_TEXT_FIELDS]);
+	expectObject(value, label, [...CHOICE_FIELDS, "extensions", ...PROFILE_TEXT_FIELDS]);
 	const { name, description, instructions, ...choice } = value;
 	for (const [field, text] of Object.entries({ name, description })) {
 		if (text !== undefined && !isTextWithout(LINE_CONTROLS, text)) {
@@ -257,7 +326,7 @@ function parseProfile(value, label) {
 				": instructions must be text that is not blank and has no control characters except tabs and line breaks.",
 		);
 	}
-	return { ...parseChoice(choice, label), ...textsOf(value) };
+	return { ...parseDefaults(choice, label), ...textsOf(value) };
 }
 
 /** Control characters could forge terminal output where a profile is shown. */
@@ -315,8 +384,8 @@ function show(value) {
 
 /**
  * One entry per independently editable choice. A choice is one unit because its fields have to fit together: the
- * model with the thinking level, and a profile's description with its instructions. An empty default or target means
- * the same as an absent one; an empty profile exists.
+ * model with the thinking level and the extension that supplies it, and a profile's description with its instructions.
+ * An empty default or target means the same as an absent one; an empty profile exists.
  */
 function toEntries(settings) {
 	const entries = new Map([["defaults", settings.defaults ?? {}]]);
@@ -349,18 +418,15 @@ function fromEntries(entries) {
 
 /** Applies the edits between before and after to current. Returns undefined when current already has them. */
 function mergeEdits(current, before, after) {
-	const fields = [...CHOICE_FIELDS, ...PROFILE_TEXT_FIELDS];
-	const same = (a, b) =>
-		a === b || (a !== undefined && b !== undefined && fields.every((field) => a[field] === b[field]));
 	const merged = new Map(current);
 	const conflicts = [];
 	let changed = false;
 	for (const key of new Set([...before.keys(), ...after.keys()])) {
 		const wanted = after.get(key);
-		if (same(before.get(key), wanted) || same(current.get(key), wanted)) {
+		if (isDeepStrictEqual(before.get(key), wanted) || isDeepStrictEqual(current.get(key), wanted)) {
 			continue;
 		}
-		if (!same(current.get(key), before.get(key))) {
+		if (!isDeepStrictEqual(current.get(key), before.get(key))) {
 			conflicts.push(key);
 		}
 		changed = true;

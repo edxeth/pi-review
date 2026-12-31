@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import {
 	CustomMessageComponent,
 	initTheme,
@@ -17,6 +17,7 @@ import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import review from "../review.ts";
 import { loadJob, prepareJob, readStatus, retryJob, writeStatus } from "../src/jobs/jobs.mjs";
 import { chooseMode } from "../src/extension/selector.ts";
+import { takeHandover } from "../src/jobs/handover.mjs";
 import { modelRuntime } from "./support/models.mjs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
@@ -73,6 +74,7 @@ function open(
 		model = offline,
 		hasCredentials = () => true,
 		trusted = true,
+		returnFile,
 	} = {},
 ) {
 	const handlers = {},
@@ -118,7 +120,11 @@ function open(
 				let view;
 				const closed = new Promise((resolve) => {
 					view = factory(
-						{ requestRender: () => view && s.onProgressUpdate?.(view) },
+						{
+							requestRender: () => view && s.onProgressUpdate?.(view),
+							stop: () => s.terminal.push("released"),
+							start: () => s.terminal.push("taken back"),
+						},
 						{ fg: (_color, text) => text, bold: (text) => text },
 						undefined,
 						resolve,
@@ -134,6 +140,9 @@ function open(
 					const chosen = await closed;
 					view.dispose?.();
 					return chosen;
+				}
+				if (s.terminal.at(-1) === "released") {
+					return closed;
 				}
 				if (!view.dispose) {
 					return choices.shift();
@@ -182,7 +191,7 @@ function open(
 		registerCommand: (k, v) => (handlers[k] = v.handler),
 		registerMessageRenderer: (kind, render) => (handlers[kind] = render),
 		registerFlag() {},
-		getFlag: () => launch?.jobFile,
+		getFlag: (name) => ({ "review-job": launch?.jobFile, "review-return": returnFile })[name],
 		getCommands: () => commands.map((name) => ({ name, source: "extension" })),
 		on(k, h) {
 			const earlier = handlers[k];
@@ -235,6 +244,8 @@ function open(
 				},
 			}),
 		progress,
+		/** Whether another program has the terminal. */
+		terminal: [],
 		pickers: [],
 		switched,
 		handlers,
@@ -857,6 +868,98 @@ test("a partial PR review names the starting revision", withGitHub, async (t) =>
 	const since = sh(s.ctx.cwd, "rev-parse", "HEAD").slice(0, 7);
 	await s.run("pr 7 --since " + since);
 	assert.equal(s.switched[0]?.pi.getSessionName(), "Reviewing PR #7 since " + since, s.notices.join("; "));
+});
+
+/** Exclude an extension, and put a `pi` on PATH that runs this shell script. It gets the path for its result in $result. */
+function excluding(t, s, script) {
+	writeFileSync(
+		join(s.agentDir, "pi-review.json"),
+		JSON.stringify({ version: 1, defaults: { extensions: ["-noisy"] } }),
+	);
+	const bin = mkdtempSync(join(tmpdir(), "pi-review bin "));
+	const lines = ["#!/bin/sh", String.raw`printf "%s\n" "$@" > "$0.args"`, "for result; do :; done", script, ""];
+	writeFileSync(join(bin, "pi"), lines.join("\n"), { mode: 0o755 });
+	const { PATH } = process.env;
+	process.env.PATH = bin + delimiter + PATH;
+	t.after(() => {
+		process.env.PATH = PATH;
+		rmSync(bin, { recursive: true, force: true });
+	});
+	return () => readFileSync(join(bin, "pi.args"), "utf8").trimEnd().split("\n");
+}
+
+test("with exclusions, a local review runs in another Pi, and this chat gets its findings and the fix", async (t) => {
+	const s = session(t);
+	mkdirSync(join(s.ctx.cwd, ".pi", "extensions"), { recursive: true });
+	writeFileSync(join(s.ctx.cwd, ".pi", "extensions", "project.ts"), "");
+	const fix = { model: "local/mine", thinking: "high" };
+	const args = excluding(t, s, "echo '" + JSON.stringify({ report: "The findings", fix }) + '\' > "$result"');
+	await s.run("folder .");
+	assert.deepEqual(s.terminal, ["released", "taken back"], s.notices.join("; "));
+	assert.ok(args().includes("--no-extensions") && !args().some((arg) => arg.includes("project.ts")));
+	assert.equal(s.messages[0].message.content, "The findings");
+	assert.match(s.prompts[0], /Implement the findings/);
+	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["mine", "high"]);
+});
+
+test("when the Pi of a review is killed, this chat goes on and says how to open the review", async (t) => {
+	const s = session(t);
+	excluding(t, s, "kill -9 $$");
+	await s.run("folder .");
+	assert.deepEqual(s.terminal, ["released", "taken back"]);
+	assert.match(s.notices.at(-1), /stopped by SIGKILL[^]*review\.mjs' resume '.*job\.json'/);
+	assert.deepEqual([s.messages, s.prompts], [[], []]);
+});
+
+test("the current session reviews with its loaded extensions and says so", async (t) => {
+	const s = session(t);
+	excluding(t, s, "exit 1");
+	s.entries.push({ type: "message", message: { role: "user" }, id: "start" });
+	s.choices.push("Current session");
+	await s.run("folder .");
+	assert.deepEqual([s.terminal, s.prompts.length], [[], 1]);
+	assert.ok(s.notices.some((notice) => /do not apply in the current session: noisy/.test(notice)));
+});
+
+/** The Pi of a review without the extension "noisy", for which another Pi waits. */
+async function reviewWithout(t, s, more) {
+	const { job } = await prepareJob(
+		s.ctx.cwd,
+		{ kind: "folder", paths: ["."] },
+		{ selection: { ...selection, excludedExtensions: ["noisy"] }, listExtensions: async () => [] },
+	);
+	const returnFile = join(dirname(job.file), "return-test.json");
+	const resumed = [{ type: "custom", customType: "pi-review-job", data: job.file, id: "0" }];
+	const reviewer = open(job.checkout.root, undefined, { resumed, returnFile, ...more });
+	await reviewer.started;
+	return { reviewer, returnFile };
+}
+
+test("a review in its own Pi hands its report to the Pi that waits, and closes", async (t) => {
+	const s = session(t);
+	process.argv.push("--no-extensions");
+	t.after(() => process.argv.splice(process.argv.indexOf("--no-extensions"), 1));
+	const { reviewer, returnFile } = await reviewWithout(t, s);
+	assert.equal(reviewer.prompts.length, 1, reviewer.notices.join("; "));
+	reviewer.say("assistant", "[P1] Broken");
+	reviewer.choices.push(offered("Back to my chat with the findings"));
+	await reviewer.end();
+	assert.match((await takeHandover(returnFile)).report, /evidence[^]*\[P1\] Broken/);
+	assert.equal(reviewer.closed, true);
+});
+
+test("a missing model names the excluded extensions, one of which may supply it", async (t) => {
+	const s = session(t);
+	process.argv.push("--no-extensions");
+	t.after(() => process.argv.splice(process.argv.indexOf("--no-extensions"), 1));
+	const { reviewer } = await reviewWithout(t, s, { hasCredentials: () => false });
+	assert.match(reviewer.notices.at(-1), /excluded extension may supply this model[^]*noisy/);
+});
+
+test("a review does not start in a Pi that loaded what it excludes", async (t) => {
+	const { reviewer } = await reviewWithout(t, session(t));
+	assert.deepEqual(reviewer.prompts, []);
+	assert.match(reviewer.notices.at(-1), /excludes noisy, but this Pi started with all extensions/);
 });
 
 test("only the dedicated session names a multi-folder review", async (t) => {
