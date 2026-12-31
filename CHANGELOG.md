@@ -4,6 +4,10 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ## [Unreleased]
 
+### Added
+
+- Pi names dedicated review sessions after their target, such as **Reviewing PR #423**. Starting a fix with `/end-review` or `pi-review fix` changes the name to **Fixing findings for PR #423**. Reviews in existing chats leave their names alone. If you rename a session or clear its name, pi-review respects that choice. See [End a review](docs/reference.md#end-a-review).
+
 ### Changed
 
 - The line above the editor now says what is open, such as **Reviewing PR #462** or **Investigating issue #42**. Reviews of a branch, local changes or a folder name their target there instead of **Code review**. After an investigation, the line says **Issue worktree**. The line no longer repeats the repository name, which Pi shows below the editor.
