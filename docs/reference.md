@@ -150,7 +150,6 @@ Leave out Pi extensions that reviews don't need, such as one that records your s
 - If two extensions have the same name, excluding it leaves out both. The settings list shows where they are.
 - A name that isn't installed stops nothing. The settings list marks it as not installed.
 - You can't exclude pi-review itself.
-- Without `pi-context`, reviews can use the skills and tools that `pi-context.json` holds back.
 
 A review with exclusions loads none of the project's own extensions, also when you trust the project. If the review's model comes from an excluded extension, the review doesn't start and names the exclusions.
 
