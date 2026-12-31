@@ -85,11 +85,5 @@ export async function editExtensions(
 		const isExcluded = !excludedBy(...rulesOf(below), rules).includes(name);
 		const isInherited = isExcluded === (excludingLayer(name, below) !== undefined);
 		rules = withExtensionRule(rules, name, isInherited ? undefined : isExcluded ? "-" : "+");
-		if (isExcluded && name === "pi-context") {
-			ctx.ui.notify(
-				"Without pi-context, reviews can again use the skills and tools that pi-context.json holds back.",
-				"warning",
-			);
-		}
 	}
 }
