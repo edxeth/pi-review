@@ -147,14 +147,17 @@ Before running `clean`, close every terminal open in the worktree or in the fold
 
 | Code | Reason |
 | --- | --- |
+| `invalid-transition` | The review isn't completed. |
 | `job-active` | Pi still has the review or another conversation in the worktree open. |
+| `job-owner-unknown` | A process that can't be checked from here, such as one in another container, opened the review. |
 | `checkout-in-use` | A process, such as a shell or a development server, still runs in the worktree or in the folder of the job file, where Pi starts. Or another worktree of the repository lies inside it. Processes of other users are not seen. |
 | `checkout-changed` | There are changed or untracked files. |
 | `unpublished-commits` | There are new commits that are on no remote branch. |
 | `checkout-moved` | The worktree is on another branch. |
+| `checkout-missing` | The worktree is already gone, or Git no longer lists it. |
 | `own-checkout` | The review used your own checkout. |
 
-`clean` deletes everything that Git ignores without a warning, as `git worktree remove` does. That includes a separate repository that was cloned into an ignored folder. If Git can't delete some files, such as a read-only cache, `clean` reports `worktree-incomplete`. The worktree is then gone from Git. What is left there was committed or ignored, and you delete it yourself. Git refuses to remove a locked worktree or one with submodules.
+`clean` deletes everything that Git ignores without a warning, as `git worktree remove` does. That includes a separate repository that was cloned into an ignored folder. If Git can't delete some files, such as a read-only cache, `clean` reports `worktree-incomplete`. The worktree is then gone from Git. What is left there was committed or ignored, and you delete it yourself. Git refuses to remove a locked worktree or one with submodules. `clean` then reports `worktree-failed`.
 
 A review that is still open in an earlier version of pi-review can't be ended from outside. Close it in its terminal.
 

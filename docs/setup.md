@@ -44,7 +44,7 @@ If Pi asks whether to use project settings, check the file first. Decline to kee
 
 If you have the job file, run `pi-review reopen JOB_FILE`. When you quit a review, Pi also shows the command that resumes it. If the review [excludes extensions](reference.md#exclude-extensions), use `pi-review reopen` instead, because Pi's command loads all of them. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. It opens the saved conversation and doesn't review again. A launch command from an earlier version starts Pi in the worktree, so don't use it again: use `pi-review reopen`.
 
-A saved conversation also opens after you change or commit files. Pi then reminds you to recheck the findings.
+A saved conversation also opens after you change or commit files. Pi warns you if the pull request, issue, branch or local files that you reviewed have changed since, or if the worktree is on another branch. It doesn't warn about changed files in a review's worktree, because fixes change them.
 
 ## Remove a finished worktree
 
@@ -55,7 +55,7 @@ Save your work, including any ignored files you need. End the review with `pi-re
 Run `git worktree list` to check the path. From another checkout, use the first option that applies:
 
 1. If your project or terminal app manages the worktree, use its removal command.
-2. Otherwise, if you have the job file, run `pi-review clean JOB_FILE`. It [checks for work you could lose](cli.md#after-a-review-is-completed), but deletes ignored files.
+2. Otherwise, if the review is completed and you have the job file, run `pi-review clean JOB_FILE`. It [checks for work you could lose](cli.md#after-a-review-is-completed), but deletes ignored files.
 3. If neither applies, run `git worktree remove PATH`.
 
 If removal fails, resolve the reported problem. Don't force removal or switch tools to bypass a refusal.
