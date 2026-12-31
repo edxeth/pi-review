@@ -2,7 +2,18 @@
 
 Changes since this project branched from [Earendil Works' pi-review](https://github.com/earendil-works/pi-review/tree/f1de050504936046c0f85b21fec0e0a93ef394eb).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-31
+
+### New Features
+
+- **Reviews without selected extensions**: Leave out Pi extensions that reviews don't need, for all reviews or per profile. See [Exclude extensions](https://github.com/edxeth/pi-review/blob/v0.3.0/docs/reference.md#exclude-extensions).
+- **A model for each fix**: Choose the model and thinking level when you ask for a fix, in Pi or with `pi-review fix`. See [Request a scoped fix](https://github.com/edxeth/pi-review/blob/v0.3.0/docs/cli.md#request-a-scoped-fix).
+- **Reviewers fix their own findings**: With `/skill:review`, the reviewer makes the fixes you approve, and a new reviewer checks the blocking and risky ones. See [After a review is completed](https://github.com/edxeth/pi-review/blob/v0.3.0/docs/cli.md#after-a-review-is-completed).
+- **Named review sessions**: Pi names dedicated sessions after their target, such as **Reviewing PR #423**. See [End a review](https://github.com/edxeth/pi-review/blob/v0.3.0/docs/reference.md#end-a-review).
+
+### Breaking Changes
+
+- **For scripts that read `launch.cwd`:** it is now the private folder of the job, not the code under review. Read `checkout` for that, which `resume` and `reopen` now report too. Scripts that pass `launch.executable`, `launch.argv` and `launch.cwd` on unchanged keep working. `launch.executable` is now an absolute path. `launch.argv` names a session with `--session`, so `--continue` has no effect there, and each `--retry` returns a new one. See [Start Pi from your own script](docs/cli.md#start-pi-from-your-own-script).
 
 ### Added
 
@@ -19,7 +30,6 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - `/end-review` and `pi-review fix` follow the same rules for a fix: check the finding first, add a test that fails without the fix where that makes sense, and finish all checks before answering. `/end-review` lists P3 findings instead of fixing quick ones.
 - The line above the editor now says what is open, such as **Reviewing PR #462** or **Investigating issue #42**. Reviews of a branch, local changes or a folder name their target there instead of **Code review**. After an investigation, the line says **Issue worktree**. The line no longer repeats the repository name, which Pi shows below the editor.
 - A review of the current branch now shows the name of the branch instead of `HEAD`.
-- **For scripts that read `launch.cwd`:** it is now the private folder of the job, not the code under review. Read `checkout` for that, which `resume` and `reopen` now report too. Scripts that pass `launch.executable`, `launch.argv` and `launch.cwd` on unchanged keep working. `launch.executable` is now an absolute path. `launch.argv` names a session with `--session`, so `--continue` has no effect there, and each `--retry` returns a new one. See [Start Pi from your own script](docs/cli.md#start-pi-from-your-own-script).
 
 ### Fixed
 
