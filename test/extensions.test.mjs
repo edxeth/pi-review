@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileS
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { installedExtensions } from "../src/extension/installed.ts";
+import { installedExtensions, loadableExtensions } from "../src/extension/installed.ts";
 import { extensionArguments } from "../src/jobs/extensions.mjs";
 import { launchFor, loadJob, prepareJob } from "../src/jobs/jobs.mjs";
 import { git, linkedWorktrees, options, selection, setup } from "./support/jobs.mjs";
@@ -84,6 +84,28 @@ test("extensions have the names of their entry, package or built-in, and only th
 		"twin",
 		"twin",
 	]);
+});
+
+test("with --no-extensions, what the user named counts under any of its names, but nothing of a project does", async (t) => {
+	const { base, repo } = await install(t);
+	// The user's agent directory has a file with this name too.
+	write(repo, { "extensions/single.ts": CODE });
+	const [here, { length }] = [process.cwd(), process.argv];
+	t.after(() => {
+		process.chdir(here);
+		process.argv.splice(length);
+	});
+	process.chdir(repo);
+	const namedBy = async (...names) => {
+		process.argv.splice(length);
+		process.argv.push("--no-extensions", ...names.flatMap((name) => ["--extension", name]));
+		return (await loadableExtensions()).map(({ name }) => name).sort();
+	};
+	assert.deepEqual(await namedBy(join(base, "elsewhere")), ["link"]);
+	assert.deepEqual(await namedBy(join(base, "elsewhere/src/index.ts")), ["link"]);
+	assert.deepEqual(await namedBy("npm:@scope/tool@1.0.0"), ["@scope/tool", "@scope/tool"]);
+	assert.deepEqual(await namedBy("git:https://example.com/me/clone", "builtin:mcp"), ["builtin:mcp", "twin"]);
+	assert.deepEqual(await namedBy(".pi/extensions/project.ts", "extensions/single.ts", "npm:never-installed"), []);
 });
 
 test("a review leaves out the excluded extensions and every one of the project, through the pi on PATH", async (t) => {

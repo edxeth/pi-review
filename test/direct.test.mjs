@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
 	chmodSync,
@@ -1140,6 +1141,34 @@ test("a fix waits for the response that this chat is working on, which keeps its
 	assert.match(s.prompts[0], /Implement the findings/);
 	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["mine", "high"]);
 });
+
+for (const command of ["/new", "/quit"]) {
+	test("a fix that waits is not started when the chat closes with " + command + ", and Pi says so", async (t) => {
+		const s = session(t);
+		excluding(t, s, handsOver({ report: "The findings", fix: { model: "local/mine", thinking: "high" } }));
+		let isDone = false;
+		const response = Promise.withResolvers();
+		s.ctx.isIdle = () => isDone || s.terminal.length === 0;
+		s.ctx.waitForIdle = () => response.promise;
+		const review = s.run("folder .");
+		await until(() => s.notices.some((notice) => /fix starts when/.test(notice)), "the handover");
+		// Like Pi: stop the response, which makes the chat idle, and only then end the session.
+		if (command === "/new") {
+			await s.handlers.session_before_switch({ reason: "new" }, s.ctx);
+		}
+		isDone = true;
+		response.resolve();
+		await response.promise;
+		await delay(command === "/new" ? 1500 : 0);
+		await s.handlers.session_shutdown({ reason: command.slice(1) }, s.ctx);
+		await review;
+		assert.deepEqual([s.prompts, s.ctx.model.id], [[], "offline"]);
+		assert.match(s.messages.at(-1).message.content, /fix .* was not started/);
+		const next = open(s.ctx.cwd);
+		await next.started;
+		assert.match(next.notices.join(), /fix .* was not started/);
+	});
+}
 
 test("a review with its own folder brings its findings back but starts no fix in this chat", async (t) => {
 	const s = session(t);

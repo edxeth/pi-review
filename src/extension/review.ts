@@ -56,6 +56,7 @@ import { handOver } from "../jobs/handover.mjs";
 import type { Handover } from "../jobs/handover.mjs";
 import { wakeOnJobs } from "./wake.ts";
 import { fixResult } from "../jobs/fix.mjs";
+import { trackChat } from "./open-chat.ts";
 import { withProgress } from "./progress.ts";
 import { renderReport, reviewAt, reviewWidget } from "./previews.ts";
 import { finalReport, reportCaveat, reportTitle, summarizeConversation } from "./report.ts";
@@ -263,6 +264,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		type: "string",
 		description: "Used by /review to get the findings back from a review in another Pi.",
 	});
+	// First, because its session_shutdown handler must not wait for others.
+	const chat = trackChat(pi);
 	wakeOnJobs(pi, { readFix: fixResult });
 	let active: ReviewSessionState | undefined;
 	let busy = false;
@@ -523,7 +526,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			if (!ctx.isIdle()) {
 				ctx.ui.notify("The fix starts when Pi has finished its current response.", "info");
 				// Before the switch, which would also change the model of that response.
-				await ctx.waitForIdle();
+				const lost = "The fix of the review findings was not started, because the chat closed while it waited.";
+				if (!(await chat.whenIdle(ctx, lost))) {
+					return;
+				}
 			}
 			await applySelection(pi, ctx, resolveSettings({ version: 1 }, kind, {}, fix));
 			// A helper can have started another response meanwhile.

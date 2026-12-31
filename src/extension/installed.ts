@@ -98,15 +98,21 @@ function nameOf({ path, metadata }: ResolvedResource, root: string): string {
 	return name ?? (root === path ? basename(root).replace(/\.[jt]s$/, "") : basename(root));
 }
 
-/** See extensions.d.mts. Never those of a project, and never installs a package that is missing. */
-export async function installedExtensions(): Promise<Array<InstalledExtension>> {
+/** Pi's view of what the user has installed. It starts from the agent directory, so it knows no project. */
+async function userPackages() {
 	const agentDir = getAgentDir();
-	const manager = new DefaultPackageManager({
+	return new DefaultPackageManager({
 		cwd: agentDir,
 		agentDir,
 		settingsManager: SettingsManager.create(agentDir, agentDir, { projectTrusted: false }),
 		builtinExtensions: await builtInNames(),
 	});
+}
+
+/** See extensions.d.mts. Never those of a project, and never installs a package that is missing. */
+export async function installedExtensions(): Promise<Array<InstalledExtension>> {
+	const agentDir = getAgentDir();
+	const manager = await userPackages();
 	const { extensions } = await manager.resolve(async () => "skip");
 	return extensions
 		.filter(({ metadata }) => metadata.scope === "user")
@@ -132,6 +138,19 @@ export async function loadableExtensions(): Promise<Array<InstalledExtension>> {
 	if (!noExtensions) {
 		return installed;
 	}
-	const named = new Set(extensions.flatMap((name) => [name, resolve(name)]));
-	return installed.filter(({ path, root }) => named.has(path) || named.has(root));
+	const manager = await userPackages();
+	const located = (name: string) =>
+		PACKAGE_SOURCE.test(name) ? manager.getInstalledPath(name, "user") : resolve(name);
+	// The same extension can have several names: a symlink and its target, or a package source with a version.
+	const named = new Set(extensions.map((name) => realPath(located(name)) ?? name));
+	const isNamed = (path: string) => named.has(realPath(path) ?? path);
+	return installed.filter(({ path, root }) => isNamed(path) || isNamed(root));
+}
+
+/** What Pi does not take for a path. */
+const PACKAGE_SOURCE = /^(npm|git|github|https?|ssh):/;
+
+/** Undefined for what is not there, such as a package that is not installed or the "path" of a built-in. */
+function realPath(path: string | undefined) {
+	return path !== undefined && existsSync(path) ? realpathSync(path) : undefined;
 }
