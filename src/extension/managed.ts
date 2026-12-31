@@ -17,6 +17,7 @@ import {
 	loadJob,
 	readStatus,
 	reopenLaunch,
+	targetLabel,
 	verifyJob,
 	writeStatus,
 } from "../jobs/jobs.mjs";
@@ -145,7 +146,7 @@ export async function switchToJob(ctx: ExtensionCommandContext, job: Job, launch
 	}
 	const file = await saveSession(session, job.sessionDir);
 	const trustedModels = [job.selection.model, ctx.model && ctx.model.provider + "/" + ctx.model.id];
-	reviewWidget(ctx, "Opening " + launch.title + "…");
+	reviewWidget(ctx, "Opening " + targetLabel(job) + "…");
 	const { cancelled } = await ctx.switchSession(file, {
 		// Runs after the session_start handlers of the new session. A review that started or failed is not prepared anymore.
 		withSession: async (next) => {

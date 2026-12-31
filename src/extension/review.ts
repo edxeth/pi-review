@@ -16,7 +16,15 @@ import { chooseMode, selectTarget } from "./selector.ts";
 import { instructions, ISSUE_SUMMARY, REVIEW_FIX_FINDINGS_PROMPT, REVIEW_SUMMARY_PROMPT } from "./instructions.ts";
 import { cancellation, identify, MERGED_NOTICE, snapshot, resolveTarget } from "../targets/targets.mjs";
 import type { Request, Resolved } from "../targets/targets.mjs";
-import { conversationFile, isUntrustedWorktree, launchFor, prepareJob, readStatus, titleOf } from "../jobs/jobs.mjs";
+import {
+	conversationFile,
+	isUntrustedWorktree,
+	launchFor,
+	prepareJob,
+	readStatus,
+	targetLabel,
+	titleOf,
+} from "../jobs/jobs.mjs";
 import type { Job, PrepareOptions } from "../jobs/jobs.mjs";
 import { listCheckpoints } from "../jobs/follow-up.mjs";
 import { readSettings, settingsPath, resolveSettings } from "../settings.mjs";
@@ -82,7 +90,7 @@ const isIssue = (kind: Request["kind"] | undefined) => kind === "issue";
 
 /** What the line above the editor calls the target of an open review. */
 function targetName({ title: saved, kind, jobId }: ReviewSessionState, job: Job | undefined) {
-	const title = saved ?? (job && jobId === job.id ? titleOf(job) : undefined);
+	const title = job && jobId === job.id ? targetLabel(job) : saved;
 	if (title) {
 		return title.startsWith("PR ") ? title : title.charAt(0).toLowerCase() + title.slice(1);
 	}
@@ -300,7 +308,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				mode,
 				originId,
 				kind: target.kind,
-				title: titleOf(job ?? { origin: destination, target }),
+				title: targetLabel(job ?? { origin: destination, target }),
 				jobId: job?.id,
 			});
 			const subject = job ? reviewAt(job) : "Code review · " + target.head.slice(0, 12);

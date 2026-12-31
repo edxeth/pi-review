@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	CustomMessageComponent,
 	initTheme,
@@ -296,7 +296,7 @@ for (const [command, target] of [
 		}
 		await s.run(command);
 		assert.equal(s.prompts.length, 1, s.notices.join("; "));
-		const line = "Reviewing " + target + " · " + basename(s.ctx.cwd) + " · Finish with /end-review";
+		const line = "Reviewing " + target + " · Finish with /end-review";
 		assert.equal(await lineAbove(s), line);
 	});
 }
@@ -1276,9 +1276,9 @@ test(
 );
 
 for (const [command, open, fix, ended] of [
-	["pr 7", /^Reviewing PR #7 · /, "Fix the findings", "Review worktree"],
-	["issue 42", /^Investigating issue #42 · /, "Implement the proposal", "Issue worktree"],
-	["commit HEAD", /^Reviewing commit [0-9a-f]{12} · /, "Fix the findings", "Review worktree"],
+	["pr 7", /^Reviewing PR #7 · Finish with \/end-review$/, "Fix the findings", "Review worktree"],
+	["issue 42", /^Investigating issue #42 · Finish with \/end-review$/, "Implement the proposal", "Issue worktree"],
+	["commit HEAD", /^Reviewing commit [0-9a-f]{12} · Finish with \/end-review$/, "Fix the findings", "Review worktree"],
 ]) {
 	test(
 		"the line above the editor stops saying that a review is open once fixes start: " + command,

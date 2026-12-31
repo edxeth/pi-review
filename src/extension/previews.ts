@@ -14,6 +14,8 @@ import {
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 
+const SEPARATOR = " · ";
+
 /** A commit's title already contains the pinned revision. */
 export function reviewAt(job: Job) {
 	const title = titleOf(job);
@@ -34,12 +36,15 @@ export function reviewWidget(
 	const lead = activity ? activity + " " : "";
 	// Pi's RPC bridge forwards string arrays only.
 	if (ctx.mode !== "tui") {
-		ctx.ui.setWidget("review", [lead + title + (action ? " · " + action + " with /end-review" : "")]);
+		ctx.ui.setWidget("review", [lead + title + (action ? SEPARATOR + action + " with /end-review" : "")]);
 		return;
 	}
 	ctx.ui.setWidget("review", (_tui, theme) => {
 		const name = theme.fg("toolTitle", theme.bold(title));
-		const hint = action ? theme.fg("dim", "  ·  " + action + " with ") + theme.fg("accent", "/end-review") : "";
+		// The spacing and color of the dot match the panels of pi-subagents, which Pi draws next to this line.
+		const hint = action
+			? theme.fg("muted", SEPARATOR) + theme.fg("dim", action + " with ") + theme.fg("accent", "/end-review")
+			: "";
 		return new Text((lead && theme.fg("accent", lead)) + name + hint, 1, 0);
 	});
 }

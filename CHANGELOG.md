@@ -6,12 +6,12 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 
 ### Changed
 
-- The line above the editor now says what is open, such as **Reviewing PR #462** or **Investigating issue #42**. Reviews of a branch, local changes or a folder name their target there instead of **Code review**. After an investigation, the line says **Issue worktree**.
+- The line above the editor now says what is open, such as **Reviewing PR #462** or **Investigating issue #42**. Reviews of a branch, local changes or a folder name their target there instead of **Code review**. After an investigation, the line says **Issue worktree**. The line no longer repeats the repository name, which Pi shows below the editor.
 - A review of the current branch now shows the name of the branch instead of `HEAD`.
 
 ### Fixed
 
-- The review line above the editor now has the same left padding as Pi's other text panels.
+- The review line above the editor now has the same left padding as Pi's other text panels, and one space on each side of its dots.
 
 ## [0.2.1] - 2026-12-28
 
