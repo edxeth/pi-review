@@ -154,7 +154,7 @@ Leave out Pi extensions that reviews don't need, such as one that records your s
 
 A review with exclusions loads none of the project's own extensions, also when you trust the project. If the review's model comes from an excluded extension, the review doesn't start and names the exclusions.
 
-A running Pi can't unload extensions, so `/review` opens a second Pi in the same terminal. **Back to my chat** in `/end-review` closes it and brings the findings to your chat, which kept running. If you quit it or it crashes, your chat comes back with the command that opens the review again. A review of a branch, uncommitted changes or a folder works the same way, in your own checkout. If you choose **Current session** instead, your chat keeps its extensions and the exclusions don't apply.
+A running Pi can't unload extensions, so `/review` opens a second Pi in the same terminal. **Back to my chat** in `/end-review` closes it and brings the findings to your chat, which kept running. If you quit it or it crashes, your chat comes back with the command that opens the review again. A review of a branch, uncommitted changes or a folder works the same way, in your own checkout. If you choose **Current session with the excluded extensions** instead, your chat keeps its extensions and the exclusions don't apply.
 
 Each review keeps the exclusions that it started with. To reopen one, use the command that pi-review shows, or `pi-review reopen JOB_FILE`. The command that Pi prints when it quits loads all extensions. pi-review then warns you.
 

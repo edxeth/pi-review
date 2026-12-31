@@ -915,7 +915,8 @@ test("the current session reviews with its loaded extensions and says so", async
 	const s = session(t);
 	excluding(t, s, "exit 1");
 	s.entries.push({ type: "message", message: { role: "user" }, id: "start" });
-	s.choices.push("Current session");
+	// The review prompt pushes the notice off the screen at once, so the choice itself has to say it.
+	s.choices.push("Current session with the excluded extensions");
 	await s.run("folder .");
 	assert.deepEqual([s.terminal, s.prompts.length], [[], 1]);
 	assert.ok(s.notices.some((notice) => /do not apply in the current session: noisy/.test(notice)));

@@ -647,8 +647,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	) {
 		const target = await resolveTarget(ctx.cwd, request, { jobId: randomUUID() });
 		const first = ctx.sessionManager.getEntries().find((e) => e.type === "message" && e.message.role === "user");
-		const separate = excludedExtensions ? FRESH_PI : "Empty branch";
-		const choice = first ? await ctx.ui.select("Start review in:", [separate, "Current session"]) : separate;
+		const [separate, current] = excludedExtensions
+			? [FRESH_PI, "Current session with the excluded extensions"]
+			: ["Empty branch", "Current session"];
+		const choice = first ? await ctx.ui.select("Start review in:", [separate, current]) : separate;
 		if (!choice) {
 			return ctx.ui.notify(CANCELLED_START, "info");
 		}
@@ -658,7 +660,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			const prepared = await prepare(ctx, request, { ...options, secondOpinion: true });
 			return prepared && openPrepared(ctx, prepared);
 		}
-		if (choice === "Current session") {
+		if (choice === current) {
 			if (excludedExtensions) {
 				const names = excludedExtensions.join(", ");
 				ctx.ui.notify("Exclusions do not apply in the current session: " + names + " can still be active.", "warning");
