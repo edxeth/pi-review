@@ -70,6 +70,7 @@ async function waiting(job, session) {
 test("fix A, then B after a commit and a reopening: each has its own scope and changes", async (t) => {
 	const { job, model, pi, root } = await reviewed(t);
 	const report = await readFile(resultFile(job));
+	assert.equal((await pi.send("get_state")).sessionName, "Reviewing branch feature");
 	// The user looks around with another model. That is not the model that may get the code.
 	await pi.send("set_model", { provider: "offline", modelId: "default" });
 
@@ -77,6 +78,7 @@ test("fix A, then B after a commit and a reopening: each has its own scope and c
 	assert.deepEqual([requested.phase, requested.model, requested.thinking], ["active", "offline/reviewer", "high"]);
 	const first = await model.answer({ bash: "echo fixed A > a.txt" });
 	assert.equal(first.model, "reviewer");
+	assert.equal((await pi.send("get_state")).sessionName, "Fixing findings for branch feature");
 	assert.equal(first.messages.length, 1, "the conversation of the review is not sent again");
 	const prompt = first.messages[0].content[0].text;
 	assert.ok(prompt.includes("Fix A only") && prompt.includes(REPORT) && prompt.includes(root));
@@ -84,6 +86,7 @@ test("fix A, then B after a commit and a reopening: each has its own scope and c
 	const a = await settledFix(job, requested.id);
 	assert.deepEqual([a.phase, a.answer, a.files, a.commits], ["completed", "A is fixed.", ["a.txt"], []]);
 
+	await pi.send("set_session_name", { name: "Remaining work" });
 	git(root, "commit", "-qm", "Fix A", "a.txt");
 	await assert.rejects(requestFix(job, "Fix B"), { code: "checkout-changed" });
 	assert.equal(await endConversation(job), true);
@@ -91,6 +94,7 @@ test("fix A, then B after a commit and a reopening: each has its own scope and c
 	await assert.rejects(requestFix(job, "Fix B", { acceptChanges: true }), { code: "session-closed" });
 
 	const again = runPi(t, await reopenFor(job), model);
+	assert.equal((await again.send("get_state")).sessionName, "Remaining work");
 	let b;
 	await until(async () => {
 		try {
@@ -108,7 +112,7 @@ test("fix A, then B after a commit and a reopening: each has its own scope and c
 	assert.deepEqual(await fixResult(job, a.id), a);
 	assert.deepEqual(await readFile(resultFile(job)), report);
 	assert.equal((await readStatus(job)).phase, "completed");
-	await again.send("get_state");
+	assert.equal((await again.send("get_state")).sessionName, "Remaining work");
 });
 
 test("what the user writes after the report is not dropped, and not taken for a fix", async (t) => {

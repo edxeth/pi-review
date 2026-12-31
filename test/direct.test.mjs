@@ -210,6 +210,8 @@ function open(
 				({ stdout, stderr, code }) => ({ stdout, stderr, code }),
 			),
 		appendEntry: (customType, data) => entries.push({ type: "custom", customType, data, id: String(entries.length) }),
+		setSessionName: (name) => entries.push({ type: "session_info", name: name.trim(), id: String(entries.length) }),
+		getSessionName: () => entries.findLast((entry) => entry.type === "session_info")?.name || undefined,
 		sendUserMessage: (m) => prompts.push(m),
 		sendMessage: (message, options) => s.messages.push({ message, options }),
 	};
@@ -663,6 +665,13 @@ for (const command of ["pr 7", "issue 42", "commit HEAD"]) {
 		assert.equal(next.ctx.cwd, job.checkout.root);
 		assert.equal(next.prompts.length, 1, next.notices.join("; "));
 		assert.ok(next.prompts[0].includes(job.target.head));
+		const name = {
+			"pr 7": "Reviewing PR #7",
+			"issue 42": "Investigating issue #42",
+			"commit HEAD": "Reviewing commit " + job.target.head.slice(0, 12),
+		};
+		assert.equal(next.pi.getSessionName(), name[command]);
+		assert.equal(s.pi.getSessionName(), undefined);
 		assert.equal(s.prompts.length, 0, "the earlier conversation gets no prompt");
 		assert.equal((await readStatus(job)).phase, "accepted");
 	});
@@ -797,6 +806,27 @@ test("the picker starts a follow-up of the completed review of a PR", withGitHub
 	s.choices.push("pullRequest", "7", offered("Follow up"));
 	await s.run("");
 	assert.equal((await switchedJob(s)).followUp.previousId, id);
+	assert.equal(s.switched[0].pi.getSessionName(), "Reviewing PR #7 follow-up");
+});
+
+test("a partial PR review names the starting revision", withGitHub, async (t) => {
+	session(t);
+	const s = open(published().root);
+	const since = sh(s.ctx.cwd, "rev-parse", "HEAD").slice(0, 7);
+	await s.run("pr 7 --since " + since);
+	assert.equal(s.switched[0]?.pi.getSessionName(), "Reviewing PR #7 since " + since, s.notices.join("; "));
+});
+
+test("only the dedicated session names a multi-folder review", async (t) => {
+	const s = session(t);
+	mkdirSync(join(s.ctx.cwd, "src"));
+	await s.run('folder "my folder" src');
+	assert.equal(s.prompts.length, 1, s.notices.join("; "));
+	assert.equal(s.pi.getSessionName(), undefined);
+	const { launch } = await prepareJob(s.ctx.cwd, { kind: "folder", paths: ["my folder", "src"] }, { selection });
+	const reviewer = open(launch.cwd, launch);
+	await reviewer.started;
+	assert.equal(reviewer.pi.getSessionName(), "Reviewing folders my folder, src", reviewer.notices.join("; "));
 });
 
 test("a follow-up without an earlier review is refused with the full review as remedy", withGitHub, async (t) => {
@@ -807,9 +837,10 @@ test("a follow-up without an earlier review is refused with the full review as r
 	assert.match(s.notices.at(-1), /--full/);
 });
 
-for (const [option, request] of [
-	["Draft a reply", /^Draft a reply[^]*Do not post/],
-	["Plan a fix", /^Plan the smallest fix[^]*Do not change files/],
+for (const [option, request, name] of [
+	["Draft a reply", /^Draft a reply[^]*Do not post/, "Drafting reply to issue #42"],
+	["Plan a fix", /^Plan the smallest fix[^]*Do not change files/, "Planning fix for issue #42"],
+	["Implement the proposal", /^Implement the verified proposal/, "Implementing proposal for issue #42"],
 ]) {
 	test(
 		"an investigation can end with: " + option + ", with its summary and the model that the user chooses",
@@ -824,6 +855,7 @@ for (const [option, request] of [
 			assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], ["pinned", "low"]);
 			assert.equal(s.prompts.length, 2, s.notices.join("; "));
 			assert.match(s.prompts[1], request);
+			assert.equal(s.pi.getSessionName(), name);
 			assert.equal(github.requests.length, requests, "nothing goes to the tracker");
 		},
 	);
@@ -844,6 +876,10 @@ test(
 		writeFileSync(join(s.ctx.cwd, "topic.txt"), "fixed");
 		await s.run("uncommitted");
 		assert.equal(s.prompts.length, 3, s.notices.join("; "));
+		s.choices.push(offered("and fix the findings"));
+		await s.end();
+		assert.equal(s.prompts.length, 4, s.notices.join("; "));
+		assert.equal(s.pi.getSessionName(), "Fixing findings for PR #7");
 	},
 );
 
@@ -1086,6 +1122,7 @@ test(
 		assert.deepEqual(s.visits, [true], "the report comes along");
 		assert.equal(s.ctx.ui.getEditorText(), "Act on the review findings");
 		assert.equal(s.prompts.length, 1, "nothing is sent until the user does");
+		assert.equal(s.pi.getSessionName(), "Follow-up on PR #7");
 		assert.equal(s.reviewing(), false);
 	},
 );
@@ -1096,9 +1133,19 @@ test("Esc in the model picker stays in the review, and Esc in the thinking picke
 	s.choices.push(offered("Fix the findings"), "pinned", undefined, undefined);
 	await s.end();
 	assert.equal(s.pickers.length, 3);
+	assert.equal(s.pi.getSessionName(), "Reviewing PR #7");
 	assert.deepEqual([s.ctx.model.id, s.pi.getThinkingLevel()], before);
 	assert.deepEqual([s.visits.length, s.prompts.length, s.reviewing()], [0, 1, true]);
 	assert.match(s.notices.at(-1), /still in the review/);
+});
+
+test("clearing a review name stops automatic naming even when the user starts a fix", withGitHub, async (t) => {
+	const s = await investigation(t);
+	s.pi.setSessionName("");
+	s.choices.push(offered("Implement the proposal"), "", "");
+	await s.end();
+	assert.equal(s.prompts.length, 2);
+	assert.equal(s.pi.getSessionName(), undefined);
 });
 
 test("when Pi refuses the chosen model, the review stays open for another choice", withGitHub, async (t) => {

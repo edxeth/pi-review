@@ -20,6 +20,8 @@ Worktrees have short names, such as `~/.local/state/pi-review/worktrees/my-app/p
 
 An issue doesn't need a patch. For a bug, the agent reproduces the reported behavior however it judges best, traces the cause, and says what it did not run. For a suggestion, it assesses the need and alternatives.
 
+Pi names dedicated review sessions after their target, for example `Reviewing PR #423` or `Investigating issue #42`. This includes sessions the CLI starts. A review inside your existing chat leaves its name alone.
+
 ## End a review
 
 Use `/end-review` to choose what happens next. The choices depend on how you started:
@@ -27,6 +29,8 @@ Use `/end-review` to choose what happens next. The choices depend on how you sta
 - **`/review` for a pull request, commit or issue, from an earlier conversation:** **Back to my chat with the findings** or **without the findings** reopens that conversation, which keeps its own model. **Fix the findings in the review's folder** stays in the review's worktree and asks for a model. Pi doesn't push the fixes. Use `/end-review` again afterwards to go back. If you reopened the review, close the earlier conversation in any other terminal first. Pi doesn't keep two terminals in step.
 - **`/review` for a branch, uncommitted changes or a folder:** You go back to the point before the review, with or without the findings, or **Back to my chat and fix the findings** starts on them there. If you reviewed in the current session, choose **Fix the findings** or **Finish without fixing**.
 - **From the CLI, or without a saved conversation:** There is nothing to go back to. **Fix the findings** starts at once. **Tell Pi what to fix** waits for your message. Both keep the report, set the investigation aside and ask for a model. Nothing goes to the coordinator, which collects the report itself. Press Esc to stay in the review.
+
+If you continue in the dedicated session, its name follows your choice, for example `Fixing findings for PR #423`, `Planning fix for issue #42` or `Follow-up on PR #423` while Pi waits for instructions. A scoped CLI fix also updates the name. Rename or clear it yourself and pi-review leaves it alone, even after you reopen the session.
 
 When you take the findings along without starting a fix, Pi puts `Act on the review findings` in an empty editor. Change it as you like. Pi sends nothing until you press Enter.
 
