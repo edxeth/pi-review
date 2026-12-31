@@ -332,6 +332,27 @@ async function openElsewhere(ctx: ExtensionContext, file: string) {
 	}
 }
 
+/**
+ * Let the session file end with the conversation that another Pi saved in it after this Pi had read it, for example
+ * while this one waited at the trust question. Pi continues at the last line, and saves its model there when it starts.
+ */
+function yieldConversation({ sessionManager: own }: ExtensionContext) {
+	const file = own.getSessionFile();
+	if (!file || !existsSync(file)) {
+		return;
+	}
+	const saved = SessionManager.open(file);
+	const last = saved
+		.getEntries()
+		.filter(({ id }) => !own.getEntry(id))
+		.reverse()
+		.find(({ id }) => saved.getBranch(id).some((entry) => entry.type === "message"));
+	if (last) {
+		saved.branch(last.id);
+		saved.appendCustomEntry("pi-review-continue");
+	}
+}
+
 /** What a result covers. IDs and names only: guidance and the earlier report stay in the private job. */
 function provenance({ followUp, full, selection: { profile } }: Job) {
 	return {
@@ -699,7 +720,10 @@ export function managedReview(pi: ExtensionAPI, begin: (ctx: ExtensionContext, j
 			snapshot: phase === "completed" ? await leftBehind(job) : null,
 		});
 	});
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", async (_event, ctx) => {
+		if (blocked) {
+			yieldConversation(ctx);
+		}
 		const interrupted = pending;
 		pending = false;
 		await progress;

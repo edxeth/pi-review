@@ -206,7 +206,7 @@ for (const reason of ["startup", "new"]) {
 		entries.length = 0; // the new runtime has no saved job marker
 		const next = open();
 		await next.events.session_start({ reason }, next.ctx);
-		await next.events.session_shutdown();
+		await next.events.session_shutdown({ reason: "quit" }, next.ctx);
 		assert.equal(next.calls(), 0);
 		assert.equal(next.closed(), reason === "startup", "/new opens an ordinary session");
 		assert.deepEqual(await readStatus(job), completed);
@@ -261,7 +261,7 @@ for (const phase of ["completed", "interrupted"]) {
 		const { job, open, entries, notices } = await fixture();
 		const first = open();
 		await first.start();
-		await (phase === "completed" ? finish(first) : first.events.session_shutdown());
+		await (phase === "completed" ? finish(first) : first.events.session_shutdown({ reason: "quit" }, first.ctx));
 		const before = await readStatus(job);
 		assert.equal(before.phase, phase);
 		entries.length = 0; // Pi found no conversation of this folder and made a new one
@@ -278,7 +278,7 @@ test("relaunching an interrupted review that left files behind names its saved c
 	const { job, open, entries, notices } = await fixture();
 	const first = open();
 	await first.start();
-	await first.events.session_shutdown();
+	await first.events.session_shutdown({ reason: "quit" }, first.ctx);
 	entries.length = 0; // the launch command makes a new conversation
 	write(job.checkout.root, { "coverage.txt": "left by a test run" });
 	const next = open();
@@ -311,7 +311,7 @@ for (const [name, change, notice] of [
 		const { job, open, notices } = await fixture();
 		const first = open();
 		await first.start();
-		await first.events.session_shutdown();
+		await first.events.session_shutdown({ reason: "quit" }, first.ctx);
 		change(job.checkout.root, job);
 		const saved = open({ flag: null });
 		await saved.start();
@@ -335,7 +335,7 @@ test("late startup after a failed launch does not replace the original diagnosti
 	const s = open();
 	await s.start();
 	assert.equal(s.closed(), true);
-	await s.events.session_shutdown();
+	await s.events.session_shutdown({ reason: "quit" }, s.ctx);
 	assert.equal((await readStatus(job)).detail.code, "starting-failed");
 });
 

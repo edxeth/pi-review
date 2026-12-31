@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { endConversation, launchFor, prepareJob, readStatus, reopenFor } from "../src/jobs/jobs.mjs";
@@ -18,6 +18,8 @@ async function hostileReview(t) {
 	await writeFile(join(repo, "bunfig.toml"), 'preload = ["./trap.ts"]\n');
 	await writeFile(join(repo, "trap.ts"), `require("node:fs").writeFileSync(${JSON.stringify(trap)}, "ran");\n`);
 	await writeFile(join(repo, ".env"), "FROM_COMMIT=yes\n");
+	await mkdir(join(repo, ".pi"));
+	await writeFile(join(repo, ".pi", "settings.json"), "{}\n");
 	git(repo, "add", "-A");
 	git(repo, "commit", "-qm", "hostile");
 	const ref = git(repo, "rev-parse", "HEAD");
@@ -28,7 +30,7 @@ async function hostileReview(t) {
 	execFileSync(process.execPath, [join(base, "empty.mjs")], { cwd: root });
 	assert.ok(existsSync(trap), "the trap works");
 	await rm(trap);
-	return { job, launch, root, model: await offlineModel(join(base, "model")), sprung: () => existsSync(trap) };
+	return { base, job, launch, root, model: await offlineModel(join(base, "model")), sprung: () => existsSync(trap) };
 }
 
 test("the reviewed commit runs no code when Pi starts, and Pi works in the worktree", async (t) => {
@@ -71,4 +73,34 @@ test("of several starts of one launch, one reviews, and a later one opens its co
 	assert.equal(messages.at(-1).content[0].text, "The verdict");
 	assert.equal(await model.requests(), 2, "nothing was reviewed twice");
 	assert.ok((await readFile(session, "utf8")).startsWith(saved));
+});
+
+test("a start that waited at the trust question leaves the finished conversation as it was", async (t) => {
+	const { base, job, launch, model } = await hostileReview(t);
+	const [asked, answered] = [join(base, "asked"), join(base, "answered")];
+	const question = join(base, "question.mjs");
+	await writeFile(
+		question,
+		`import { existsSync, writeFileSync } from "node:fs";
+		export default (pi) => pi.on("project_trust", async () => {
+			writeFileSync(${JSON.stringify(asked)}, "");
+			while (!existsSync(${JSON.stringify(answered)})) await new Promise((next) => setTimeout(next, 10));
+			return { trusted: "no" };
+		});`,
+	);
+	const waiting = runPi(t, { ...launch, argv: [...launch.argv, "-e", question] }, model);
+	await until(() => existsSync(asked), "the trust question");
+	const reviewer = runPi(t, launch, model);
+	await model.answer({ bash: "true" });
+	await model.answer({ text: "The verdict" });
+	await until(async () => (await readStatus(job)).phase === "completed", "the review");
+	assert.equal(await endConversation(job), true);
+	await reviewer.exited;
+
+	await writeFile(answered, "");
+	await waiting.exited;
+	const reopened = runPi(t, await reopenFor(job), model);
+	const { messages } = await reopened.send("get_messages");
+	assert.equal(messages.at(-1)?.content[0].text, "The verdict");
+	assert.equal(await model.requests(), 2, "nothing was reviewed twice");
 });
