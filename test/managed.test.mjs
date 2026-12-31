@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { prepareJob, readStatus, writeStatus } from "../src/jobs/jobs.mjs";
 import { newPath, newRepo, commit, fakeGitHub, write, sandbox, sh } from "./support/target-repos.mjs";
 import { managedReview } from "../src/extension/managed.ts";
@@ -98,9 +99,9 @@ async function fixture({ repo, request, options } = {}) {
 	const { job, launch } = await prepareJob(repo, request, { selection, ...options });
 	// Pi's name for the file of the conversation whose ID is "offline".
 	write(job.sessionDir, { "2026-01-02T03-04-05-000Z_offline.jsonl": "" });
-	const entries = [],
+	const entries = SessionManager.open(launch.argv[launch.argv.indexOf("--session") + 1]).getEntries(),
 		notices = [];
-	function open({ flag = job.file, commands = ["review"], cwd = launch.cwd } = {}) {
+	function open({ flag = job.file, commands = ["review"], cwd = job.checkout.root } = {}) {
 		const events = {};
 		const pi = {
 			registerFlag() {},
@@ -221,6 +222,17 @@ test("an answer without one tool that ran is not a completed review", async () =
 	const { phase, detail } = await readStatus(job);
 	assert.deepEqual([phase, detail.code], ["failed", "NO_SOURCE_READ"]);
 });
+test("a launch from an earlier version, which names no session, still starts the review", async () => {
+	const { job, open, entries } = await fixture();
+	entries.length = 0;
+	const s = open();
+	await s.start();
+	assert.equal(s.calls(), 1);
+	assert.deepEqual(
+		entries.map(({ data }) => data),
+		[job.file],
+	);
+});
 test("duplicate commands fail before the first model call and record a reason", async () => {
 	const { job, open } = await fixture();
 	const s = open({ commands: ["review:1", "review:2"] });
@@ -301,7 +313,7 @@ for (const [name, change, notice] of [
 		await first.start();
 		await first.events.session_shutdown();
 		change(job.checkout.root, job);
-		const saved = open({ flag: undefined });
+		const saved = open({ flag: null });
 		await saved.start();
 		assert.deepEqual([saved.closed(), saved.calls()], [false, 0]);
 		assert.deepEqual(await saved.events.input(), { action: "continue" });

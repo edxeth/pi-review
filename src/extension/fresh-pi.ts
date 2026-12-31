@@ -2,8 +2,8 @@
 import { parseArgs } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
-import { accessSync, constants, statSync, writeSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { writeSync } from "node:fs";
+import { findPi } from "../jobs/jobs.mjs";
 
 /** How the other Pi ended. With `error`, it never started. */
 export type Ended = {
@@ -28,21 +28,6 @@ function repairTerminal(settings: string | undefined) {
 		// A killed Pi leaves the driver in raw mode. This Pi would take that for the state to restore when it exits.
 		spawnSync("stty", [settings], { stdio: ["inherit", "ignore", "ignore"] });
 	}
-}
-
-function isProgram(file: string) {
-	try {
-		accessSync(file, constants.X_OK);
-		return statSync(file).isFile();
-	} catch {
-		return false;
-	}
-}
-
-/** Only on the absolute entries of PATH: a relative one can lead into the code under review. */
-function findPi() {
-	const folders = (process.env.PATH ?? "").split(delimiter).filter((entry) => isAbsolute(entry));
-	return folders.map((folder) => join(folder, "pi")).find((file) => isProgram(file));
 }
 
 const SWITCHES = [

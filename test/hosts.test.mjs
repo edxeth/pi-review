@@ -3,7 +3,7 @@ import { spawn, which } from "bun";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile, symlink } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { prepareJob, writeStatus } from "../src/jobs/jobs.mjs";
@@ -76,8 +76,9 @@ test("a new review and its reopened conversation each get their own named tab in
 			await complete(job);
 			await endReviewers();
 		}
-		const { launch, error } = await cli(command, job.file, "--prepare");
+		const { launch, checkout, error } = await cli(command, job.file, "--prepare");
 		assert.equal(error, undefined);
+		assert.equal(checkout, job.checkout.root);
 		const result = await tab(command);
 		assert.deepEqual(
 			[result.exit, result.error, result.terminalStarted, result.space, result.title, result.jobFile],
@@ -88,7 +89,7 @@ test("a new review and its reopened conversation each get their own named tab in
 		const program = [launch.executable, ...launch.argv];
 		// The reviewer survives its parent. Only pi-review delivers job notifications to the coordinator.
 		const lifetime = ["--bg", "--outlive-parent", "--no-notify", "--name", "review-" + job.id.slice(0, 25)];
-		assert.deepEqual(args, ["run", ...lifetime, "--json", "--cwd", job.checkout.root, ...labels, "--", ...program]);
+		assert.deepEqual(args, ["run", ...lifetime, "--json", "--cwd", dirname(job.file), ...labels, "--", ...program]);
 		assert.equal(caller, "t1");
 		opened.push(result);
 		if (command === "resume") {

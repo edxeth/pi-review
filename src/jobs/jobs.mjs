@@ -1,5 +1,5 @@
 import { readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	assertOutside,
 	createWorktree,
@@ -19,7 +19,7 @@ import {
 } from "./checkout.mjs";
 import { extensionArguments } from "./extensions.mjs";
 import { resolveFollowUp, verifyFollowUp } from "./follow-up.mjs";
-import { append, readLast } from "./journal.mjs";
+import { append, publishText, readLast } from "./journal.mjs";
 import { processState } from "./process.mjs";
 import { endConversation, openSessions } from "./sessions.mjs";
 import {
@@ -46,7 +46,11 @@ import {
 	writeDraft,
 	writeStatus,
 } from "./state.mjs";
+import { findProgram } from "../targets/process.mjs";
 import { cancellation, identify, resolveTarget, TargetError } from "../targets/targets.mjs";
+
+/** Marks a Pi session as the conversation of the job whose file it names. */
+export const JOB_ENTRY = "pi-review-job";
 
 export {
 	agentDirOverride,
@@ -386,7 +390,7 @@ export async function prepareJob(cwd, request, options) {
 			const bound = await readLast(targetKey);
 			const existing = bound && (await reuse(state, bound.record.jobId, { retry, another }));
 			if (existing) {
-				return { job: existing, launch: launchWith(existing, extensions), reused: true };
+				return { job: existing, launch: await startLaunch(existing, extensions), reused: true };
 			}
 			claimed = await append(targetKey, bound?.seq ?? 0, { jobId: id });
 			if (claimed) {
@@ -399,7 +403,7 @@ export async function prepareJob(cwd, request, options) {
 			await createWorktree(draft);
 		}
 		const job = await finish(state, draft);
-		return { job, launch: launchWith(job, extensions), reused: false };
+		return { job, launch: await startLaunch(job, extensions), reused: false };
 	} catch (error) {
 		const last = claimed && (await lastStatus(state, id));
 		if (last && PREPARING.has(last.record.phase)) {
@@ -445,23 +449,48 @@ export function titleOf(job) {
 
 /** See jobs.d.mts. */
 export async function launchFor(job, listExtensions) {
-	return launchWith(job, await extensionArguments(job.selection.excludedExtensions, listExtensions));
+	return startLaunch(job, await extensionArguments(job.selection.excludedExtensions, listExtensions));
 }
 
-function launchWith(job, extensions) {
+/** See jobs.d.mts. */
+export const findPi = () => findProgram("pi");
+
+/**
+ * The session in which the current attempt starts. Pi works in the folder that it names, wherever Pi itself starts.
+ * Each attempt has one, however often its launch is asked for. An existing file is left alone: it can hold the review.
+ */
+async function startSession(job) {
+	const { attempt } = await readStatus(job);
+	const id = `${job.id}-${attempt}`;
+	const timestamp = new Date().toISOString();
+	const entries = [
+		// Pi's session format, which later versions of Pi convert when they open it.
+		{ type: "session", version: 3, id, timestamp, cwd: job.checkout.root },
+		{ type: "custom", customType: JOB_ENTRY, data: job.file, id: "00000001", parentId: null, timestamp },
+	];
+	await publishText(job.sessionDir, `${id}.jsonl`, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
+	return join(job.sessionDir, `${id}.jsonl`);
+}
+
+async function startLaunch(job, extensions) {
+	return launchWith(job, extensions, ["--session-dir", job.sessionDir, "--session", await startSession(job)]);
+}
+
+function launchWith(job, extensions, session) {
 	const agentDir = agentDirOverride();
 	return {
-		executable: "pi",
+		// An absolute path, because a relative entry of PATH can lead into the code under review. Without one, the name is
+		// left for the host to report. A relative entry then starts from the folder below, which has no programs.
+		executable: findPi() ?? "pi",
 		argv: [
 			"--review-job",
 			job.file,
-			"--session-dir",
-			job.sessionDir,
 			// A terminal host may not pass our environment on, and the job is only valid in this agent directory.
 			...(agentDir === undefined ? [] : ["--agent-dir", agentDir]),
 			...extensions,
+			...session,
 		],
-		cwd: job.checkout.root,
+		cwd: dirname(job.file),
 		title: titleOf(job),
 		jobFile: job.file,
 	};
@@ -481,10 +510,16 @@ export async function conversationFile(job, sessionId) {
 }
 
 /** See jobs.d.mts. */
-export function reopenLaunch(launch, sessionFile) {
-	const at = launch.argv.indexOf("--session-dir");
-	const argv = launch.argv.filter((_arg, index) => index !== at && index !== at + 1);
-	return { ...launch, argv: [...argv, "--session", sessionFile] };
+export async function reopenLaunch(job, sessionFile, listExtensions) {
+	const extensions = await extensionArguments(job.selection.excludedExtensions, listExtensions);
+	return launchWith(job, extensions, ["--session", sessionFile]);
+}
+
+/** See jobs.d.mts. */
+export async function processWithConversation(job) {
+	const isElsewhere = ({ conversation, state, process: { pid } }) =>
+		conversation && state === "alive" && pid !== process.pid;
+	return (await openSessions(job.id)).find(isElsewhere)?.process.pid;
 }
 
 /** See jobs.d.mts. */
@@ -500,9 +535,9 @@ export async function reopenFor(job) {
 		refuse("conversation-missing", `is ${phase} and has no conversation yet. Use resume to start it`);
 	}
 	// Two terminals would each save their own continuation. An unknown process is not a reason to lock the user out.
-	const open = (await openSessions(job.id)).find(({ conversation, state }) => conversation && state === "alive");
-	if (open) {
-		refuse("job-active", `is already open in process ${open.process.pid}. Return to its terminal`);
+	const pid = await processWithConversation(job);
+	if (pid !== undefined) {
+		refuse("job-active", `is already open in process ${pid}. Return to its terminal`);
 	}
 	const file = await conversationFile(job, detail.sessionId);
 	const { root, branch, commonDir } = job.checkout;
@@ -513,7 +548,7 @@ export async function reopenFor(job) {
 			: "";
 		refuse("checkout-missing", `needs its checkout ${root}, which is gone or no longer a worktree${restore}`);
 	}
-	return reopenLaunch(await launchFor(job), file);
+	return reopenLaunch(job, file);
 }
 
 /** See jobs.d.mts. */

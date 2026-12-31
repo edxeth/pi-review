@@ -339,7 +339,7 @@ function display(result, json) {
 			if (item.error) {
 				console.error(item.target + ": " + item.error.message + (item.jobFile ? " (" + item.jobFile + ")" : ""));
 			} else if (item.launch) {
-				console.log(item.phase, item.jobFile, JSON.stringify(item.launch));
+				console.log(item.phase, item.jobFile, item.checkout, JSON.stringify(item.launch));
 			} else {
 				console.log(JSON.stringify(item));
 			}
@@ -379,7 +379,7 @@ async function reviewResult(job) {
 
 /** Only a coordinated launch selects a host. Plain CLI commands stay in this terminal. */
 async function openJob(job, launch, values, reopen) {
-	const result = { id: job.id, launch };
+	const result = { id: job.id, checkout: job.checkout.root, launch };
 	if (values.prepare) {
 		return result;
 	}

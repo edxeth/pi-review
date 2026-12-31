@@ -4,22 +4,27 @@ import { join } from "node:path";
 
 const ENTRY = /^\d{8}\.json$/;
 
+/** Publish a JSON file as `publishText` does. */
+export async function createExclusive(directory, name, value) {
+	return publishText(directory, name, `${JSON.stringify(value, null, "\t")}\n`);
+}
+
 /**
- * Publish a JSON file in one step, and only when nothing has that name yet.
+ * Publish a file in one step, and only when nothing has that name yet.
  *
  * The content is complete and flushed before the name appears, so a reader or a
  * crash never sees a partial file.
  *
  * @param {string} directory - Existing private directory.
  * @param {string} name - File name to claim.
- * @param {unknown} value - JSON value to store.
+ * @param {string} text - Content to store.
  * @returns {Promise<boolean>} False when the name was already taken.
  */
-export async function createExclusive(directory, name, value) {
+export async function publishText(directory, name, text) {
 	const temporary = join(directory, `.${randomUUID()}.tmp`);
 	const handle = await open(temporary, "wx", 0o600);
 	try {
-		await handle.writeFile(`${JSON.stringify(value, null, "\t")}\n`);
+		await handle.writeFile(text);
 		await handle.sync();
 	} finally {
 		await handle.close();

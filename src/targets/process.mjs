@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -53,6 +54,26 @@ function absolutePath(value) {
 		.split(path.delimiter)
 		.filter((entry) => path.isAbsolute(entry))
 		.join(path.delimiter);
+}
+
+function isProgram(file) {
+	try {
+		accessSync(file, constants.X_OK);
+		return statSync(file).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The absolute path of a program, or undefined when no absolute entry of PATH has it.
+ *
+ * @param {string} name
+ * @returns {string | undefined}
+ */
+export function findProgram(name) {
+	const folders = absolutePath(process.env.PATH).split(path.delimiter).filter(Boolean);
+	return folders.map((folder) => path.join(folder, name)).find((file) => isProgram(file));
 }
 
 /**

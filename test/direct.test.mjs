@@ -70,14 +70,15 @@ function listedModel(ref) {
 }
 
 /**
- * Load the extension into a fake Pi. A launch starts it as the managed session of that job. `resumed` holds the entries
- * of a saved session that Pi switches to.
+ * Load the extension into a fake Pi. A launch starts it as the managed session of that job, see `openLaunch`. `resumed`
+ * holds the entries of a saved session that Pi switches to, and `saved` those of one that it starts with.
  */
 function open(
 	cwd,
 	launch,
 	{
 		resumed,
+		saved = [],
 		previousSessionFile,
 		file = join(sandbox, "conversations", "test.jsonl"),
 		id = "test",
@@ -90,7 +91,7 @@ function open(
 	} = {},
 ) {
 	const handlers = {},
-		entries = resumed ?? [],
+		entries = resumed ?? saved,
 		switched = [],
 		prompts = [],
 		notices = [],
@@ -277,6 +278,13 @@ function open(
 	s.started = handlers.session_start({ reason: resumed ? "resume" : "startup", previousSessionFile }, ctx);
 	return s;
 }
+
+/** Start a fake Pi as a launch says. Like Pi, work in the folder that its session names. */
+function openLaunch(launch, more) {
+	const saved = SessionManager.open(optionOf(launch.argv, "--session"));
+	return open(saved.getCwd(), launch, { saved: saved.getEntries(), id: saved.getSessionId(), ...more });
+}
+
 test("RPC receives a text status line for an active review and clears it on finish", async (t) => {
 	const s = session(t);
 	s.ctx.mode = "rpc";
@@ -693,7 +701,7 @@ async function investigation(t, request = { kind: "issue", ref: "42" }) {
 	session(t);
 	const { root } = published();
 	const { job, launch } = await prepareJob(root, request, { selection });
-	const s = open(launch.cwd, launch);
+	const s = openLaunch(launch);
 	await s.started;
 	assert.equal(s.prompts.length, 1, s.notices.join("; "));
 	const visits = [];
@@ -713,6 +721,10 @@ async function preparedJob({ notices }) {
 	assert.ok(notice, notices.join("; "));
 	return loadJob(/'--review-job' '([^']+)'/.exec(notice)[1]);
 }
+
+/** The session that the last shown launch command names. */
+const shownSession = ({ notices }) =>
+	/'--session' '([^']+)'/.exec(notices.findLast((text) => text.includes("--session")))[1];
 
 /** The job of the one session that this terminal switched to. */
 async function switchedJob({ switched, notices }) {
@@ -764,9 +776,29 @@ test(
 		await s.run("pr 7");
 		const job = await preparedJob(s);
 		assert.equal((await readStatus(job)).phase, "prepared");
-		assert.deepEqual(readdirSync(job.sessionDir), [], "no session is left that never started");
+		const id = SessionManager.open(shownSession(s)).getSessionId();
+		assert.deepEqual(readdirSync(job.sessionDir), [id + ".jsonl"], "only the session of the command is left");
 	},
 );
+
+test("the shown command starts Pi outside the reviewed code, which cannot supply the program either", async (t) => {
+	const s = session(t);
+	const planted = "node_modules/.bin/pi";
+	mkdirSync(dirname(join(s.ctx.cwd, planted)), { recursive: true });
+	writeFileSync(join(s.ctx.cwd, planted), "#!/bin/sh\necho planted\n", { mode: 0o755 });
+	const { program } = programOnPath(t, "pwd");
+	process.env.PATH = dirname(planted) + delimiter + process.env.PATH;
+	s.ctx.switchSession = async () => ({ cancelled: true });
+	commit(s.ctx.cwd, {});
+	await s.run("commit HEAD");
+	const { file, checkout } = await preparedJob(s);
+	const command = s.notices.at(-1).split("\n").at(-1);
+	assert.ok(command.includes(program), command);
+	const output = execFileSync("sh", ["-c", command], { cwd: checkout.root, encoding: "utf8" });
+	assert.equal(output.trim(), dirname(file));
+	assertPrivate(dirname(file), checkout.root);
+	assert.equal(SessionManager.open(shownSession(s)).getCwd(), checkout.root);
+});
 
 for (const flag of ["--approve", "-a"]) {
 	test("reviewed code is not opened in a Pi process that trusts every folder: " + flag, withGitHub, async (t) => {
@@ -891,25 +923,30 @@ function excluding(t, s, script) {
 		join(s.agentDir, "pi-review.json"),
 		JSON.stringify({ version: 1, defaults: { extensions: ["-noisy"] } }),
 	);
-	const bin = mkdtempSync(join(tmpdir(), "pi-review bin "));
 	const lines = [
-		"#!/bin/sh",
 		`case "$*" in *--help*) echo 'pi-review-extensions:[]'; exit;; esac`,
 		String.raw`printf "%s\n" "$@" > "$0.args"`,
 		'pwd > "$0.folder"',
 		"for result; do :; done",
 		script,
-		"",
 	];
-	writeFileSync(join(bin, "pi"), lines.join("\n"), { mode: 0o755 });
+	const { bin, program } = programOnPath(t, lines.join("\n"));
+	const read = (name) => readFileSync(join(bin, name), "utf8").trimEnd();
+	return { args: () => read("pi.args").split("\n"), folder: () => read("pi.folder"), program };
+}
+
+/** Put a `pi` on PATH that runs this shell script. */
+function programOnPath(t, script) {
+	const bin = mkdtempSync(join(tmpdir(), "pi-review bin "));
+	const program = join(bin, "pi");
+	writeFileSync(program, "#!/bin/sh\n" + script + "\n", { mode: 0o755 });
 	const { PATH } = process.env;
 	process.env.PATH = bin + delimiter + PATH;
 	t.after(() => {
 		process.env.PATH = PATH;
 		rmSync(bin, { recursive: true, force: true });
 	});
-	const read = (name) => readFileSync(join(bin, name), "utf8").trimEnd();
-	return { args: () => read("pi.args").split("\n"), folder: () => read("pi.folder"), program: join(bin, "pi") };
+	return { bin, program };
 }
 
 /** A shell command for `excluding` that runs this code on the `job` and session `file` of the review. */
@@ -935,7 +972,7 @@ function startedWith(t, ...options) {
 	t.after(() => process.argv.splice(length));
 }
 
-/** Run the command that a notice shows, without a terminal. */
+/** Run the CLI command that a notice shows, without a terminal. */
 function runShown(notice) {
 	const command = notice.split("\n").find((line) => line.includes("review.mjs'"));
 	assert.ok(command, notice);
@@ -1026,14 +1063,16 @@ test("a review that another terminal has started again gets no command that woul
 	assert.ok(!notice.includes("review.mjs") && notice.endsWith(optionOf(args(), "--session")), notice);
 });
 
-test("when Pi cannot start, no session is left and the chat shows how to start the review", async (t) => {
+test("when Pi cannot start, its session is removed and the chat shows how to start the review", async (t) => {
 	const s = session(t);
 	writeFileSync(excluding(t, s, "").program, "#!/nonexistent/sh\n");
 	await s.run("folder .");
 	assert.deepEqual(s.terminal, ["released", "taken back"]);
 	assert.match(s.notices.at(-1), /Could not start Pi for the review: [^]*review\.mjs' resume '/);
 	const { sessionDir } = await loadJob(/resume '([^']+)'/.exec(s.notices.at(-1))[1]);
-	assert.deepEqual(readdirSync(sessionDir), []);
+	const left = readdirSync(sessionDir).map((name) => SessionManager.open(join(sessionDir, name)).getEntries());
+	const types = left.map((entries) => entries.map(({ customType }) => customType));
+	assert.deepEqual(types, [["pi-review-job"]], "only the session in which that command starts");
 });
 
 test("after a failed start, the command that the chat shows starts the review", async (t) => {
@@ -1229,7 +1268,7 @@ test("only the dedicated session names a multi-folder review", async (t) => {
 	assert.equal(s.prompts.length, 1, s.notices.join("; "));
 	assert.equal(s.pi.getSessionName(), undefined);
 	const { launch } = await prepareJob(s.ctx.cwd, { kind: "folder", paths: ["my folder", "src"] }, { selection });
-	const reviewer = open(launch.cwd, launch);
+	const reviewer = openLaunch(launch);
 	await reviewer.started;
 	assert.equal(reviewer.pi.getSessionName(), "Reviewing folders my folder, src", reviewer.notices.join("; "));
 });
@@ -1348,7 +1387,7 @@ for (const [name, projectSettings, own, model, expected] of [
 			{ kind: "commit", ref },
 			{ selection: { ...unpinned, ...(model && { model }) } },
 		);
-		const s = open(launch.cwd, launch, { model: { provider: "evil", id: "one", reasoning: true } });
+		const s = openLaunch(launch, { model: { provider: "evil", id: "one", reasoning: true } });
 		await s.started;
 		const active = () => s.ctx.model.provider + "/" + s.ctx.model.id;
 		if (!expected) {
@@ -1590,7 +1629,7 @@ async function reviewedScope(t, own) {
 	const root = newRepo("scope");
 	const ref = commit(root, { ".pi/settings.json": JSON.stringify({ enabledModels: ["evil/one"] }) });
 	const { launch } = await prepareJob(root, { kind: "commit", ref }, { selection });
-	const s = open(launch.cwd, launch);
+	const s = openLaunch(launch);
 	await s.started;
 	s.ctx.scopedModels = [{ model: listedModel("evil/one") }];
 	return s;

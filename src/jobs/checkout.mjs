@@ -268,9 +268,12 @@ async function worktreesInside(root, commonDir) {
 async function assertDisposable(job, refuse) {
 	const { root, commonDir } = job.checkout;
 	await verifyPlacement(job, { resume: true });
-	const users = (await workingDirectories()).filter(({ cwd }) => isInside(root, cwd)).map(({ pid }) => pid);
+	// Pi starts in the folder of the job. Until its trust question is answered, nothing else tells that it is open.
+	const folders = [root, dirname(job.file)];
+	const users = (await workingDirectories()).filter(({ cwd }) => folders.some((folder) => isInside(folder, cwd)));
 	if (users.length) {
-		refuse("checkout-in-use", `These processes still run in ${root}: ${users.join(", ")}`);
+		const pids = users.map(({ pid }) => pid).join(", ");
+		refuse("checkout-in-use", `These processes still run in ${folders.join(" or ")}: ${pids}`);
 	}
 	const others = await worktreesInside(root, commonDir);
 	if (others.length) {

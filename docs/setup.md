@@ -30,7 +30,7 @@ If the repository has multiple remotes, add `--repo OWNER/REPO` to the review co
 
 ## Review a project you trust
 
-Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. A review uses Pi's normal tools, can run commands from the project or an issue report without asking you, and loads the `AGENTS.md` of the reviewed change. Pi's own [project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) setting decides whether extensions and settings in that change load too. With `defaultProjectTrust` set to `always`, they load without a question. If settings in the change choose a default model, pi-review uses the review's model or the default in your own Pi settings instead. If you have neither, the review does not start.
+Before you start, check which provider will receive the review material. A worktree separates files but does not sandbox a process. A review uses Pi's normal tools, can run commands from the project or an issue report without asking you, and loads the `AGENTS.md` of the reviewed change. Pi's own [project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md) setting decides whether extensions and settings in that change load too. With `defaultProjectTrust` set to `always`, they load without a question. pi-review starts Pi in a private folder, so a `bunfig.toml` or `.env` in the change has no effect on Pi itself. Don't start Pi in the worktree yourself: under Bun, both take effect before Pi asks for trust. If settings in the change choose a default model, pi-review uses the review's model or the default in your own Pi settings instead. If you have neither, the review does not start.
 
 Sandboxing is up to you. To limit what a review can reach, run Pi itself in a container or virtual machine.
 
@@ -42,7 +42,7 @@ If Pi asks whether to use project settings, check the file first. Decline to kee
 
 ## Reopen a review
 
-If you have the job file, run `pi-review reopen JOB_FILE`. When you quit a review, Pi also shows the command that resumes it. If the review [excludes extensions](reference.md#exclude-extensions), use `pi-review reopen` instead, because Pi's command loads all of them. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. For a completed review, Pi shows the command that opens its saved conversation, which ends in `--session FILE`. With `--continue`, Pi opens the latest conversation in the worktree, which can be another one that you started there.
+If you have the job file, run `pi-review reopen JOB_FILE`. When you quit a review, Pi also shows the command that resumes it. If the review [excludes extensions](reference.md#exclude-extensions), use `pi-review reopen` instead, because Pi's command loads all of them. `/resume` doesn't list reviews. If you left a review with `/resume`, use the command shown when the review started. If the target and settings haven't changed, you can also run the same `/review` command again in your repository and choose **Keep existing review** to see it. If you started the review with a launch command, you can also run that command again. It opens the saved conversation and doesn't review again. A launch command from an earlier version starts Pi in the worktree, so don't use it again: use `pi-review reopen`.
 
 A saved conversation also opens after you change or commit files. Pi then reminds you to recheck the findings.
 
@@ -50,7 +50,7 @@ A saved conversation also opens after you change or commit files. Pi then remind
 
 To reopen the review later, you need its worktree again. `pi-review reopen` then shows how to restore it from the branch.
 
-Save your work, including any ignored files you need. End the review with `pi-review end JOB_FILE` or close the review session yourself. Close every terminal open in the worktree and stop its services. If your project manages those services, use its cleanup command so it can also remove their records.
+Save your work, including any ignored files you need. End the review with `pi-review end JOB_FILE` or close the review session yourself. Close every terminal open in the worktree or in the folder of the job file, and stop its services. If your project manages those services, use its cleanup command so it can also remove their records.
 
 Run `git worktree list` to check the path. From another checkout, use the first option that applies:
 

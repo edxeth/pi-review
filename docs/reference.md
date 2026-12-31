@@ -22,6 +22,8 @@ An issue doesn't need a patch. For a bug, the agent reproduces the reported beha
 
 Pi names dedicated review sessions after their target, for example `Reviewing PR #423` or `Investigating issue #42`. This includes sessions the CLI starts. A review inside your existing chat leaves its name alone.
 
+When the CLI or a command that pi-review shows starts Pi, Pi works in the worktree but its process runs in the private folder of the job. `/export` without a path then saves there. Pi names the file.
+
 ## End a review
 
 Use `/end-review` to choose what happens next. The choices depend on how you started:
@@ -158,7 +160,7 @@ A running Pi can't unload extensions, so `/review` opens a second Pi in the same
 
 The second Pi keeps the limits that you started Pi with: `--no-approve`, `--tools`, `--exclude-tools`, `--no-tools`, `--no-builtin-tools`, `--no-mcp`, `--no-skills`, `--no-prompt-templates`, `--no-themes`, `--no-context-files` and `--models`. If you started Pi with `--no-extensions`, the review loads only pi-review and the installed extensions that you named with `--extension`. Other options don't apply to the review, such as `--approve`, `--skill`, `--append-system-prompt` and the options of an extension. A review that you open with a command gets none of them.
 
-Each review keeps the exclusions that it started with. To reopen one, use the command that pi-review shows, or `pi-review reopen JOB_FILE`. The command that Pi prints when it quits loads all extensions. pi-review then warns you.
+Each review keeps the exclusions that it started with. To reopen one, use the command that pi-review shows, which first changes to the private folder of the job, or `pi-review reopen JOB_FILE`. The command that Pi prints when it quits loads all extensions. pi-review then warns you.
 
 ## Earlier settings files
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync, execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, existsSync } from "node:fs";
 import { commit, fakeGitHub, newPath, newRepo, sandbox, sh } from "./support/target-repos.mjs";
 
@@ -211,13 +211,13 @@ test("a failed revision does not discard another prepared job or duplicate it on
 	assert.equal(items[1].head, head);
 	assert.equal(git("rev-parse", "HEAD"), base);
 	const launch = items[1].launch;
-	assert.equal(launch.cwd, items[1].checkout);
+	assert.equal(launch.cwd, dirname(items[1].jobFile));
 	assert.equal(launch.argv[launch.argv.indexOf("--review-job") + 1], items[1].jobFile);
 	const again = run(...args).items[1];
 	assert.equal(again.decision, "existing");
 	assert.equal(again.id, items[1].id);
 	assert.equal(run("status", again.jobFile).status.phase, "prepared");
-	const refused = run("settings", "--project-settings", "--cwd", launch.cwd);
+	const refused = run("settings", "--project-settings", "--cwd", items[1].checkout);
 	assert.equal(refused.error.code, "USAGE", "a review worktree cannot supply review settings");
 });
 test("invalid invocations return a structured error without opening a session", (t) => {

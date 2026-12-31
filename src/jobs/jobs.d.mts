@@ -36,9 +36,14 @@ export type Job = {
 
 /** How to start Pi for a job. Pass `argv` as separate arguments, never through a shell. */
 export type Launch = {
+	/** The absolute path of `pi`, or its name when no absolute entry of PATH has it. */
 	readonly executable: string;
+	/** Names a session, which decides in which folder Pi works: the checkout to review. */
 	readonly argv: Array<string>;
-	/** The checkout to review. */
+	/**
+	 * Where to start the process: the private folder of the job. Never the checkout. There, Bun runs the bunfig.toml and
+	 * reads the .env of the code under review before Pi can ask whether to trust it.
+	 */
 	readonly cwd: string;
 	/** Display title without control characters or remote text. */
 	readonly title: string;
@@ -245,9 +250,16 @@ export function targetLabel(job: Pick<Job, "origin" | "target">): string;
 /** The target label with the repository name, shared by tabs and messages. */
 export function titleOf(job: Pick<Job, "origin" | "target">): string;
 
+/** The type of the entry that marks a Pi session as the conversation of a job. Its data is the job file. */
+export const JOB_ENTRY: "pi-review-job";
+
+/** The absolute path of `pi`, never from a relative entry of PATH: that can lead into the code under review. */
+export function findPi(): string | undefined;
+
 /**
- * The command that starts Pi for this job. Add `--continue` to reopen its last session. With excluded extensions, it
- * names every other one that the user has now.
+ * The command that starts Pi for this job. It names the session of the current attempt, which this call saves when it is
+ * missing. Once the review has begun there, the command opens its conversation. With excluded extensions, it names every
+ * other one that the user has now.
  *
  * @throws JobError, or an error of `listExtensions`, only for a job with excluded extensions.
  */
@@ -267,10 +279,15 @@ export function agentDirOverride(): string | undefined;
 export function conversationFile(job: Pick<Job, "id" | "sessionDir">, sessionId: string): Promise<string>;
 
 /**
- * How to open a saved conversation of a review. It names the file and leaves out --session-dir: Pi would keep using that
- * private folder for the conversations that follow, also after /end-review has returned to the user's project.
+ * How to open a saved conversation of a review. It leaves out --session-dir: Pi would keep using that private folder for
+ * the conversations that follow, also after /end-review has returned to the user's project.
+ *
+ * @throws As `launchFor`.
  */
-export function reopenLaunch(launch: Launch, sessionFile: string): Launch;
+export function reopenLaunch(job: Job, sessionFile: string, listExtensions?: ListExtensions): Promise<Launch>;
+
+/** The process, other than this one, that has the conversation of the job open. */
+export function processWithConversation(job: Pick<Job, "id">): Promise<number | undefined>;
 
 /**
  * How to reopen the conversation of the job's latest attempt. Changes nothing, and Pi does not review again.

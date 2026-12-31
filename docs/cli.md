@@ -137,18 +137,18 @@ Report the fix separately with the job ID, reviewed revision, changes, checks an
 
 These commands never change the review's status or result:
 
-- `reopen` opens the saved conversation again, without a new review. Use `--prepare` to get the launch instructions instead. It also works for a review that stopped early.
+- `reopen` opens the saved conversation again, without a new review. Use `--prepare` to get the [launch instructions](#start-pi-from-your-own-script) instead. It also works for a review that stopped early.
 - `end` asks the Pi that shows the review to quit, and waits until it has. It refuses with `session-busy` while Pi is working, runs a command that you started with `!`, has a question open or holds an unsent message. It also refuses when you started the review with `/review`, because that would close your own Pi. `wasOpen` tells whether there was anything to close.
 - `clean` removes the review's worktree and reports `removed` and `keptBranch`. The branch, report and conversation stay.
 
-Before running `clean`, close every terminal open in the worktree and stop its services. The process check can't clear service records kept by another tool. If your project or terminal app manages the worktree or its services, [follow its cleanup procedure](setup.md#remove-a-finished-worktree).
+Before running `clean`, close every terminal open in the worktree or in the folder of the job file, and stop its services. The process check can't clear service records kept by another tool. If your project or terminal app manages the worktree or its services, [follow its cleanup procedure](setup.md#remove-a-finished-worktree).
 
 `clean` refuses in these cases:
 
 | Code | Reason |
 | --- | --- |
 | `job-active` | Pi still has the review or another conversation in the worktree open. |
-| `checkout-in-use` | A process, such as a shell or a development server, still runs in the worktree, or another worktree of the repository lies inside it. Processes of other users are not seen. |
+| `checkout-in-use` | A process, such as a shell or a development server, still runs in the worktree or in the folder of the job file, where Pi starts. Or another worktree of the repository lies inside it. Processes of other users are not seen. |
 | `checkout-changed` | There are changed or untracked files. |
 | `unpublished-commits` | There are new commits that are on no remote branch. |
 | `checkout-moved` | The worktree is on another branch. |
@@ -162,11 +162,22 @@ A review that is still open in an earlier version of pi-review can't be ended fr
 
 If your settings [exclude extensions](reference.md#exclude-extensions), `selection.excludedExtensions` names them, and `launch.argv` has `--no-extensions` and one `--extension` for each one that stays. The CLI starts `pi` once to find them. If that fails, it reports `extensions-unknown`. With a compiled Pi binary, it knows only the built-in extensions of Pi 1.12.
 
-Piped output defaults to compact JSON. Use `--launch` for automatic placement and duplicate protection in Herdr. Only use the launch arguments directly if you supply your own host. Use `--compact` for short lists and summaries. Use `--json` to get full launch instructions. Pass `launch.executable`, `launch.argv`, and `launch.cwd` directly to a process launcher. Do not join arguments into a shell command.
+Piped output defaults to compact JSON. Use `--launch` for automatic placement and duplicate protection in Herdr. Only use the launch arguments directly if you supply your own host. Use `--compact` for short lists and summaries. Use `--json` to get full launch instructions.
 
 For a selected profile, the item includes `profile.id` and `profile.name`. The item does not repeat the profile instructions. `settings --compact` omits those instructions too. With an explicit review mode, check `mode`, the starting revision in `from`, and the earlier job in `previousId` when present.
 
 JSON responses use schema 1. Check each element of `items` in a batch. A failed item has an error code and message. Exit code 0 means the requested stage succeeded. Exit code 1 means at least one operation failed. Exit code 2 means invalid arguments.
+
+### Start Pi from your own script
+
+Pass `launch.executable`, `launch.argv`, and `launch.cwd` directly to a process launcher. Do not join arguments into a shell command, and do not start Pi in another folder:
+
+- `launch.cwd` is the private folder of the job, not the code under review. When Pi runs under Bun, Bun runs the `bunfig.toml` and reads the `.env` of the folder that it starts in, before Pi can ask whether you trust that code.
+- `launch.argv` names a session with `--session`. It makes Pi work in the worktree, or in your checkout for a review of local files. Pi's trust question is about that folder too.
+- `checkout`, beside `launch`, is the folder with the code. New reviews, `resume` and `reopen` all report it.
+- `launch.executable` is the absolute path of `pi`. A relative entry in `PATH`, such as `./node_modules/.bin`, is never used, because it can lead into the code under review. If no absolute entry has `pi`, it is only the name.
+
+Each attempt has its own session. After `--retry`, use the launch instructions that it returns, not earlier ones. Once the review has begun, the same instructions open its conversation, and they refuse while another Pi still has it open.
 
 ## Private state
 

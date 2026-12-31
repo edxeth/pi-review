@@ -20,8 +20,12 @@ Changes since this project branched from [Earendil Works' pi-review](https://git
 - The line above the editor now says what is open, such as **Reviewing PR #462** or **Investigating issue #42**. Reviews of a branch, local changes or a folder name their target there instead of **Code review**. After an investigation, the line says **Issue worktree**. The line no longer repeats the repository name, which Pi shows below the editor.
 - A review of the current branch now shows the name of the branch instead of `HEAD`.
 
+- **For scripts that read `launch.cwd`:** it is now the private folder of the job, not the code under review. Read `checkout` for that, which `resume` and `reopen` now report too. Scripts that pass `launch.executable`, `launch.argv` and `launch.cwd` on unchanged keep working. `launch.executable` is now an absolute path. `launch.argv` names a session with `--session`, so `--continue` has no effect there, and each `--retry` returns a new one. See [Start Pi from your own script](docs/cli.md#start-pi-from-your-own-script).
+
 ### Fixed
 
+- Reviews that the CLI starts, resumes or reopens no longer run code of the reviewed commit before Pi asks whether to trust it. The same goes for the commands that pi-review shows and for `--launch`, also in Herdr. Before, Pi started in the worktree. If it ran under Bun, a `bunfig.toml` there could run any code and an `.env` could redirect requests to a model. With a relative entry such as `./node_modules/.bin` in `PATH`, the commit could also supply its own `pi`. Now Pi starts in a private folder and works in the worktree from there, and `pi` comes from absolute `PATH` entries only. Don't run launch commands from earlier versions again. Use `pi-review reopen JOB_FILE`.
+- A review in progress can't be opened a second time with its launch command. `pi-review clean` also refuses while a reopened review waits for your answer about trust.
 - A review or a fix in which the agent waits for a background helper no longer ends as `failed` at that moment. It stays `active` until the agent gives its final answer.
 - The review line above the editor now has the same left padding as Pi's other text panels, and one space on each side of its dots.
 

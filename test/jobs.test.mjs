@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import {
 	isUntrustedWorktree,
@@ -94,17 +94,68 @@ test("a fresh launcher finds the same job and trust state across directory alias
 	}
 });
 
-test("a review starts Pi in its worktree with Pi's normal startup", async (t) => {
-	const { repo, agentDir, feature } = await setup(t);
-	const { job, launch } = await prepareJob(repo, feature, options);
+const sessionOf = ({ argv }) => argv[argv.indexOf("--session") + 1];
+
+/** Put a program `pi` in folders of the test, and only these on PATH. */
+async function onlyPrograms(t, base, ...entries) {
+	const { PATH } = process.env;
+	t.after(() => (process.env.PATH = PATH));
+	for (const entry of entries) {
+		await mkdir(join(base, entry), { recursive: true });
+		await writeFile(join(base, entry, "pi"), "#!/bin/sh\n", { mode: 0o755 });
+	}
+	return (...path) => (process.env.PATH = path.join(delimiter));
+}
+
+test("a review starts Pi in a private folder, with a session that works in the worktree", async (t) => {
+	const { repo, base, agentDir, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, options);
+	const setPath = await onlyPrograms(t, base, "bin");
+	setPath(join(base, "bin"));
+	const launch = await launchFor(job);
+	const session = sessionOf(launch);
+	const named = ["--session-dir", job.sessionDir, "--session", session];
 	assert.deepEqual(launch, {
-		executable: "pi",
-		argv: ["--review-job", job.file, "--session-dir", job.sessionDir, "--agent-dir", agentDir],
-		cwd: job.checkout.root,
+		executable: join(base, "bin", "pi"),
+		argv: ["--review-job", job.file, "--agent-dir", agentDir, ...named],
+		cwd: dirname(job.file),
 		title: "Branch feature · my repo",
 		jobFile: job.file,
 	});
-	assert.ok(!job.sessionDir.startsWith(job.checkout.root));
+	assert.ok(!launch.cwd.startsWith(job.checkout.root));
+	const [header, marker] = (await readFile(session, "utf8")).trimEnd().split("\n").map(JSON.parse);
+	assert.deepEqual([header.type, header.cwd, marker.data], ["session", job.checkout.root, job.file]);
+	assert.ok(session.startsWith(job.sessionDir) && session.endsWith(header.id + ".jsonl"));
+});
+
+test("a launch does not take pi from a relative entry of PATH", async (t) => {
+	const { repo, base, feature } = await setup(t);
+	const { job } = await prepareJob(repo, feature, options);
+	const setPath = await onlyPrograms(t, base, "bin", relative(base, join(job.checkout.root, "tools")));
+	const here = process.cwd();
+	t.after(() => process.chdir(here));
+	process.chdir(job.checkout.root);
+	setPath("tools", "", ".", join(base, "bin"));
+	assert.equal((await launchFor(job)).executable, join(base, "bin", "pi"));
+	// The host reports the missing program. It looks from the private folder, not from here.
+	setPath("tools");
+	const launch = await launchFor(job);
+	assert.deepEqual([launch.executable, existsSync(join(launch.cwd, "tools"))], ["pi", false]);
+});
+
+test("each attempt has one session to start in, which later launches leave as it is", async (t) => {
+	const { repo, feature } = await setup(t);
+	const { job, launch } = await prepareJob(repo, feature, options);
+	const session = sessionOf(launch);
+	await writeFile(session, "a conversation\n", { flag: "a" });
+	const saved = await readFile(session, "utf8");
+	const others = await Promise.all(Array.from({ length: 5 }, () => launchFor(job)));
+	assert.deepEqual(new Set(others.map(sessionOf)), new Set([session]));
+	await writeStatus(job, "failed");
+	const { launch: retried } = await prepareJob(repo, feature, { ...options, retry: true });
+	assert.notEqual(sessionOf(retried), session);
+	assert.equal(await readFile(session, "utf8"), saved);
+	assert.equal((await readdir(job.sessionDir)).length, 2);
 });
 
 test("a job stored by version 0.1.0 opens in its worktree with Pi's normal startup", async (t) => {
@@ -315,7 +366,7 @@ test("local changes are reviewed in place with the user's normal Pi startup", as
 	assert.deepEqual(stateOf(repo), before);
 	assert.equal(linkedWorktrees(repo).length, 0);
 	assert.equal(job.checkout.root, repo);
-	assert.equal(launch.cwd, repo);
+	assert.equal(launch.cwd, dirname(job.file));
 
 	await writeFile(join(repo, "b.txt"), "changed\n");
 	await rejectsWith(verifyJob(job), "checkout-changed");
@@ -328,7 +379,7 @@ test("changes made in a review worktree can be reviewed there", async (t) => {
 	await writeFile(join(job.checkout.root, "a.txt"), "changed\n");
 	for (const request of [{ kind: "uncommitted" }, { kind: "folder", paths: ["."] }]) {
 		const local = await prepareJob(job.checkout.root, request, options);
-		assert.equal(local.launch.cwd, job.checkout.root);
+		assert.equal(local.job.checkout.root, job.checkout.root);
 	}
 	assert.equal(await readFile(join(job.checkout.root, "a.txt"), "utf8"), "changed\n");
 });
@@ -466,9 +517,9 @@ test("status detail refuses values that could carry session content", async (t) 
 
 test("the launch command follows Pi's default agent directory without an override", async (t) => {
 	const { repo, feature } = await setup(t);
-	const { job } = await prepareJob(repo, feature, options);
 	delete process.env.PI_CODING_AGENT_DIR;
-	assert.ok(!(await launchFor(job)).argv.includes("--agent-dir"));
+	const { launch } = await prepareJob(repo, feature, options);
+	assert.ok(!launch.argv.includes("--agent-dir"));
 });
 
 test("a launch title has no terminal control characters", async (t) => {

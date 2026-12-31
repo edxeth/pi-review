@@ -77,8 +77,8 @@ test("a completed review can be ended, reopened and cleaned up, and its report s
 
 	// A newer conversation in the same folder is not the review.
 	await writeFile(join(job.sessionDir, "2026-02-02T03-04-05-000Z_other.jsonl"), "");
-	const { launch } = await run("reopen", "--prepare");
-	assert.equal(launch.cwd, root);
+	const { launch, checkout } = await run("reopen", "--prepare");
+	assert.deepEqual([launch.cwd, checkout], [dirname(job.file), root]);
 	assert.deepEqual(launch.argv.slice(-2), ["--session", file]);
 	assert.ok(launch.argv.includes(job.file) && !launch.argv.includes("--session-dir"));
 	const again = await openPi({ reopened: true });
@@ -175,10 +175,20 @@ for (const [name, code, change] of [
 			await once(child, "spawn");
 		},
 	],
+	[
+		"a Pi that waits for an answer before it loads extensions",
+		"checkout-in-use",
+		async (_root, t, { job }) => {
+			const child = spawn("sleep", ["60"], { cwd: dirname(job.file) });
+			t.after(() => child.kill());
+			await once(child, "spawn");
+		},
+	],
 ]) {
 	test("a worktree is kept when it has " + name, async (t) => {
-		const { repo, root, run } = await completed(t);
-		await change(root, t);
+		const s = await completed(t);
+		const { repo, root, run } = s;
+		await change(root, t, s);
 		const { exit, error } = await run("clean");
 		assert.deepEqual([exit, error?.code], [1, code]);
 		assert.deepEqual(linkedWorktrees(repo), [root]);
